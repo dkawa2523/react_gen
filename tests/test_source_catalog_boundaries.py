@@ -17,7 +17,7 @@ from reactgen import yamlio
         {"sources": ["umist"]},
         {"sources": [{"source_id": 1}]},
         {"sources": [{"source_id": "one", "file": 1}]},
-        {"sources": [{"source_id": "one"}, {"id": "one"}]},
+        {"sources": [{"source_id": "one"}, {"source_id": "one"}]},
     ],
 )
 def test_invalid_catalog_is_rejected_before_external_access(tmp_path, monkeypatch, document):

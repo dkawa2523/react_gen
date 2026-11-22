@@ -32,6 +32,7 @@ def records():
                     value,
                     "eV",
                     tier="reviewed",
+                    review_scope=("enthalpy_formation_eV",),
                     formation_reference=reference,
                 )
             },
@@ -63,7 +64,6 @@ def test_related_sources_are_retained_without_changing_existing_conclusions(
     for field in (
         "state_assessments",
         "reaction_assessments",
-        "thermochemistry",
         "thermochemical_calculations",
         "data_use",
     ):

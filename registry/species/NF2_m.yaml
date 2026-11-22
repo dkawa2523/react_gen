@@ -1,43 +1,147 @@
 schema_version: 1
 id: NF2-
-display_name: NF2-
 phase: gas
-composition: {N: 1, F: 2}
+composition:
+  N: 1
+  F: 2
 charge: -1
-classes: [ion, anion, molecule]
+classes:
+- ion
+- anion
+- molecule
 state:
   kind: ground
 records:
-- record_id: ATcT_1.228:37366-64-6*0
-  species: NF2-
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
+  properties: {}
+  provenance:
+    source_id: registry:NF2-
+  review_scope: []
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 37366-64-6*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical Network v1.228, Argonne National Laboratory.
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
-  status: imported
-  tier: imported
+    source_id: registry:NF2-
+  source_declaration:
+    kind: ground
+  species: NF2-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: draft
+  record_id: local-state:2346d4fd3fb984538264
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: -70.9
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory.
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 37366-64-6*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
       source_declaration:
+        atct_atomization_relation: https://atct.anl.gov/Thermochemical%20Data/version%201.228/reaction/?c1=1&c2=2&c3=-1&species_number%5B%5D=1666&species_number%5B%5D=25&species_number%5B%5D=31
+        atct_detachment_relation: https://atct.anl.gov/Thermochemical%20Data/version%201.228/reaction/?c1=1&c2=-1&species_number%5B%5D=664&species_number%5B%5D=1666
         atct_formula: '[NF2]- (g)'
-        published_uncertainty:
-          absolute: 1.9
-          unit: kJ/mol
-          interpretation: estimated 95% confidence limit
-        scope: Evaluated ground anion endpoint. The network assigns the same target to detachment into NF2 and atomization into N and 2 F. The displayed InChI includes H, so this record carries no structure assertion.
-        atct_detachment_relation: 'https://atct.anl.gov/Thermochemical%20Data/version%201.228/reaction/?c1=1&c2=-1&species_number%5B%5D=664&species_number%5B%5D=1666'
-        atct_atomization_relation: 'https://atct.anl.gov/Thermochemical%20Data/version%201.228/reaction/?c1=1&c2=2&c3=-1&species_number%5B%5D=1666&species_number%5B%5D=25&species_number%5B%5D=31'
         atomization_input_reference: https://doi.org/10.1021/ic102310v
         gas_phase_mass_assignment: https://doi.org/10.1021/jp972422%2B
+        published_uncertainty:
+          absolute: 1.9
+          interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        scope: Evaluated ground anion endpoint. The network assigns the same target
+          to detachment into NF2 and atomization into N and 2 F. The displayed InChI
+          includes H, so this record carries no structure assertion.
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory.
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 37366-64-6*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
+      status: reviewed
+      unit: kJ/mol
+      value: -70.9
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 37366-64-6*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
+  record_id: ATcT_1.228:37366-64-6*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 37366-64-6*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_atomization_relation: https://atct.anl.gov/Thermochemical%20Data/version%201.228/reaction/?c1=1&c2=2&c3=-1&species_number%5B%5D=1666&species_number%5B%5D=25&species_number%5B%5D=31
+          atct_detachment_relation: https://atct.anl.gov/Thermochemical%20Data/version%201.228/reaction/?c1=1&c2=-1&species_number%5B%5D=664&species_number%5B%5D=1666
+          atct_formula: '[NF2]- (g)'
+          atomization_input_reference: https://doi.org/10.1021/ic102310v
+          gas_phase_mass_assignment: https://doi.org/10.1021/jp972422%2B
+          published_uncertainty:
+            absolute: 1.9
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+          scope: Evaluated ground anion endpoint. The network assigns the same target
+            to detachment into NF2 and atomization into N and 2 F. The displayed InChI
+            includes H, so this record carries no structure assertion.
+        status: reviewed
+        unit: kJ/mol
+        value: -70.9
+    record_id: ATcT_1.228:37366-64-6*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 37366-64-6*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
+    species: NF2-
+    status: imported
+    tier: imported
+  species: NF2-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

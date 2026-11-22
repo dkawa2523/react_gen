@@ -1,18 +1,60 @@
 schema_version: 1
-pair: {family: electron, projectile: e, target: F2}
+pair:
+  family: electron
+  projectile: e
+  target: F2
 channels:
 - id: e_F2_elastic
   type: elastic
-  products: [{species: e, n: 1}, {species: F2, n: 1}]
-  threshold_eV: 0.0
+  products:
+  - species: e
+    n: 1
+  - species: F2
+    n: 1
   status: curated
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
 - id: e_F2_dissociation
   type: dissociation
-  products: [{species: e, n: 1}, {species: F, n: 2}]
-  threshold_eV: 3.16
+  products:
+  - species: e
+    n: 1
+  - species: F
+    n: 2
   status: curated
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 3.16
+      evidence_tier: curated
 - id: e_F2_broken_balance
   type: dissociation
-  products: [{species: e, n: 1}, {species: F, n: 3}]
-  threshold_eV: 3.16
+  products:
+  - species: e
+    n: 1
+  - species: F
+    n: 3
   status: curated
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 3.16
+      evidence_tier: curated

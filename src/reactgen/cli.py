@@ -16,16 +16,18 @@ from reactgen import adopt, derive, export, ingest, needs, yamlio
 from reactgen.balance import imbalance
 from reactgen.case import Case, RequestedReaction
 from reactgen.evidence import EvidenceCatalog
+from reactgen.pathway import analyze_pathways, minimum_support_reactions
 from reactgen.pipeline import analyze
 from reactgen.presentation import analysis_overview, registered_records
+from reactgen.reaction_selection import VERDICTS, selected_reactions
 from reactgen.reaction_tables import (
-    VERDICTS,
     judgment_tables,
     reaction_table,
-    selected_reactions,
+    saved_collision_margins,
     state_judgment_stem,
     state_judgment_tables,
 )
+from reactgen.records import REACTION_OBSERVABLE_DEFINITIONS
 from reactgen.registry import Registry
 from reactgen.selection import SELECTABLE_QUANTITIES
 
@@ -33,6 +35,15 @@ from reactgen.selection import SELECTABLE_QUANTITIES
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rgen", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+
+    workflow = commands.add_parser(
+        "run", help="execute acquisition, calculation and output from one config"
+    )
+    workflow.add_argument("--config", type=Path, default=Path("config.yaml"))
+    workflow.add_argument(
+        "--out", type=Path, help="override config output directory (must be new or empty)"
+    )
+    workflow.set_defaults(run=_run_config)
 
     build = commands.add_parser(
         "analyze", help="investigate candidate states, channels and numerical data"
@@ -42,7 +53,9 @@ def main(argv: list[str] | None = None) -> int:
         "--supply", action="append", default=[], help="explicit gas-state supply, e.g. e or Ar+"
     )
     build.add_argument(
-        "--input", type=Path, help="validated physical input YAML, instead of gas arguments"
+        "--input",
+        type=Path,
+        help="YAML for gases, conditions, and optional reaction scope and screening layers",
     )
     build.add_argument(
         "--evidence",
@@ -68,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
     backlog.add_argument(
         "--data-missing", action="store_true", help="show unresolved results that need source data"
     )
+    backlog.add_argument(
+        "--target", help="show work on minimum-depth conditioned paths to this saved state"
+    )
+    _add_reaction_filters(backlog)
     backlog.set_defaults(run=_needs)
 
     inspect = commands.add_parser("records", help="inspect saved source records and numerical use")
@@ -75,7 +92,9 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument(
         "--target", required=True, help="saved state, reaction or calculation reference state ID"
     )
-    inspect.add_argument("--quantity", choices=sorted(SELECTABLE_QUANTITIES))
+    inspect.add_argument(
+        "--quantity", choices=sorted(SELECTABLE_QUANTITIES | REACTION_OBSERVABLE_DEFINITIONS.keys())
+    )
     inspect.add_argument(
         "--detail", action="store_true", help="include complete declarations and evaluation detail"
     )
@@ -94,15 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         help="saved judgment for a CSV or verdict graph, e.g. energy or conservation",
     )
     view.add_argument("--verdict", choices=VERDICTS, help="filter CSV rows of --judgment")
-    view.add_argument("--family", help="exact collision family for CSV, energy or judgment graph")
-    view.add_argument("--process", help="exact process key for CSV, energy or judgment graph")
-    view.add_argument(
-        "--require",
-        action="append",
-        default=[],
-        metavar="JUDGMENT=VERDICT",
-        help="retain reactions matching every supplied saved verdict",
-    )
+    _add_reaction_filters(view)
     view.add_argument("--reaction", help="saved reaction ID for a single reaction diagram")
     view.add_argument("--seed", action="append", default=[])
     view.add_argument("--target", default=None)
@@ -132,9 +143,9 @@ def main(argv: list[str] | None = None) -> int:
 
     settle = commands.add_parser(
         "adopt",
-        help="save matched overlay records in Registry, preserving their qualifications",
+        help="save overlay or snapshot records in an existing Registry, preserving qualifications",
     )
-    settle.add_argument("overlay", type=Path)
+    settle.add_argument("overlay", type=Path, help="overlay or identified scientific snapshot")
     settle.add_argument("--registry", type=Path, required=True)
     settle.add_argument("--dry-run", action="store_true")
     settle.set_defaults(run=_adopt)
@@ -145,6 +156,27 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, TypeError, ValueError, yaml.YAMLError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+
+
+def _run_config(args: argparse.Namespace) -> int:
+    from reactgen_workflow.config import Config
+    from reactgen_workflow.runner import CalculationProcessError, run
+
+    try:
+        result = run(Config.load(args.config, out=args.out))
+    except CalculationProcessError as error:
+        print(f"calculation process error: {error}", file=sys.stderr)
+        return 2
+    requests = result.report["requirements"]
+    fulfilled = sum(item["status"] == "available" for item in requests.values())
+    print(
+        f"Run: {result.report['status']} "
+        f"({fulfilled}/{len(requests)} required quantities available)"
+    )
+    print(f"Report: {result.directory / 'run.yaml'}")
+    print(f"Reaction set: {result.directory / 'selected' / 'reactions.yaml'}")
+    print(f"Canonical result: {result.directory / 'result' / 'result.yaml'}")
+    return 0 if result.complete else 1
 
 
 def _analyze(args: argparse.Namespace) -> int:
@@ -181,27 +213,65 @@ def _print_result_locations(directory: Path, document: dict) -> None:
     print("Results:")
     for name in export.PUBLIC_FILES:
         print(f"  {directory / name}")
+    if export.REACTION_OBSERVABLES_FILE in document["helper_views"]:
+        print(f"  {directory / export.REACTION_OBSERVABLES_FILE}")
     if any(name.startswith("judgments/") for name in document["helper_views"]):
         print(f"  {directory / 'judgments'}")
     print("Optional graphs and source inspection:")
     print(f'  rgen view "{directory}" --kind pathway --target STATE_ID')
     if "energy" in document["summary"]["judgments"]["reactions"]:
         print(f'  rgen view "{directory}" --kind judgment --judgment energy')
-    if any("collision_energy_margin_eV" in row["thermochemistry"] for row in document["reactions"]):
+    if any(saved_collision_margins(row) for row in document["reactions"]):
         print(f'  rgen view "{directory}" --kind energy')
     print(f'  rgen needs "{directory}" --detail')
 
 
 def _needs(args: argparse.Namespace) -> int:
+    document = export.read(args.result)
+    required = _required_verdicts(args.require)
+    selection = _reaction_selection_label(args, required)
+    target_scope = None
+    support = None
+    if args.target is not None:
+        target_scope, support = _needs_target(document, args.target)
+    rows = (
+        _selected_view_reactions(document, args, required, candidate_ids=support)
+        if selection or support is not None
+        else None
+    )
+    report = needs.build(
+        document, detail=args.detail, data_missing_only=args.data_missing, reactions=rows
+    )
+    if selection:
+        report["selection_scope"]["conditions"] = selection
+    if target_scope is not None:
+        report["selection_scope"]["target_pathway"] = target_scope
     yaml.safe_dump(
-        needs.build(
-            export.read(args.result), detail=args.detail, data_missing_only=args.data_missing
-        ),
+        report,
         sys.stdout,
         sort_keys=False,
         allow_unicode=True,
     )
     return 0
+
+
+def _needs_target(document: dict, written: str) -> tuple[dict, set[str]]:
+    target = document["metadata"].get("verified_state_aliases", {}).get(written, written)
+    states, reactions = document["states"], document["reactions"]
+    if not any(state["id"] == target for state in states):
+        raise ValueError(f"unknown pathway target state: {target}")
+    analysis = document.get("pathways")
+    if analysis is None:
+        analysis = analyze_pathways(
+            states,
+            reactions,
+        )
+    support = minimum_support_reactions(reactions, analysis, target)
+    return {
+        "state": target,
+        "reachable": target in analysis["conditioned"]["state_layers"],
+        "minimum_support_reactions": len(support),
+    }, support
 
 
 def _records(args: argparse.Namespace) -> int:
@@ -223,12 +293,14 @@ def _view(args: argparse.Namespace) -> int:
     if args.kind == "csv":
         return _csv_view(args, root, required)
     document = export.read(args.result)
+    selection = _reaction_selection_label(args, required)
+    rows = _selected_view_reactions(document, args, required) if selection else None
     if args.kind == "dnt":
         from reactgen.dnt import dnt_inputs, dnt_tables
 
-        destination = args.out or root / "dnt"
+        destination = args.out or root / ("selection/dnt" if selection else "dnt")
         name = "dnt_inputs.yaml"
-        inputs = dnt_inputs(document)
+        inputs = dnt_inputs(document, reactions=rows, selection=selection)
         tables = dnt_tables(document, inputs)
         export.write_tables(
             destination,
@@ -243,21 +315,14 @@ def _view(args: argparse.Namespace) -> int:
 
     destination = args.out or root / "graphs"
     if args.kind in {"energy", "judgment", "reaction"}:
-        rows = selected_reactions(
-            document, family=args.family, process=args.process, verdicts=required
-        )
         paths = plot(
             document,
             destination,
             args.kind,
-            rows,
+            document["reactions"] if rows is None else rows,
             judgment=args.judgment,
             reaction_id=args.reaction,
-            selection=", ".join(
-                ([f"family={args.family}"] if args.family else [])
-                + ([f"process={args.process}"] if args.process else [])
-                + [f"{name}={verdict}" for name, verdict in sorted(required.items())]
-            ),
+            selection=selection,
         )
         for path in paths:
             print(path)
@@ -266,7 +331,7 @@ def _view(args: argparse.Namespace) -> int:
             if "energy" in document["summary"]["judgments"]["reactions"]:
                 print(f'  rgen view "{args.result}" --kind csv --judgment energy')
         return 0
-    filename = _pathway_filename(args) if args.kind == "pathway" and not args.out else None
+    filename = _graph_filename(args, selection)
     path = view(
         document,
         destination,
@@ -276,6 +341,8 @@ def _view(args: argparse.Namespace) -> int:
         checked=args.checked,
         via=args.via,
         filename=filename,
+        reactions=rows,
+        selection=selection,
     )
     if args.kind == "matrix" and path.suffix == ".html":
         print(f"Split matrix: open {path} to view every reaction panel")
@@ -296,16 +363,71 @@ def _validate_view_options(args: argparse.Namespace) -> None:
         raise ValueError("--judgment must be a saved judgment key")
     if args.verdict and (args.kind != "csv" or not args.judgment):
         raise ValueError("--verdict requires --kind csv and --judgment")
-    if (args.family or args.process or args.require) and args.kind not in {
+    if (
+        args.family
+        or args.process
+        or args.require
+        or args.require_computed
+        or args.level_resolution
+    ) and args.kind not in {
         "csv",
         "energy",
         "judgment",
+        "pathway",
+        "network",
+        "dnt",
     }:
-        raise ValueError("--family, --process and --require apply to csv/energy/judgment views")
+        raise ValueError(
+            "reaction selection applies to csv/energy/judgment/pathway/network/dnt views"
+        )
     if (args.kind == "reaction") != bool(args.reaction):
         raise ValueError("--kind reaction requires --reaction, which applies only to that view")
     if args.kind == "judgment" and not args.judgment:
         raise ValueError("--kind judgment requires --judgment")
+
+
+def _add_reaction_filters(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--family", help="retain reactions in this exact collision family")
+    parser.add_argument(
+        "--process", help="retain a declared process or verified level-transition class"
+    )
+    parser.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="JUDGMENT=VERDICT",
+        help="retain reactions matching every supplied saved verdict",
+    )
+    parser.add_argument(
+        "--require-computed",
+        action="append",
+        default=[],
+        metavar="QUANTITY",
+        help="retain reactions with a saved computed value, e.g. delta_g_eV",
+    )
+    parser.add_argument(
+        "--level-resolution",
+        choices=("group", "resolved"),
+        help="choose a representation when a saved group channel overlaps resolved members",
+    )
+
+
+def _selected_view_reactions(
+    document: dict,
+    args: argparse.Namespace,
+    required: dict[str, str],
+    *,
+    candidate_ids: set[str] | None = None,
+) -> list[dict]:
+    return selected_reactions(
+        document,
+        candidate_ids=candidate_ids,
+        family=args.family,
+        process=args.process,
+        verdicts=required,
+        computed=args.require_computed,
+        level_resolution=args.level_resolution,
+    )
 
 
 def _required_verdicts(expressions: list[str]) -> dict[str, str]:
@@ -321,18 +443,18 @@ def _required_verdicts(expressions: list[str]) -> dict[str, str]:
 
 
 def _csv_view(args: argparse.Namespace, root: Path, required: dict[str, str]) -> int:
-    reaction_filter = bool(args.family or args.process or required)
+    reaction_filter = bool(_reaction_selection_label(args, required))
+    document = export.read(args.result)
     if not args.judgment and not reaction_filter:
-        export.rebuild_views(args.result, args.out or root)
+        export.rebuild_views(document, args.out or root)
         print(args.out or root)
         return 0
-    document = export.read(args.result)
     if args.judgment:
         tables = _selected_judgment_tables(document, args, required, reaction_filter)
     else:
         tables = {
             "reactions": reaction_table(
-                document, family=args.family, process=args.process, verdicts=required
+                document, reactions=_selected_view_reactions(document, args, required)
             )
         }
     filtered = bool(reaction_filter or args.verdict)
@@ -359,9 +481,7 @@ def _selected_judgment_tables(
     tables = judgment_tables(
         document,
         judgment=args.judgment,
-        family=args.family,
-        process=args.process,
-        verdicts=verdicts,
+        reactions=_selected_view_reactions(document, args, verdicts),
     )
     if not reaction_filter:
         tables.update(
@@ -383,12 +503,26 @@ def _selected_judgment_tables(
     return tables
 
 
-def _pathway_filename(args: argparse.Namespace) -> str:
-    if not (args.target or args.seed or args.checked or args.via):
-        return "pathway.png"
+def _reaction_selection_label(args: argparse.Namespace, required: dict[str, str]) -> str:
+    return ", ".join(
+        ([f"family={args.family}"] if args.family else [])
+        + ([f"process={args.process}"] if args.process else [])
+        + [f"{name}={verdict}" for name, verdict in sorted(required.items())]
+        + [f"{name} computed" for name in sorted(set(args.require_computed))]
+        + ([f"level_resolution={args.level_resolution}"] if args.level_resolution else [])
+    )
+
+
+def _graph_filename(args: argparse.Namespace, selection: str) -> str | None:
+    if args.kind == "matrix" or (not selection and (args.kind == "network" or args.out)):
+        return None
+    if not (args.target or args.seed or args.checked or args.via or selection):
+        return None
     name = re.sub(r"[^A-Za-z0-9_-]+", "-", args.target or "default").strip("-")[:48]
-    query = repr((args.target, tuple(sorted(set(args.seed))), args.checked, args.via))
-    return f"pathway-{name or 'state'}-{sha256(query.encode()).hexdigest()[:10]}.png"
+    query = (args.target, tuple(sorted(set(args.seed))), args.checked, args.via)
+    digest = sha256(repr((*query, selection) if selection else query).encode()).hexdigest()[:10]
+    extension = "html" if args.kind == "network" else "png"
+    return f"{args.kind}-{name or 'state'}-{digest}.{extension}"
 
 
 def _ingest(args: argparse.Namespace) -> int:
@@ -447,8 +581,12 @@ def _derive(args: argparse.Namespace) -> int:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    values = sum(len(entry) for entry in filled["properties"].values())
-    print(f"  derived     {values} property values across {len(filled['properties'])} states")
+    values = sum(
+        len(record["properties"])
+        for records in filled["state_records"].values()
+        for record in records
+    )
+    print(f"  derived     {values} property values across {len(filled['state_records'])} states")
     print(f"  overlay     {args.out}")
     print(
         "  scope       mass and resolved-level formation enthalpy; "

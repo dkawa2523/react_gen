@@ -63,13 +63,13 @@ def test_input_file_rejects_silent_target_override(tmp_path) -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        "properties: {}\nproperties: {Ar: {mass_amu: {value: 1}}}\n",
+        "state_records: {}\nstate_records: {Ar@ground: []}\n",
         "[]",
         "false",
         "0",
-        "properties: []",
-        "properties: {Ar: false}",
-        "thermo: false",
+        "state_records: []",
+        "state_records: {Ar@ground: false}",
+        "state_records: {Ar@ground: [false]}",
     ],
 )
 def test_derive_overlay_rejects_invalid_declarations_before_output(tmp_path, capsys, text) -> None:

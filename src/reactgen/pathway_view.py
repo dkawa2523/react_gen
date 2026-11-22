@@ -63,6 +63,8 @@ def pathway_png(
     state_names: dict[str, str],
     reactions: list[dict],
     pathways: dict,
+    selection: str = "",
+    screening: dict | None = None,
     exploration_status: str = "",
     exploration_complete: bool | None = None,
     target: str | None = None,
@@ -103,22 +105,25 @@ def pathway_png(
     blocked = _blocked_direct_producers(
         reactions, state_by_id, target or pathway.target, scope, analysis[mode]["excluded"]
     )
-    query_notes = {
+    query_notes: dict[str, object] = {
         "unconfirmed_states": unconfirmed,
         "state_claims": state_claims,
         "skipped_requested_expansions": skipped,
         "blocked_direct_producers": blocked,
     }
+    if selection:
+        query_notes["selection"] = selection
+    if screening:
+        query_notes["screening"] = screening
     image = _render_pathway(
         pathway,
         path_reactions,
         reachability,
         state_by_id,
         state_names,
-        conditions=analysis["conditions"],
         requested_target=target,
         case_name=case_name,
-        scope=view_label,
+        scope=f"{view_label} · Selected reactions" if selection else view_label,
         partial=exploration_complete is False,
         open_checks=open_reaction_checks,
     )
@@ -234,7 +239,6 @@ def _render_pathway(
     states: dict[str, dict],
     names: dict[str, str],
     *,
-    conditions: dict,
     requested_target: str | None,
     case_name: str,
     scope: str,
@@ -248,10 +252,7 @@ def _render_pathway(
     fonts = _Fonts()
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     by_id = {reaction["id"]: reaction for reaction in reactions}
-    labels = {
-        key: _node_labels(node, by_id, names, conditions, measure, fonts)
-        for key, node in nodes.items()
-    }
+    labels = {key: _node_labels(node, by_id, names, measure, fonts) for key, node in nodes.items()}
     node_height = _node_height(labels, edges)
     positions, lanes = _node_positions(nodes, edges, node_height)
     width = max(760, 96 + max((x for x, _ in positions.values()), default=0) + REACTION_WIDTH)
@@ -272,7 +273,6 @@ def _node_labels(
     node: _Node,
     reactions: dict[str, dict],
     names: dict[str, str],
-    conditions: dict,
     draw: ImageDraw.ImageDraw,
     fonts: _Fonts,
 ) -> tuple[list[str], list[str]]:
@@ -287,7 +287,7 @@ def _node_labels(
     if node.role == "reaction":
         reaction = reactions[node.subject]
         primary = reaction["reaction_type"].capitalize()
-        energy = energy_values({"input": {"conditions": conditions}}, reaction)
+        energy = energy_values(reaction)
         value, frame = energy["relative_collision_energy_eV"], "COM"
         if value is None:
             value = energy["incident_energy_eV"]

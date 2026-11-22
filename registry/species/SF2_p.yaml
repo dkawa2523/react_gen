@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: SF2+
-display_name: SF2+
 composition:
   S: 1
   F: 2
@@ -12,28 +11,88 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-metadata:
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:SF2+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:SF2+
+      source_declaration: registry:SF2+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+  provenance:
+    source_id: registry:SF2+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:SF2+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: SF2+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
   status: literature_supported
-properties: {}
-thermo:
-  high:
-  - 6.1209
-  - 0.00099984817
-  - -4.3992932e-07
-  - 8.4368137e-11
-  - -5.7795378e-15
-  - 82444.585
-  - -3.86307542
-  low:
-  - 2.427149
-  - 0.015517546
-  - -2.3060259e-05
-  - 1.6499612e-08
-  - -4.6246418e-12
-  - 83239.557
-  - 14.1278866
-  source: cantera bundled thermodynamic data, listed as SF2+ in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
+  thermo:
+    high:
+    - 6.1209
+    - 0.00099984817
+    - -4.3992932e-07
+    - 8.4368137e-11
+    - -5.7795378e-15
+    - 82444.585
+    - -3.86307542
+    low:
+    - 2.427149
+    - 0.015517546
+    - -2.3060259e-05
+    - 1.6499612e-08
+    - -4.6246418e-12
+    - 83239.557
+    - 14.1278866
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as SF2+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as SF2+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 6.1209
+      - 0.00099984817
+      - -4.3992932e-07
+      - 8.4368137e-11
+      - -5.7795378e-15
+      - 82444.585
+      - -3.86307542
+      low:
+      - 2.427149
+      - 0.015517546
+      - -2.3060259e-05
+      - 1.6499612e-08
+      - -4.6246418e-12
+      - 83239.557
+      - 14.1278866
+      source: cantera bundled thermodynamic data, listed as SF2+ in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:83948f98ef47979640eb

@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: Ar+
-display_name: Ar+
 composition:
   Ar: 1
 charge: 1
@@ -11,66 +10,177 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-  existence: confirmed
-  existence_source: NIST ASD 5.12, ground level, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
-  status: reviewed
-  configuration: '[Ne]3s2 3p5'
-  term: 2P
-  J: 3/2
-  parity: odd
-properties:
-  mass_amu:
-    value: 39.94745
-    unit: amu
-    source: Ar atomic mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic-ion symmetry
-  enthalpy_formation_eV:
-    value: 15.75961
-    unit: eV
-    source: derived from Ar IE, NIST Atomic Spectra Database / Basic Atomic Spectroscopic
-      Data
-  ionization_energy_eV:
-    value: 27.62967
-    unit: eV
-    source: NIST ASD 5.12, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
-    evidence_tier: reviewed
-    uncertainty:
-      absolute: 0.00012
-      unit: eV
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: curated
   notes:
   - Ar+ enthalpy is relative to neutral Ar + ionization energy.
-thermo:
-  high:
-  - 2.86999547
-  - -0.000142547242
-  - 9.36688776e-09
-  - 2.92580859e-12
-  - -3.58247941e-16
-  - 182702.617
-  - 3.5322998
-  low:
-  - 2.59316097
-  - -0.00132892944
-  - 5.26503944e-06
-  - -5.97956691e-09
-  - 2.18967862e-12
-  - 182878.368
-  - 5.44980575
-  source: cantera bundled thermodynamic data, listed as Ar+ in nasa_gas.yaml
-  t_max: 6000.0
-  t_mid: 1000.0
-  t_min: 298.15
+records:
+- J: 3/2
+  configuration: '[Ne]3s2 3p5'
+  evidence_tier: reviewed
+  existence: confirmed
+  existence_source: NIST ASD 5.12, ground level, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+  members: []
+  method: unknown
+  parity: odd
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic-ion symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic-ion symmetry
+      source_declaration:
+        source: atomic-ion symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: derived from Ar IE, NIST Atomic Spectra Database / Basic Atomic
+          Spectroscopic Data
+      review_scope:
+      - enthalpy_formation_eV
+      source: derived from Ar IE, NIST Atomic Spectra Database / Basic Atomic Spectroscopic
+        Data
+      source_declaration:
+        source: derived from Ar IE, NIST Atomic Spectra Database / Basic Atomic Spectroscopic
+          Data
+        unit: eV
+        value: 15.75961
+      status: imported
+      unit: eV
+      value: 15.75961
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:Ar+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:Ar+
+      source_declaration: registry:Ar+
+      status: reviewed
+      unit: eV
+      value: 0.0
+      evidence_tier: reviewed
+    ionization_energy_eV:
+      method: unknown
+      provenance:
+        citation: NIST ASD 5.12, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+      review_scope:
+      - ionization_energy_eV
+      source: NIST ASD 5.12, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+      source_declaration:
+        evidence_tier: reviewed
+        source: NIST ASD 5.12, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+        uncertainty:
+          absolute: 0.00012
+          unit: eV
+        unit: eV
+        value: 27.62967
+      status: imported
+      uncertainty:
+        absolute: 0.00012
+      unit: eV
+      value: 27.62967
+      evidence_tier: reviewed
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: NIST nominal argon atomic weight minus one electron mass; https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl?ele=Ar
+      review_scope:
+      - mass_amu
+      source: NIST nominal argon atomic weight minus one electron mass; https://physics.nist.gov/cgi-bin/Compositions/stand_alone.pl?ele=Ar
+      source_declaration:
+        approximation: Ionization mass defect is neglected; this is not an isotope-specific
+          mass.
+        electron_mass_amu: 0.000548579909
+        mass_inventory:
+          Ar: 1
+        operation: composition_mass_approximation
+        parent_nominal_mass_amu: 39.948
+      status: reviewed
+      unit: amu
+      value: 39.94745
+      evidence_tier: derived
+  provenance:
+    source_id: registry:Ar+
+  review_scope:
+  - state_existence
+  - excitation_energy_eV
+  source:
+    source_id: registry:Ar+
+  source_declaration:
+    J: 3/2
+    configuration: '[Ne]3s2 3p5'
+    excitation_energy_eV: 0.0
+    existence: confirmed
+    existence_source: NIST ASD 5.12, ground level, L8844; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+    kind: ground
+    label: X
+    parity: odd
+    status: reviewed
+    term: 2P
+  species: Ar+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: 2P
+  thermo:
+    high:
+    - 2.86999547
+    - -0.000142547242
+    - 9.36688776e-09
+    - 2.92580859e-12
+    - -3.58247941e-16
+    - 182702.617
+    - 3.5322998
+    low:
+    - 2.59316097
+    - -0.00132892944
+    - 5.26503944e-06
+    - -5.97956691e-09
+    - 2.18967862e-12
+    - 182878.368
+    - 5.44980575
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as Ar+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as Ar+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 2.86999547
+      - -0.000142547242
+      - 9.36688776e-09
+      - 2.92580859e-12
+      - -3.58247941e-16
+      - 182702.617
+      - 3.5322998
+      low:
+      - 2.59316097
+      - -0.00132892944
+      - 5.26503944e-06
+      - -5.97956691e-09
+      - 2.18967862e-12
+      - 182878.368
+      - 5.44980575
+      source: cantera bundled thermodynamic data, listed as Ar+ in nasa_gas.yaml
+      t_max: 6000.0
+      t_mid: 1000.0
+      t_min: 298.15
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 298.15
+    evidence_tier: imported
+  record_id: local-state:4ea537352f70776d6071

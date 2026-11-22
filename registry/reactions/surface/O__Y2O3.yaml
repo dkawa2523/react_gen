@@ -14,16 +14,17 @@ channels:
     datasets:
     - id: ds_O_Y2O3_gamma
       kind: sticking_coefficient
-      representation: reference_only
       unit: dimensionless
       source:
         source_type: acquisition_target
-        citation: Wall recombination probability for O on Y2O3; acquire from a
-          surface-loss measurement stating material, temperature and coverage.
+        citation: Wall recombination probability for O on Y2O3; acquire from a surface-loss
+          measurement stating material, temperature and coverage.
       status: needs_import
-      preferred: true
+      form: reference_only
+      review_scope:
+      - sticking_coefficient
 metadata:
   status: literature_supported
   notes:
-  - Wall loss usually controls the O density; omitting it biases the radical
-    balance by orders of magnitude. Gamma is an explicit acquisition gap.
+  - Wall loss usually controls the O density; omitting it biases the radical balance
+    by orders of magnitude. Gamma is an explicit acquisition gap.

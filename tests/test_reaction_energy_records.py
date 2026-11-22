@@ -17,10 +17,9 @@ from reactgen.records import (
     normalized_state_record,
     normalized_thermo,
     reaction_record_payload,
-    scientific_reaction_content,
 )
 from reactgen.registry import Registry
-from reactgen.units import AVOGADRO, JOULE_PER_EV
+from reactgen.units import JOULE_PER_EV
 
 
 def normalize(entry: dict) -> ReactionRecord:
@@ -61,31 +60,6 @@ def test_explicit_energy_review_does_not_inherit_channel_qualification() -> None
     assert qualified.energy_properties["threshold_eV"].reviewed_for("threshold_eV")
 
 
-def test_legacy_scalar_adapter_keeps_qualification_without_inventing_definition() -> None:
-    record = normalize(
-        {
-            "threshold_eV": 16,
-            "deltaE_products_minus_reactants_eV": -2,
-            "status": "reviewed",
-            "method": "measured",
-            "review_scope": ["threshold_eV"],
-            "source": {"citation": "legacy laboratory"},
-        }
-    )
-    threshold = record.energy_properties["threshold_eV"]
-    assert threshold.value == 16
-    assert threshold.definition is None
-    assert threshold.uncertainty is None
-    assert threshold.method == "measured"
-    assert threshold.source_declaration["legacy_scalar"] == "threshold_eV"
-    assert threshold.reviewed_for("threshold_eV")
-    assert not record.energy_properties["delta_e_eV"].reviewed_for("delta_e_eV")
-    assert record.threshold_eV == 16
-    assert record.delta_e_eV == -2
-    assert "threshold_eV" not in asdict(record)
-    assert "delta_e_eV" not in asdict(record)
-
-
 def test_portable_energy_roundtrip_preserves_independent_source_and_uncertainty() -> None:
     record = normalize(
         {
@@ -120,31 +94,6 @@ def test_portable_energy_roundtrip_preserves_independent_source_and_uncertainty(
     assert record.threshold_eV == 16
 
 
-def test_scalar_and_property_duplicates_require_agreement_after_conversion() -> None:
-    property_entry = {"value": 16 * JOULE_PER_EV * AVOGADRO, "unit": "J/mol"}
-    record = normalize(
-        {
-            "threshold_eV": 16,
-            "energy_properties": {
-                "threshold_eV": property_entry,
-            },
-        }
-    )
-    assert record.threshold_eV == pytest.approx(16)
-    assert record.energy_properties["threshold_eV"].unit == "J/mol"
-    with pytest.raises(ValueError, match="disagree"):
-        normalize({"threshold_eV": 17, "energy_properties": {"threshold_eV": property_entry}})
-
-
-def test_legacy_portable_scalar_compares_as_the_same_declaration() -> None:
-    record = normalize({"threshold_eV": 16, "status": "reviewed"})
-    payload = reaction_record_payload(record)
-    legacy = dict(payload)
-    legacy.pop("energy_properties")
-    legacy["threshold_eV"] = 16
-    assert scientific_reaction_content(legacy) == scientific_reaction_content(record)
-
-
 @pytest.mark.parametrize("definition", [False, 0, "", " ", {}, []])
 def test_malformed_definition_is_rejected(definition: object) -> None:
     with pytest.raises(ValueError, match="definition must be nonempty text"):
@@ -176,11 +125,16 @@ def test_quantity_definition_is_validated_without_restricting_new_quantities() -
 
 @pytest.mark.parametrize("value", [-1, float("nan"), float("inf")])
 def test_invalid_threshold_cannot_bypass_normalization(value: float) -> None:
-    with pytest.raises(ValueError, match="threshold_eV must be finite"):
-        normalize({"threshold_eV": value})
+    with pytest.raises(ValueError, match="finite"):
+        normalize({"energy_properties": {"threshold_eV": {"value": value, "unit": "eV"}}})
     record = normalize({})
-    with pytest.raises(ValueError, match="threshold_eV must be finite"):
-        replace(record, energy_properties={"threshold_eV": Property(value, "eV")})
+    with pytest.raises(ValueError, match="finite"):
+        replace(
+            record,
+            energy_properties={
+                "threshold_eV": Property(value, "eV", review_scope=("threshold_eV",))
+            },
+        )
 
 
 @pytest.mark.parametrize("entries", [False, [], {"threshold_eV": 16}, {"other": {"value": 1}}])
@@ -268,24 +222,13 @@ def test_registry_top_channel_does_not_promote_explicit_unreviewed_energy(tmp_pa
         tmp_path,
         {
             "status": "reviewed",
+            "review_scope": ["channel_assertion"],
             "energy_properties": {"threshold_eV": {"value": 16, "unit": "eV"}},
         },
     )
     record = EvidenceCatalog.load(root).reaction_records[0]
     assert record.reviewed_for("channel_assertion")
     assert not record.energy_properties["threshold_eV"].reviewed_for("threshold_eV")
-
-
-def test_registry_top_channel_scalar_duplicate_is_checked(tmp_path) -> None:
-    root = write_registry_channel(
-        tmp_path,
-        {
-            "threshold_eV": 17,
-            "energy_properties": {"threshold_eV": {"value": 16, "unit": "eV"}},
-        },
-    )
-    with pytest.raises(ValueError, match="disagree"):
-        EvidenceCatalog.load(root)
 
 
 def encoded_energy(unit: str, scale: float, **annotations) -> Property:

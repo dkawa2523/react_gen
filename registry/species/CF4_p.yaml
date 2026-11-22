@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: CF4+
-display_name: CF4+
 composition:
   C: 1
   F: 4
@@ -12,35 +11,74 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 88.0037514
-    unit: amu
-    source: CF4 mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: null
-    unit: D
-    source: null
-  enthalpy_formation_eV:
-    value: 5.028063556775134
-    unit: eV
-    source: derived from CF4 ΔfH° and evaluated IE<=14.7 eV
-    quality: estimated
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: estimated
   notes:
   - Parent CF4+ is retained as an effective/surrogate ion; CF4 ionization is often
     dissociative.
+records:
+- evidence_tier: estimated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: derived from CF4 ΔfH° and evaluated IE<=14.7 eV
+      review_scope:
+      - enthalpy_formation_eV
+      source: derived from CF4 ΔfH° and evaluated IE<=14.7 eV
+      source_declaration:
+        quality: estimated
+        source: derived from CF4 ΔfH° and evaluated IE<=14.7 eV
+        unit: eV
+        value: 5.028063556775134
+      status: imported
+      unit: eV
+      value: 5.028063556775134
+      evidence_tier: estimated
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:CF4+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:CF4+
+      source_declaration: registry:CF4+
+      status: estimated
+      unit: eV
+      value: 0.0
+      evidence_tier: estimated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: CF4 mass minus electron mass
+      review_scope:
+      - mass_amu
+      source: CF4 mass minus electron mass
+      source_declaration:
+        source: CF4 mass minus electron mass
+        unit: amu
+        value: 88.0037514
+      status: imported
+      unit: amu
+      value: 88.0037514
+      evidence_tier: imported
+  provenance:
+    source_id: registry:CF4+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:CF4+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: CF4+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: estimated
+  record_id: local-state:e7ac474193b62ea4350b

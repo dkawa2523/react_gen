@@ -53,6 +53,7 @@ def document(**changes: object) -> dict:
         },
         "uncertainty": {"absolute": 1e-16},
         "source": {"provider": "laboratory", "record_id": "same"},
+        "review_scope": ["rate_coefficient"],
     }
     result.update(changes)
     return result
@@ -118,7 +119,7 @@ def test_unit_equivalence_does_not_erase_other_scientific_meaning(change) -> Non
 
 def test_same_unit_small_change_is_not_conversion_roundoff() -> None:
     first, _ = copies()
-    second = replace(first, params={"value": 1e-15 * (1 + 5e-13)})
+    second = replace(first, parameters={"value": 1e-15 * (1 + 5e-13)})
     assert not scientific_datasets_equivalent(first, second)
     alias = replace(first, unit="m^3/s")
     assert scientific_datasets_equivalent(first, alias)
@@ -146,16 +147,6 @@ def test_unknown_and_contradictory_source_fields_are_retained() -> None:
     assert not scientific_datasets_equivalent(first, replace(second, source_declaration=raw))
 
 
-def test_matching_one_original_alias_does_not_erase_a_contradictory_alias_unit() -> None:
-    first, second = copies()
-    left, right = deepcopy(first.source_declaration), deepcopy(second.source_declaration)
-    left["params"] = right["params"] = {"value": 42}
-    assert not scientific_datasets_equivalent(
-        replace(first, source_declaration=left),
-        replace(second, source_declaration=right),
-    )
-
-
 def test_arrhenius_amplitude_and_explicit_activation_energy_units_compare() -> None:
     base = document(
         form="arrhenius",
@@ -175,7 +166,7 @@ def test_arrhenius_amplitude_and_explicit_activation_energy_units_compare() -> N
     )
     assert scientific_datasets_equivalent(first, second)
     assert not scientific_datasets_equivalent(
-        first, replace(second, params=second.params | {"b": 1})
+        first, replace(second, parameters=second.parameters | {"b": 1})
     )
 
 
@@ -224,7 +215,9 @@ def test_unknown_quantity_does_not_inherit_activation_energy_semantics() -> None
             reference_temperature_K=300,
         )
     )
-    second = replace(first, params=first.params | {"Ea": JOULE_PER_EV}, parameter_units={"Ea": "J"})
+    second = replace(
+        first, parameters=first.parameters | {"Ea": JOULE_PER_EV}, parameter_units={"Ea": "J"}
+    )
     assert not scientific_datasets_equivalent(first, second)
 
 

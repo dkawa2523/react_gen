@@ -20,7 +20,7 @@ from reactgen import export
 from reactgen.case import Case, Limits
 from reactgen.cli import main
 from reactgen.evidence import EvidenceCatalog
-from reactgen.model import numerical_requirements
+from reactgen.model import Requirement
 from reactgen.network_matrix import (
     MAX_MATRIX_COLUMNS,
     _column_bounds,
@@ -173,9 +173,8 @@ def test_unselected_judgment_is_distinct_in_badges_filters_and_graphs(tmp_path: 
     assert completed.returncode == 0, completed.stderr
 
 
-@pytest.mark.parametrize("historical", [False, True])
-def test_network_preserves_saved_scientific_meaning_and_absence_without_reassessment(
-    tmp_path: Path, monkeypatch, historical: bool
+def test_network_preserves_saved_scientific_meaning_without_reassessment(
+    tmp_path: Path, monkeypatch
 ) -> None:
     saved = export.document(
         analyze(Case("meaning", ("Ar",), limits=Limits(max_depth=1)), EvidenceCatalog.load(None))
@@ -197,15 +196,17 @@ def test_network_preserves_saved_scientific_meaning_and_absence_without_reassess
         ],
         dependencies=[[state_id, "state"]],
     )
-    if historical:
-        assessment["proposition"] = ""
-        for key in ("scope", "requirements", "dependencies"):
-            assessment.pop(key)
-    reaction["thermochemistry"] = {
-        "delta_h_eV": 0,
-        "delta_h_reference_temperature_K": 0,
-        "delta_h_standard_pressure_Pa": 100000,
-        "threshold_eV": 12.5,
+    reaction["thermochemical_calculations"] = {
+        "delta_h_eV": {
+            "status": "computed",
+            "value": 0,
+            "unit": "eV",
+            "reason": "saved formation difference",
+            "conditions": {
+                "delta_h_reference_temperature_K": 0,
+                "delta_h_standard_pressure_Pa": 100000,
+            },
+        },
     }
     reaction["data_use"].update(
         status="needs_transform",
@@ -213,22 +214,17 @@ def test_network_preserves_saved_scientific_meaning_and_absence_without_reassess
         value=0,
         unit="1",
         dataset_id="adopted",
-        required_inputs=["electron_energy_distribution"],
-        required_transforms=["surface_flux_conversion"],
-        selection={"sticking_coefficient": {"record": "adopted"}},
         disagreements=["alternative"],
         reason="Saved selection and applicability reason.",
     )
     use = reaction["data_use"]
-    if historical:
-        use.pop("requirements")
-    else:
-        use["requirements"] = [
-            asdict(item)
-            for item in numerical_requirements(
-                use["required_inputs"], use["required_transforms"], "adopted", use["reason"]
-            )
-        ]
+    use["requirements"] = [
+        asdict(Requirement(role, "adopted", quantity, use["reason"]))
+        for role, quantity in (
+            ("external_models", "electron_energy_distribution"),
+            ("transforms", "surface_flux_conversion"),
+        )
+    ]
     reaction["evidence"]["overlay_datasets"] = [
         {
             "id": "adopted",
@@ -258,7 +254,7 @@ def test_network_preserves_saved_scientific_meaning_and_absence_without_reassess
     shown = next(item for item in payload["reactions"] if item["id"] == reaction["id"])
     shown_state = next(item for item in payload["states"] if item["id"] == state_id)
     assert shown["assessments"] == reaction["assessments"]
-    assert shown["thermochemistry"] == reaction["thermochemistry"]
+    assert shown["thermochemical_calculations"] == reaction["thermochemical_calculations"]
     assert shown["data_use"] == reaction["data_use"]
     assert shown["evidence"] == reaction["evidence"]
     assert shown_state["assessments"] == state["assessments"]
@@ -283,16 +279,9 @@ assert.ok(el('energy-values').innerHTML.includes('ΔH reference temperature / K<
 assert.ok(!el('energy-values').innerHTML.includes('12.5'));
 assert.ok(el('sources').innerHTML.includes('Source-declared threshold</dt><dd>12.5 eV'));
 assert.ok(el('participant-assertions').innerHTML.includes('Saved state evidence'));
-const a = reaction.assessments.state;
-if (a.proposition) {
-  assert.ok(el('assessments').innerHTML.includes('participant support &lt;claim&gt;'));
-  assert.ok(el('assessments').innerHTML.includes('Binding is not observed existence.'));
-  assert.ok(el('assessments').innerHTML.includes('Depends on:'));
-} else {
-  assert.ok(el('assessments').innerHTML.includes('Proposition not recorded'));
-  assert.ok(el('assessments').innerHTML.includes('Scope not recorded for this assessment.'));
-  assert.ok(!el('assessments').innerHTML.includes('Binding is not observed existence.'));
-}
+assert.ok(el('assessments').innerHTML.includes('participant support &lt;claim&gt;'));
+assert.ok(el('assessments').innerHTML.includes('Binding is not observed existence.'));
+assert.ok(el('assessments').innerHTML.includes('Depends on:'));
 """
         encoded = json.dumps(
             {"source": _DOM_STUB + "\n" + scripts[-1] + "\n" + assertions, "data": scripts[0]}

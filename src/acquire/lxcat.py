@@ -24,7 +24,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from acquire import download, snapshot
+from acquire.results import Acquired
 from reactgen.chemistry import parse_equation
+from reactgen.data_requests import DataRequest
 
 RULE = re.compile(r"^-{5,}\s*$")
 HEADER = re.compile(r"^([A-Z][A-Z._ ]*):\s*(.*)$")
@@ -211,3 +214,51 @@ def _number(text: str) -> float | None:
         return float(text)
     except ValueError:
         return None
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    data = download.file_input("lxcat", inputs, out, requests)
+    if data.raw is None:
+        return data
+    raw = data.raw[0]
+    data.kind = "cross_section"
+    for index, process in enumerate(parse_text(raw.decode("utf-8", errors="replace"))):
+        scope = channel_scope(process)
+        asset = snapshot.write_table(
+            out, f"{process.label}_{index}", process.table, "energy_eV,cross_section_m2"
+        )
+        data.records.append(
+            {
+                "reaction": process.equation or None,
+                "type": process_type(process.kind, process.equation, scope=scope),
+                "form": "table",
+                "unit": "m2",
+                "independent_variable": "electron_energy",
+                "observable": observable(process.kind, process.headers),
+                "channel_scope": scope,
+                "asset": asset,
+                "energy_properties": (
+                    {
+                        "threshold_eV": {
+                            "value": process.threshold_eV,
+                            "unit": "eV",
+                            "status": "imported",
+                        }
+                    }
+                    if process.threshold_eV is not None
+                    else {}
+                ),
+                "status": "imported",
+                "notes": process.headers.get("COMMENT"),
+                "source_declaration": {
+                    "kind": process.kind,
+                    "target": process.target,
+                    "headers": dict(process.headers),
+                },
+            }
+        )
+    return data
+
+
+INPUT_FIELDS = frozenset(["catalog", "citation", "file", "source_id"])
+FILE_FIELDS = frozenset(["catalog", "file"])

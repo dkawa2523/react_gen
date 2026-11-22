@@ -1,34 +1,42 @@
 """Endpoint screening over already qualified scientific inputs.
 
-Source retrieval, source review and quantity selection remain in assessment.
+Source retrieval belongs to explicit acquisition; qualification and quantity
+selection are supplied by the common scientific context.
 This module owns endpoint arithmetic choices, collision-condition applicability
-and the named energy-conservation proposition. Values never establish a rate,
-mechanism, lifetime or the simultaneous feasibility of a multi-event pathway.
+and the named energy-conservation proposition. The independent proton-transfer
+calculation uses finite-temperature conjugate-pair inputs. These values do not
+establish a rate, mechanism, lifetime or a multi-event pathway.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import replace
-from math import fsum, isclose, isfinite
-from typing import cast
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
+from math import fsum, isclose, isfinite, nextafter
+from typing import Literal, cast
 
 from reactgen.case import CollisionPair, Conditions
+from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
 from reactgen.energy import (
+    COMPLETE_RELATION_CONFLICT,
     EnergyDifference,
     EnergyInput,
     EnergyRelations,
-    admissible_differences,
-    complete_level_differences,
+    LevelChange,
+    complete_route_conflicts,
+    derived_endpoint_differences,
+    distinct_endpoint_estimates,
     endpoint_order_issue,
-    formation_differences,
     level_differences,
     physical_coefficients,
-    reduced_differences,
 )
 from reactgen.model import (
     ELECTRON,
     EXACT_STATE_RELATION_OPERATIONS,
+    GROUP_ENERGY_LOWER,
+    GROUP_ENERGY_UPPER,
     Assessment,
     CandidateSet,
     ReactionCandidate,
@@ -38,7 +46,9 @@ from reactgen.model import (
     ThermochemicalCalculation,
     binary_collision_partners,
     side_key,
+    stoichiometric_sum,
 )
+from reactgen.process import isotope_inventory_requirements
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.thermo import net_stoichiometry
 
@@ -47,6 +57,74 @@ VERDICT_FAIL = "fail"
 VERDICT_UNKNOWN = "unknown"
 VERDICT_NA = "not_applicable"
 COLLISION_CONDITION_NOT_APPLICABLE = "no specified projectile/target pair applies to this channel"
+
+_ExitBalance = Literal["nonnegative", "positive", "zero"]
+_EXIT_BALANCE_REASON: dict[_ExitBalance, str] = {
+    "nonnegative": "the exit requires nonnegative energy",
+    "positive": "an emitted photon and product recoil require positive energy",
+    "zero": "an isolated fixed single-product exit requires zero",
+}
+
+
+@dataclass(frozen=True)
+class CompleteLevelGroup:
+    """Exhaustive member list with the qualified declaration that supplies it."""
+
+    members: tuple[str, ...]
+    source: dict
+    issues: tuple[Requirement, ...] = ()
+
+
+@dataclass(frozen=True)
+class _GroupEndpoints:
+    group: str
+    calculations: dict[str, ThermochemicalCalculation] = field(default_factory=dict)
+    requirements: tuple[Requirement, ...] = ()
+    member_ranges: dict[str, tuple[float, float]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _EndpointEstimate:
+    point: ThermochemicalCalculation
+    competing: tuple[EnergyDifference, ...] = ()
+    declared_intervals: tuple[EnergyDifference, ...] = ()
+    unlinked: tuple[Requirement, ...] = ()
+
+    def available(self) -> tuple[EnergyDifference, ...]:
+        if self.competing:
+            return self.competing
+        if self.point.value is None:
+            return ()
+        return (EnergyDifference(self.point.value, self.point.operation, self.point.inputs),)
+
+
+@dataclass(frozen=True)
+class CollisionCondition:
+    """Entrance energy bound to one reaction, with its supported coordinates."""
+
+    matched: bool
+    relative_eV: float | None = None
+    inputs: tuple[dict, ...] = ()
+    requirements: tuple[Requirement, ...] = ()
+    lab_eV: float | None = None
+    lab_projectile: str | None = None
+    fractions: dict[str, float] = field(default_factory=dict)
+    mass_requirements: tuple[Requirement, ...] = ()
+
+    def energy_on_axis(
+        self, frame: str, projectile: str | None
+    ) -> tuple[float | None, tuple[Requirement, ...]]:
+        if frame == "com":
+            return self.relative_eV, self.requirements
+        if projectile == self.lab_projectile and self.lab_eV is not None:
+            return self.lab_eV, ()
+        if self.relative_eV is None:
+            return None, self.requirements
+        if projectile is not None and (fraction := self.fractions.get(projectile)):
+            value = self.relative_eV / fraction
+            if isfinite(value):
+                return value, ()
+        return None, self.mass_requirements
 
 
 def calculation_reason(requirements: tuple[Requirement, ...]) -> str:
@@ -68,25 +146,19 @@ def screening_calculations(
     property_issues: dict[tuple[str, str], tuple[Requirement, ...]],
     state_assessments: dict[str, dict[str, Assessment]],
     level_transitions: tuple[tuple[str, str], ...],
-) -> tuple[dict[str, ThermochemicalCalculation], Assessment]:
-    if outside_scope := _screening_scope(reaction, candidates, conservation):
-        return {}, outside_scope
-    selected = collision_condition(reaction, conditions)
-    relative, collision_inputs, collision_requirements = (
-        relative_collision_energy(
-            reaction, candidates.states, values, *selected, property_issues=property_issues
-        )
-        if selected is not None and binary_collision_partners(reaction.reactants) is not None
-        else (None, (), ())
-    )
-    collision_context = {} if relative is None else {"relative_collision_energy_eV": relative}
+    collision: CollisionCondition | None = None,
+    complete_groups: Mapping[str, CompleteLevelGroup] | None = None,
+) -> tuple[dict[str, ThermochemicalCalculation], dict[str, Assessment]]:
+    """Evaluate endpoints and, when selected, compare the collision energy budget."""
+    if outside_scope := _screening_scope(reaction, candidates, conservation, conditions, collision):
+        return {}, {"energy": outside_scope}
     net = net_stoichiometry(reaction)
     coefficients = {state: n for state, n in net.items() if state != ELECTRON}
     shared_transition = None
     if len(level_transitions) == 1:
         initial, final = level_transitions[0]
         shared_transition = (initial, final) if coefficients == {initial: -1, final: 1} else None
-    calculations = _level_calculations(
+    calculations, level_changes = _level_calculations(
         level_transitions if shared_transition is None else (),
         candidates,
         energy_states,
@@ -95,52 +167,248 @@ def screening_calculations(
         identity_requirements,
         alternative_values,
         property_issues,
+        reaction_id=reaction.id,
     )
-    if requirements := _isotope_requirements(reaction, conservation):
-        unavailable = ThermochemicalCalculation(
-            "unavailable", None, "eV", calculation_reason(requirements), requirements
-        )
-        calculations.update(
-            state_energy_difference_eV=unavailable,
-            collision_energy_margin_eV=replace(
-                unavailable, conditions=collision_context, inputs=collision_inputs
-            ),
-        )
-        if shared_transition is not None:
-            calculations["level_gap_1_eV"] = _level_gap_result(
-                *shared_transition, unavailable, event_equivalent=True
+    estimate = partial(
+        _endpoint_difference,
+        reaction,
+        values=values,
+        relations=relations,
+        selection=selection,
+        alternative_values=alternative_values,
+        energy_states=energy_states,
+        identity_requirements=identity_requirements,
+        property_issues=property_issues,
+    )
+    requirements = _isotope_requirements(reaction, conservation)
+    if requirements:
+        endpoint = _EndpointEstimate(
+            ThermochemicalCalculation(
+                "unavailable", None, "eV", calculation_reason(requirements), requirements
             )
-        return calculations, _budget_result(VERDICT_UNKNOWN, unavailable.reason, requirements)
+        )
+    else:
+        endpoint = estimate(
+            candidates,
+            coefficients,
+            level_changes=level_changes,
+        )
+    difference = endpoint.point
+    if shared_transition is not None:
+        calculations["level_gap_1_eV"] = _level_gap_result(
+            *shared_transition, difference, reaction_id=reaction.id
+        )
+    collision = collision or resolve_collision(
+        reaction, candidates.states, values, conditions, property_issues=property_issues
+    )
+    relative = collision.relative_eV
+    collision_context = {} if relative is None else {"relative_collision_energy_eV": relative}
+    extra_claims: dict[str, Assessment] = {}
+    if requirements and collision.matched:
+        energy = _budget_result(VERDICT_UNKNOWN, difference.reason, requirements)
+        margin = difference
+    else:
+        group = (
+            _group_endpoints(
+                reaction,
+                coefficients,
+                energy_states,
+                complete_groups or {},
+                lambda expanded, net: estimate(expanded, net, level_changes=[]),
+            )
+            if not requirements and difference.value is None
+            else None
+        )
+        if group is not None:
+            calculations.update(group.calculations)
+            difference = _group_endpoint_result(group, reaction.id)
+        balance = _exit_balance(reaction)
+        model_issue = _collision_model_requirement(reaction, _single_product(reaction))
+        energy, margin = _collision_budget(
+            reaction,
+            difference,
+            collision,
+            balance,
+            model_issue,
+            group=group,
+            competing=endpoint.competing,
+            unlinked=endpoint.unlinked,
+        )
+        energy = _bound_endpoint_applicability(
+            energy, reaction, coefficients, candidates, state_assessments
+        )
+        bounds, comparison = _collision_evidence(
+            reaction.id,
+            collision,
+            endpoint if group is None and model_issue is None else None,
+            balance,
+            energy,
+        )
+        calculations.update(bounds)
+        if comparison is not None:
+            extra_claims["energy_comparison"] = _bound_endpoint_applicability(
+                comparison, reaction, coefficients, candidates, state_assessments
+            )
+    calculations.update(
+        state_energy_difference_eV=difference,
+        collision_energy_margin_eV=replace(
+            margin,
+            conditions=collision_context,
+            inputs=(
+                {"calculation": "state_energy_difference_eV", "coefficient": -1.0},
+                *collision.inputs,
+            ),
+            dependencies=(DataRequest(reaction.id, "state_energy_difference_eV"),),
+        ),
+    )
+    return calculations, {"energy": energy, **extra_claims}
+
+
+def _group_endpoints(
+    reaction: ReactionCandidate,
+    coefficients: dict[str, float],
+    energy_states: Mapping[str, StateCandidate],
+    groups: Mapping[str, CompleteLevelGroup],
+    estimate: Callable[[CandidateSet, dict[str, float]], _EndpointEstimate],
+) -> _GroupEndpoints | None:
+    """Vary one defined group on one side, preserving all other physical endpoints."""
+    if not groups or _collision_model_requirement(reaction, capture=False) is not None:
+        return None
+    reactants = {term.species for term in reaction.reactants}
+    products = {term.species for term in reaction.products}
+    unresolved = {
+        state_id
+        for state_id in (reactants | products) - {ELECTRON}
+        if energy_states[state_id].state.resolution != "resolved"
+    }
+    if len(unresolved) != 1:
+        return None
+    group_id = next(iter(unresolved))
+    if group_id not in reactants ^ products or (group := groups.get(group_id)) is None:
+        return None
+    if group.issues:
+        return _GroupEndpoints(group_id, requirements=group.issues)
+    expanded = CandidateSet(states=dict(energy_states))
+    unchanged = {key: number for key, number in coefficients.items() if key != group_id}
+    missing = []
+    inputs = [group.source]
+    ranges = {}
+    for member in group.members:
+        if member not in energy_states:
+            missing.append(
+                Requirement(
+                    "source_information",
+                    member,
+                    "state_energy_identity",
+                    "obtain the declared group's resolved member",
+                )
+            )
+            continue
+        net = unchanged | {
+            member: stoichiometric_sum((unchanged.get(member, 0), coefficients[group_id]))
+        }
+        endpoint = estimate(expanded, {key: number for key, number in net.items() if number})
+        point = endpoint.point
+        estimates = endpoint.available()
+        if not estimates or endpoint.unlinked:
+            missing.extend(
+                point.requirements
+                or (
+                    Requirement(
+                        "source_information", member, "state_energy_difference_eV", point.reason
+                    ),
+                )
+            )
+            continue
+        values = [result.value for result in estimates]
+        ranges[member] = min(values), max(values)
+        for result in estimates:
+            inputs.append(
+                {
+                    "operation": "group_member_endpoint",
+                    "member": member,
+                    "member_delta_e_eV": result.value,
+                }
+            )
+            inputs.extend(result.inputs)
+    if missing:
+        return _GroupEndpoints(group_id, requirements=tuple(dict.fromkeys(missing)))
+    calculations = {
+        quantity: ThermochemicalCalculation(
+            "computed",
+            value,
+            "eV",
+            "Extremum across applicable endpoint estimates of all declared resolved members.",
+            inputs=tuple(inputs),
+            operation="complete_group_endpoint_extremum",
+        )
+        for quantity, value in (
+            (GROUP_ENERGY_LOWER, min(lower for lower, _ in ranges.values())),
+            (GROUP_ENERGY_UPPER, max(upper for _, upper in ranges.values())),
+        )
+    }
+    return _GroupEndpoints(group_id, calculations, member_ranges=ranges)
+
+
+def _group_endpoint_result(group: _GroupEndpoints, reaction_id: str) -> ThermochemicalCalculation:
+    if group.requirements:
+        return ThermochemicalCalculation(
+            "unavailable", None, "eV", calculation_reason(group.requirements), group.requirements
+        )
+    return ThermochemicalCalculation(
+        "unavailable",
+        None,
+        "eV",
+        "This endpoint is a complete group with a range of energies.",
+        inputs=({"calculation": GROUP_ENERGY_LOWER}, {"calculation": GROUP_ENERGY_UPPER}),
+        operation="complete_group_endpoint_range",
+        dependencies=(
+            DataRequest(reaction_id, GROUP_ENERGY_LOWER),
+            DataRequest(reaction_id, GROUP_ENERGY_UPPER),
+        ),
+    )
+
+
+def _endpoint_difference(
+    reaction: ReactionCandidate,
+    candidates: CandidateSet,
+    coefficients: dict[str, float],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    relations: EnergyRelations,
+    selection: DataSelection | None,
+    alternative_values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    level_changes: list[LevelChange],
+    *,
+    energy_states: Mapping[str, StateCandidate],
+    identity_requirements: dict[str, tuple[Requirement, ...]],
+    property_issues: dict[tuple[str, str], tuple[Requirement, ...]],
+) -> _EndpointEstimate:
     participants = tuple(coefficients)
     vector = physical_coefficients(coefficients, energy_states)
     unresolved = any(_unresolved_energy_state(state, candidates) for state in participants)
     cycle_requirements: list[Requirement] = []
     direct = [] if unresolved else relations.difference(vector, cycle_requirements)
+    direct_requirements = tuple(cycle_requirements)
     policy = selection.for_quantity("delta_e_eV", reaction.id) if selection else None
     derived = (
         []
         if unresolved
-        else formation_differences(
-            coefficients, energy_states, values, requirements=cycle_requirements
+        else derived_endpoint_differences(
+            coefficients,
+            vector,
+            energy_states,
+            values,
+            relations,
+            requirements=cycle_requirements,
+            level_changes=level_changes,
         )
     )
-    if not unresolved:
-        derived.extend(
-            reduced_differences(coefficients, energy_states, values, relations, cycle_requirements)
-        )
-        derived.extend(
-            complete_level_differences(
-                coefficients,
-                _computed_level_changes(level_transitions, calculations),
-                energy_states,
-                values,
-                relations,
-            )
-        )
-        derived = admissible_differences(vector, derived, cycle_requirements)
     proposals, constrained = _selected_direct_differences(direct, policy)
     if not constrained:
         proposals.extend(derived)
+    proposals = distinct_endpoint_estimates(proposals)
+    cycle_requirements = _relation_requests(cycle_requirements, reaction.id)
+    conflicts = () if constrained else complete_route_conflicts(cycle_requirements)
     difference = _state_difference_calculation(
         reaction.id,
         participants,
@@ -149,16 +417,10 @@ def screening_calculations(
         identity_requirements,
         values,
         _explain_property_issues(cycle_requirements, property_issues),
+        conflicts=conflicts,
     )
     if constrained and not proposals:
-        rejected = tuple(
-            item
-            for item in cycle_requirements
-            if policy is not None
-            and item.target == policy.record
-            and item.responsibility == "source_review"
-        )
-        requirements = rejected or (
+        requirements = _selected_relation_reviews(direct_requirements, policy, relations) or (
             Requirement(
                 "source_selection",
                 reaction.id,
@@ -170,35 +432,40 @@ def screening_calculations(
         difference = ThermochemicalCalculation(
             "unavailable", None, "eV", calculation_reason(requirements), requirements
         )
-    alternatives = _difference_alternatives(
-        difference, [*direct, *derived], alternative_values, vector
-    )
-    if alternatives:
-        difference = replace(difference, alternatives=alternatives)
-    energy, margin = _collision_budget(
-        reaction, difference, selected is not None, relative, collision_requirements
-    )
-    energy = _bound_endpoint_applicability(
-        energy, reaction, coefficients, candidates, state_assessments
-    )
-    calculations.update(
-        state_energy_difference_eV=difference,
-        collision_energy_margin_eV=replace(
-            margin, conditions=collision_context, inputs=(*margin.inputs, *collision_inputs)
+    offered = [*direct, *derived]
+    if _more_endpoint_values(difference, values, alternative_values):
+        offered.extend(
+            derived_endpoint_differences(
+                coefficients,
+                vector,
+                energy_states,
+                alternative_values,
+                relations,
+                level_changes=level_changes,
+            )
+        )
+    alternatives = _difference_alternatives(difference, offered, vector)
+    difference = replace(
+        difference,
+        dependencies=tuple(
+            {item.key: item for proposal in offered for item in proposal.dependencies}.values()
         ),
     )
-    if shared_transition is not None:
-        calculations["level_gap_1_eV"] = _level_gap_result(
-            *shared_transition, difference, event_equivalent=True
-        )
-    calculations.update(
-        _proton_transfer_calculations(reaction, net, candidates, values, alternative_values)
+    competing = tuple(proposals) if conflicts or len({item.value for item in proposals}) > 1 else ()
+    return _EndpointEstimate(
+        replace(difference, alternatives=alternatives) if alternatives else difference,
+        competing,
+        tuple(item for item in proposals if item.declared_range is not None),
+        conflicts,
     )
-    return calculations, energy
 
 
 def _screening_scope(
-    reaction: ReactionCandidate, candidates: CandidateSet, conservation: Assessment
+    reaction: ReactionCandidate,
+    candidates: CandidateSet,
+    conservation: Assessment,
+    conditions: Conditions,
+    collision: CollisionCondition | None,
 ) -> Assessment | None:
     if reaction.surface is not None or reaction.family == "surface":
         return Assessment(
@@ -226,6 +493,19 @@ def _screening_scope(
             scope="Gas collisions only.",
         )
     if non_gas:
+        matched = (
+            collision.matched
+            if collision is not None
+            else _collision_condition(reaction, conditions) is not None
+        )
+        if not matched:
+            return Assessment(
+                VERDICT_NA,
+                (),
+                COLLISION_CONDITION_NOT_APPLICABLE,
+                proposition="collision_energy_necessary_condition",
+                scope="Gas collisions only.",
+            )
         reason = "identify participant phases before screening the event"
         return Assessment(
             VERDICT_UNKNOWN,
@@ -249,13 +529,20 @@ def _level_calculations(
     identities: dict[str, tuple[Requirement, ...]],
     alternative_values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     property_issues: dict[tuple[str, str], tuple[Requirement, ...]],
-) -> dict[str, ThermochemicalCalculation]:
+    *,
+    reaction_id: str,
+) -> tuple[dict[str, ThermochemicalCalculation], list[LevelChange]]:
     calculations = {}
+    changes = []
     for number, (initial, final) in enumerate(sorted(transitions), start=1):
         cycle_requirements: list[Requirement] = []
         proposals = level_differences(
             initial, final, energy_states, values, relations, cycle_requirements
         )
+        offered = proposals
+        proposals = distinct_endpoint_estimates(proposals)
+        cycle_requirements = _relation_requests(cycle_requirements, reaction_id)
+        conflicts = complete_route_conflicts(cycle_requirements)
         gap = _state_difference_calculation(
             f"{initial} → {final}",
             (initial, final),
@@ -265,35 +552,55 @@ def _level_calculations(
             values,
             _explain_property_issues(cycle_requirements, property_issues),
             quantity="internal_level_gap",
+            conflicts=conflicts,
         )
-        calculations[f"level_gap_{number}_eV"] = _level_gap_result(
+        if _more_endpoint_values(gap, values, alternative_values):
+            offered = level_differences(
+                initial, final, energy_states, alternative_values, relations
+            )
+        name = f"level_gap_{number}_eV"
+        calculations[name] = _level_gap_result(
             initial,
             final,
             replace(
                 gap,
                 alternatives=_difference_alternatives(
                     gap,
-                    proposals,
-                    alternative_values,
+                    offered,
                     physical_coefficients({initial: -1.0, final: 1.0}, energy_states),
                 ),
             ),
         )
-    return calculations
+        applicable: tuple[EnergyDifference, ...] = ()
+        retain_sources = any(
+            "calculation_report_sha256" in term
+            for proposal in proposals
+            for term in proposal.original_inputs
+        )
+        if conflicts or retain_sources or len({item.value for item in proposals}) > 1:
+            applicable = tuple(proposals)
+        elif gap.value is not None:
+            applicable = (
+                EnergyDifference(
+                    gap.value,
+                    gap.operation,
+                    ({"calculation": name, "coefficient": 1.0},),
+                    source_inputs=proposals[0].original_inputs,
+                    dependencies=(DataRequest(reaction_id, name),),
+                ),
+            )
+        changes.append(LevelChange(initial, final, applicable, conflicts))
+    return calculations, changes
 
 
-def _computed_level_changes(
-    transitions: tuple[tuple[str, str], ...],
-    calculations: dict[str, ThermochemicalCalculation],
-) -> tuple[tuple[str, str, str, float], ...]:
-    changes = []
-    for number, (initial, final) in enumerate(sorted(transitions), start=1):
-        name = f"level_gap_{number}_eV"
-        gap = calculations.get(name)
-        if gap is None or gap.value is None:
-            return ()
-        changes.append((initial, final, name, gap.value))
-    return tuple(changes)
+def _relation_requests(requirements: list[Requirement], reaction_id: str) -> list[Requirement]:
+    """Keep source work targets while requesting the represented physical endpoint."""
+    return [
+        replace(item, data_request=DataRequest(reaction_id, "delta_e_eV"))
+        if item.quantity == "delta_e_eV"
+        else item
+        for item in requirements
+    ]
 
 
 def _level_gap_result(
@@ -301,20 +608,21 @@ def _level_gap_result(
     final: str,
     gap: ThermochemicalCalculation,
     *,
-    event_equivalent: bool = False,
+    reaction_id: str | None = None,
 ) -> ThermochemicalCalculation:
     if gap.value is None:
         reason = gap.reason
     else:
         direction = "upward" if gap.value > 0 else "downward" if gap.value < 0 else "equal energy"
         reason = f"nominal single-particle internal energy gap ({direction})"
-    if event_equivalent:
+    if reaction_id is not None:
         # This pair is the entire uncancelled event. Keep the selected result
         # and trace its sources and alternatives through the event calculation.
         gap = replace(
             gap,
             inputs=({"calculation": "state_energy_difference_eV", "coefficient": 1.0},),
             operation="single_level_event_difference",
+            dependencies=(DataRequest(reaction_id, "state_energy_difference_eV"),),
             alternatives=(),
         )
     return replace(
@@ -332,7 +640,6 @@ def _unresolved_energy_state(state_id: str, candidates: CandidateSet) -> bool:
 def _difference_alternatives(
     result: ThermochemicalCalculation,
     proposals: list[EnergyDifference],
-    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     vector: dict[StateKey, float] | None = None,
 ) -> tuple[dict, ...]:
     output: list[dict] = [
@@ -346,68 +653,31 @@ def _difference_alternatives(
         for item in proposals
         if item.inputs != result.inputs or item.value != result.value
     ]
-    if result.value is not None:
-        output.extend(_substituted_inputs(result, values))
     if vector:
         output = [item for item in output if endpoint_order_issue(vector, item["value"]) is None]
     unique = {repr(item): item for item in output}
     return tuple(unique.values())
 
 
-def _substituted_inputs(
+def _more_endpoint_values(
     result: ThermochemicalCalculation,
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
-) -> list[dict]:
-    alternatives = []
-    for index, term in enumerate(result.inputs):
+    alternatives: dict[tuple[str, str], tuple[EnergyInput, ...]],
+) -> bool:
+    """Reclose an offered cycle when a selected input hides another qualified value."""
+    if result.value is None:
+        return False
+    for term in result.inputs:
         target, quantity = term.get("target"), term.get("quantity")
         if not isinstance(target, str) or not isinstance(quantity, str):
             continue
-        original = next(
-            (
-                item
-                for item in values.get((target, quantity), ())
-                if item.record_ref == term.get("record_ref")
-            ),
-            None,
-        )
-        if original is None:
-            continue
-        for other in values.get((target, quantity), ()):
-            if other.record_ref == original.record_ref or not _same_energy_input(original, other):
-                continue
-            reference = other.reference
-            if reference is not None and reference.temperature_K != result.conditions.get(
-                "reference_temperature_K", 0
-            ):
-                continue
-            coefficient = term["coefficient"]
-            substituted = other.term(coefficient)
-            alternatives.append(
-                {
-                    "value": cast(float, result.value)
-                    + coefficient * (other.value - term["value_eV"]),
-                    "unit": "eV",
-                    "operation": "alternative_qualified_input",
-                    "inputs": (*result.inputs[:index], substituted, *result.inputs[index + 1 :]),
-                    "conditions": result.conditions,
-                }
-            )
-    return alternatives
-
-
-def _same_energy_input(left: EnergyInput, right: EnergyInput) -> bool:
-    if left.definition != right.definition or left.related_state != right.related_state:
-        return False
-    if left.quantity != "enthalpy_formation_eV":
-        return True
-    a, b = left.reference, right.reference
-    return (
-        a is not None
-        and b is not None
-        and a.temperature_K == b.temperature_K == 0
-        and (a.basis == b.basis)
-    )
+        key = target, quantity
+        selected = {(item.value, item.series) for item in values.get(key, ())}
+        if selected and any(
+            (item.value, item.series) not in selected for item in alternatives.get(key, ())
+        ):
+            return True
+    return False
 
 
 def _unresolved_nuclides(transformation: dict) -> bool:
@@ -422,14 +692,8 @@ def _unresolved_nuclides(transformation: dict) -> bool:
 def _isotope_requirements(
     reaction: ReactionCandidate, conservation: Assessment
 ) -> tuple[Requirement, ...]:
-    if conservation.verdict == VERDICT_UNKNOWN:
-        requirements = tuple(
-            item
-            for item in conservation.requirements
-            if item.responsibility == "identity" and item.quantity == "isotopic_composition"
-        )
-        if requirements:
-            return requirements
+    if requirements := isotope_inventory_requirements(conservation):
+        return requirements
     if _unresolved_nuclides(reaction.transformation):
         return (
             Requirement(
@@ -483,6 +747,36 @@ def _selected_direct_differences(
     return selected, True
 
 
+def _selected_relation_reviews(
+    requirements: tuple[Requirement, ...],
+    policy: QuantitySelection | None,
+    relations: EnergyRelations,
+) -> tuple[Requirement, ...]:
+    if policy is None:
+        return ()
+    selected = []
+    for item in requirements:
+        if item.responsibility != "source_review":
+            continue
+        source = relations.review_sources.get(item.target)
+        if source is None:
+            if item.target == policy.record:
+                selected.append(item)
+            continue
+        record_id, axes = source
+        if policy.record is not None and policy.record not in {item.target, record_id}:
+            continue
+        if not policy.allows(*axes):
+            if policy.record is not None:
+                raise ValueError(
+                    f"data_selection delta_e_eV: record {policy.record!r} "
+                    "contradicts only restrictions"
+                )
+            continue
+        selected.append(item)
+    return tuple(selected)
+
+
 def _state_difference_calculation(
     target: str,
     participants: tuple[str, ...],
@@ -493,7 +787,17 @@ def _state_difference_calculation(
     cycle_requirements: list[Requirement],
     *,
     quantity: str = "delta_e_eV",
+    conflicts: tuple[Requirement, ...] = (),
 ) -> ThermochemicalCalculation:
+    if conflicts:
+        return ThermochemicalCalculation(
+            "unavailable",
+            None,
+            "eV",
+            calculation_reason(conflicts),
+            conflicts,
+            operation=COMPLETE_RELATION_CONFLICT,
+        )
     if not proposals:
         requirements = _state_difference_requirements(
             target, participants, candidates, identities, values, cycle_requirements, quantity
@@ -501,16 +805,25 @@ def _state_difference_calculation(
         return ThermochemicalCalculation(
             "unavailable", None, "eV", calculation_reason(requirements), requirements
         )
+    first = proposals[0].value
     if not all(
-        isclose(item.value, proposals[0].value, rel_tol=1e-9, abs_tol=1e-10) for item in proposals
+        (item.value > 0) == (first > 0)
+        and (item.value < 0) == (first < 0)
+        and isclose(item.value, first, rel_tol=1e-9, abs_tol=1e-10)
+        for item in proposals
     ):
+        source_target, source_quantity, related = _endpoint_selection_target(
+            proposals, target, quantity
+        )
         conflict = (
             Requirement(
                 "source_selection",
-                target,
-                quantity,
-                "complete endpoint/cycle alternatives disagree; inspect retained inputs "
-                "and select the applicable records rather than averaging",
+                source_target,
+                source_quantity,
+                "complete applicable endpoint estimates differ; a point value requires "
+                "selection among the retained source records",
+                related_state=related,
+                data_request=DataRequest(source_target, source_quantity, related),
             ),
         )
         return ThermochemicalCalculation(
@@ -521,6 +834,11 @@ def _state_difference_calculation(
             conflict,
             inputs=tuple(term for item in proposals for term in item.inputs),
             operation="alternative_comparison",
+            dependencies=tuple(
+                {
+                    item.key: item for proposal in proposals for item in proposal.dependencies
+                }.values()
+            ),
         )
     selected = proposals[0]
     return ThermochemicalCalculation(
@@ -532,7 +850,28 @@ def _state_difference_calculation(
         conditions=selected.conditions,
         inputs=selected.inputs,
         operation=selected.operation,
+        dependencies=selected.dependencies,
     )
+
+
+def _endpoint_selection_target(
+    estimates: Sequence[EnergyDifference], target: str, quantity: str
+) -> tuple[str, str, str | None]:
+    """Point the comparison at the state property when it is the sole source of variation."""
+    if all(len(estimate.inputs) == 1 for estimate in estimates):
+        inputs = {
+            (
+                estimate.inputs[0].get("target"),
+                estimate.inputs[0].get("quantity"),
+                estimate.inputs[0].get("related_state"),
+            )
+            for estimate in estimates
+        }
+        if len(inputs) == 1:
+            ((source, kind, related),) = inputs
+            if isinstance(source, str) and isinstance(kind, str) and kind != "delta_e_eV":
+                return source, kind, related
+    return target, quantity, None
 
 
 def _explain_property_issues(
@@ -545,7 +884,21 @@ def _explain_property_issues(
             if item.responsibility == "source_information"
             else None
         )
-        explained.extend(known or (item,))
+        for requirement in known or (item,):
+            if (
+                item.related_state is not None
+                and requirement.related_state is None
+                and requirement.target == item.target
+                and requirement.quantity.partition(".")[0] == item.quantity
+            ):
+                requirement = replace(
+                    requirement,
+                    related_state=item.related_state,
+                    data_request=replace(requirement.data_request, related_state=item.related_state)
+                    if requirement.data_request is not None
+                    else None,
+                )
+            explained.append(requirement)
     return list(dict.fromkeys(explained))
 
 
@@ -581,9 +934,14 @@ def _state_difference_requirements(
         selection = [
             item for item in cycle_requirements if item.responsibility == "source_selection"
         ]
+        reference_reviews = [
+            item
+            for item in cycle_requirements
+            if item.quantity == "enthalpy_formation_eV.formation_reference"
+        ]
         return tuple(
             replace(item, reason=f"{item.reason}. Alternatively use {direct} or {formations}")
-            for item in selection or cycle_requirements
+            for item in selection or reference_reviews or cycle_requirements
         )
 
     have_formations = participants and all(
@@ -604,28 +962,59 @@ def _state_difference_requirements(
             ),
         )
     return (
-        Requirement("source_information", target, quantity, f"obtain {direct} or {formations}"),
+        Requirement(
+            "source_information",
+            target,
+            quantity,
+            f"obtain {direct} or {formations}",
+            data_request=DataRequest(target, quantity) if target in candidates.reactions else None,
+        ),
+        *(
+            Requirement(
+                "source_information",
+                state,
+                "enthalpy_formation_eV",
+                "an alternative endpoint route needs a 0 K standard-elements formation value",
+                data_request=DataRequest(
+                    state,
+                    "enthalpy_formation_eV",
+                    reference={"temperature_K": 0, "basis": "standard_elements"},
+                ),
+            )
+            for state in participants
+            if state != ELECTRON
+        ),
     )
 
 
 def _collision_budget(
     reaction: ReactionCandidate,
     difference: ThermochemicalCalculation,
-    condition_applies: bool,
-    relative: float | None,
-    requirements: tuple[Requirement, ...],
+    collision: CollisionCondition,
+    balance: _ExitBalance,
+    model_issue: Requirement | None,
+    *,
+    group: _GroupEndpoints | None = None,
+    competing: tuple[EnergyDifference, ...] = (),
+    unlinked: tuple[Requirement, ...] = (),
 ) -> tuple[Assessment, ThermochemicalCalculation]:
-    if not condition_applies:
+    if not collision.matched:
         reason = COLLISION_CONDITION_NOT_APPLICABLE
         return _budget_result(VERDICT_NA, reason), ThermochemicalCalculation(
             "unavailable", None, "eV", reason, operation="collision_condition_not_applicable"
         )
-    capture = fsum(term.n for term in reaction.products) == 1
-    if requirement := _collision_model_requirement(reaction, capture):
-        return _unresolved_budget(requirement)
+    if model_issue is not None:
+        return _unresolved_budget(model_issue)
+    relative, requirements = collision.relative_eV, collision.requirements
+    if group is not None and group.calculations and balance != "zero":
+        return _group_collision_budget(group, reaction, relative, requirements, balance)
+    if _comparison_needed(difference, competing, relative, balance):
+        return _competing_collision_budget(
+            reaction, competing, relative, requirements, balance, unlinked=unlinked
+        )
     if difference.value is None:
         return _unresolved_budget(*difference.requirements, reason=difference.reason)
-    if capture and difference.value < 0:
+    if balance == "zero" and difference.value < 0 and (relative is None or requirements):
         return _budget_result(
             VERDICT_FAIL,
             "an isolated fixed single product cannot receive positive residual COM energy",
@@ -641,36 +1030,429 @@ def _collision_budget(
                 "supply collision_energy_eV and its frame to calculate the energy margin",
             ),
         )
-        if difference.value <= 0 and not capture:
+        if _satisfied_at_any_incoming_energy(difference.value, balance):
             return _budget_result(
                 VERDICT_PASS,
-                "the nominal endpoint difference is nonpositive; nonnegative incoming relative "
-                "energy satisfies this necessary condition; barriers and dynamics are undetermined",
+                "even zero incoming relative energy satisfies the necessary condition; "
+                + _EXIT_BALANCE_REASON[balance],
             ), ThermochemicalCalculation(
                 "needs_input", None, "eV", "incoming relative energy is unspecified", requirements
             )
     if relative is None or requirements:
         return _unresolved_budget(*requirements)
-    residual = relative - difference.value
-    valid = isclose(residual, 0.0, abs_tol=1e-12) if capture else residual >= 0
+    # An upstream sum or unit conversion can leave equal nominal energies in
+    # adjacent float slots. A single representable step is numerical equality.
+    residual = _collision_residual(relative, difference.value)
+    valid = _satisfies_collision_balance(difference.value, residual, balance)
     margin = ThermochemicalCalculation(
         "computed",
         residual,
         "eV",
-        "nominal COM input minus the retained endpoint state difference; "
-        "no probability, barrier or energy partition is calculated",
+        "nominal COM input minus the retained endpoint state difference. "
+        "Equal or adjacent floating-point energies give zero residual. "
+        "No probability, barrier, uncertainty or energy partition is calculated",
         inputs=({"calculation": "state_energy_difference_eV", "coefficient": -1.0},),
         operation="relative_energy_minus_state_difference",
     )
     return _budget_result(
         VERDICT_PASS if valid else VERDICT_FAIL,
-        f"nominal residual COM energy {residual:g} eV; "
-        + (
-            "isolated fixed single-product exit requires zero"
-            if capture
-            else "exit requires nonnegative energy"
-        ),
+        f"nominal residual COM energy {residual:g} eV; {_EXIT_BALANCE_REASON[balance]}",
     ), margin
+
+
+def _collision_residual(relative: float, endpoint: float) -> float:
+    return 0.0 if nextafter(endpoint, relative) == relative else relative - endpoint
+
+
+def _single_product(reaction: ReactionCandidate) -> bool:
+    return len(reaction.products) == 1 and reaction.products[0].n == 1
+
+
+def _exit_balance(reaction: ReactionCandidate) -> _ExitBalance:
+    if _single_product(reaction):
+        if reaction.stabilization == "radiative":
+            return "positive"
+        if reaction.stabilization == "isolated":
+            return "zero"
+    return "nonnegative"
+
+
+def _satisfies_collision_balance(endpoint: float, residual: float, balance: _ExitBalance) -> bool:
+    if balance == "positive":
+        return residual > 0
+    if balance == "zero":
+        return endpoint >= 0 and residual == 0
+    return residual >= 0
+
+
+def _satisfied_at_any_incoming_energy(endpoint: float, balance: _ExitBalance) -> bool:
+    return balance != "zero" and _satisfies_collision_balance(
+        endpoint, _collision_residual(0.0, endpoint), balance
+    )
+
+
+def _collision_evidence(
+    target: str,
+    collision: CollisionCondition,
+    endpoint: _EndpointEstimate | None,
+    balance: _ExitBalance,
+    energy: Assessment,
+) -> tuple[dict[str, ThermochemicalCalculation], Assessment | None]:
+    relative = collision.relative_eV
+    if (
+        endpoint is None
+        or not (endpoint.competing or endpoint.declared_intervals)
+        or not collision.matched
+        or relative is None
+        or collision.requirements
+    ):
+        return {}, None
+    bounds, intervals = _declared_collision_margins(collision, endpoint, relative, balance)
+    return bounds, _energy_comparison(
+        target, endpoint, relative, balance, intervals, tuple(bounds), energy
+    )
+
+
+def _declared_collision_margins(
+    collision: CollisionCondition,
+    endpoint: _EndpointEstimate,
+    relative: float,
+    balance: _ExitBalance,
+) -> tuple[dict[str, ThermochemicalCalculation], set[str]]:
+    """Compare single-record declared intervals separately from nominal estimates."""
+    intervals = []
+    outcomes = set()
+    for estimate in endpoint.declared_intervals:
+        lower, upper = cast(tuple[float, float], estimate.declared_range)
+        minimum, maximum = (
+            _collision_residual(relative, upper),
+            _collision_residual(relative, lower),
+        )
+        if not (isfinite(minimum) and isfinite(maximum)):
+            continue
+        intervals.append((minimum, maximum, estimate))
+        outcomes.add(_declared_margin_outcome(minimum, maximum, lower, balance))
+    if not intervals:
+        return {}, outcomes
+    reason = _declared_margin_reason(outcomes)
+    conditions = {"relative_collision_energy_eV": relative}
+    results = {}
+    limits = (
+        ("lower", [(minimum, estimate) for minimum, _, estimate in intervals], min),
+        ("upper", [(maximum, estimate) for _, maximum, estimate in intervals], max),
+    )
+    for name, offers, choose in limits:
+        selected = choose(offers, key=lambda offer: offer[0])
+        operation = f"relative_energy_minus_declared_endpoint_{name}_margin"
+        results[f"collision_energy_margin_declared_{name}_eV"] = ThermochemicalCalculation(
+            "computed",
+            selected[0],
+            "eV",
+            f"{reason}; covers declared single-record intervals only",
+            inputs=(*selected[1].inputs, *collision.inputs),
+            conditions=conditions,
+            operation=operation,
+            alternatives=tuple(
+                {
+                    "value": offer[0],
+                    "unit": "eV",
+                    "operation": operation,
+                    "inputs": offer[1].inputs,
+                    "conditions": conditions,
+                }
+                for offer in offers
+                if offer is not selected
+            ),
+        )
+    return results, outcomes
+
+
+def _energy_comparison(
+    target: str,
+    endpoint: _EndpointEstimate,
+    relative: float,
+    balance: _ExitBalance,
+    intervals: set[str],
+    bounds: tuple[str, ...],
+    energy: Assessment,
+) -> Assessment | None:
+    """State the outcome across actually compared evidence at the specified COM energy."""
+    estimates = endpoint.available()
+    if not estimates or not (endpoint.competing or intervals):
+        return None
+    if any(not isfinite(_collision_residual(relative, estimate.value)) for estimate in estimates):
+        return None
+    nominal = _point_outcomes(estimates, relative, balance)
+    outcomes = intervals | {VERDICT_PASS if outcome else VERDICT_FAIL for outcome in nominal}
+    verdict = next(iter(outcomes)) if len(outcomes) == 1 else VERDICT_UNKNOWN
+    messages = []
+    if endpoint.competing:
+        if len(estimates) == 1:
+            messages.append("one complete point estimate could be compared")
+        else:
+            messages.append(
+                "applicable point estimates give different energy outcomes"
+                if len(nominal) > 1
+                else "compared point estimates give the same energy outcome"
+            )
+    if intervals:
+        messages.append(_declared_margin_reason(intervals))
+    if endpoint.unlinked:
+        messages.append("unlinked alternatives remain outside this comparison")
+    requirements: tuple[Requirement, ...] = ()
+    if verdict == VERDICT_UNKNOWN:
+        requirements = (
+            energy.requirements
+            if len(nominal) > 1
+            else (
+                Requirement(
+                    "source_review",
+                    target,
+                    "energy_comparison",
+                    "review which applicable endpoint evidence constrains this COM boundary "
+                    "and whether a better constrained estimate is available",
+                ),
+            )
+        )
+    return Assessment(
+        verdict,
+        (
+            "calculation:state_energy_difference_eV",
+            "calculation:collision_energy_margin_eV",
+            *(f"calculation:{name}" for name in bounds),
+        ),
+        "; ".join(messages),
+        proposition="collision_energy_condition_across_compared_evidence",
+        scope="Applicable complete point estimates and single-record ranges at the specified "
+        "COM energy. A comparison of point estimates supplies no uncertainty interval.",
+        requirements=requirements,
+    )
+
+
+def _declared_margin_outcome(
+    minimum: float, maximum: float, lower: float, balance: _ExitBalance
+) -> str:
+    if balance == "zero":
+        enough = minimum <= 0 <= maximum
+        excessive = minimum != 0 or maximum != 0 or lower < 0
+    else:
+        enough = _satisfies_collision_balance(lower, maximum, balance)
+        excessive = not _satisfies_collision_balance(lower, minimum, balance)
+    if enough and excessive:
+        return VERDICT_UNKNOWN
+    return VERDICT_PASS if enough else VERDICT_FAIL
+
+
+def _declared_margin_reason(outcomes: set[str]) -> str:
+    if VERDICT_UNKNOWN in outcomes:
+        return "a source's declared interval permits opposite energy outcomes"
+    if outcomes == {VERDICT_PASS}:
+        return "all applicable declared intervals satisfy the energy condition"
+    if outcomes == {VERDICT_FAIL}:
+        return "no applicable declared interval satisfies the energy condition"
+    return "applicable declared intervals give different energy outcomes"
+
+
+def _comparison_needed(
+    difference: ThermochemicalCalculation,
+    estimates: tuple[EnergyDifference, ...],
+    relative: float | None,
+    balance: _ExitBalance,
+) -> bool:
+    if not estimates:
+        return False
+    if difference.value is None:
+        return True
+    # Estimates equivalent for selecting a scalar can still straddle a physical boundary.
+    if relative is None:
+        outcomes = {
+            estimate.value < 0
+            if balance == "zero"
+            else _satisfied_at_any_incoming_energy(estimate.value, balance)
+            for estimate in estimates
+        }
+        return len(outcomes) > 1
+    return len(_point_outcomes(estimates, relative, balance)) > 1
+
+
+def _point_outcomes(
+    estimates: tuple[EnergyDifference, ...], relative: float, balance: _ExitBalance
+) -> set[bool]:
+    return {
+        _satisfies_collision_balance(
+            estimate.value, _collision_residual(relative, estimate.value), balance
+        )
+        for estimate in estimates
+    }
+
+
+def _competing_collision_budget(
+    reaction: ReactionCandidate,
+    estimates: tuple[EnergyDifference, ...],
+    relative: float | None,
+    requirements: tuple[Requirement, ...],
+    balance: _ExitBalance,
+    *,
+    unlinked: tuple[Requirement, ...] = (),
+) -> tuple[Assessment, ThermochemicalCalculation]:
+    """Compare each complete eligible estimate without choosing a nominal value."""
+    if requirements:
+        return _unresolved_budget(*requirements, *unlinked)
+    if relative is None:
+        if unlinked:
+            return _unresolved_budget(*unlinked)
+        if balance == "zero" and all(estimate.value < 0 for estimate in estimates):
+            return _budget_result(
+                VERDICT_FAIL,
+                "all complete applicable endpoint estimates leave excess energy "
+                "for an isolated fixed single product at any nonnegative collision energy",
+            ), ThermochemicalCalculation(
+                "unavailable",
+                None,
+                "eV",
+                "the isolated single-product exit has no energy sink",
+                inputs=({"calculation": "state_energy_difference_eV"},),
+            )
+        required = Requirement(
+            "user_inputs",
+            reaction.id,
+            "collision_energy_eV",
+            "supply collision_energy_eV and its frame to compare the complete endpoint estimates",
+        )
+        if all(_satisfied_at_any_incoming_energy(item.value, balance) for item in estimates):
+            return _budget_result(
+                VERDICT_PASS,
+                "all complete applicable endpoint estimates satisfy the necessary condition "
+                "even at zero incoming relative energy; " + _EXIT_BALANCE_REASON[balance],
+            ), ThermochemicalCalculation(
+                "needs_input",
+                None,
+                "eV",
+                "incoming relative energy is unspecified",
+                (required,),
+                inputs=({"calculation": "state_energy_difference_eV"},),
+            )
+        return _unresolved_budget(required)
+
+    residuals = [_collision_residual(relative, estimate.value) for estimate in estimates]
+    if not all(map(isfinite, residuals)):
+        return _unresolved_budget(
+            Requirement(
+                "external_models", reaction.id, "delta_e_eV", "resolve the finite energy margin"
+            )
+        )
+    range_message = f"tested COM margins [{min(residuals):g}, {max(residuals):g}] eV"
+    allowed = _point_outcomes(estimates, relative, balance)
+    blocking: tuple[Requirement, ...] = ()
+    if unlinked:
+        verdict = VERDICT_UNKNOWN
+        message = f"some qualified endpoint terms still need source correspondence, {range_message}"
+        blocking = unlinked
+    elif len(allowed) == 2:
+        verdict = VERDICT_UNKNOWN
+        message = f"complete applicable endpoint estimates give different outcomes, {range_message}"
+        target, quantity, related = _endpoint_selection_target(estimates, reaction.id, "delta_e_eV")
+        blocking = (
+            Requirement(
+                "source_selection",
+                target,
+                quantity,
+                "resolve the opposite collision outcomes using applicable endpoint evidence "
+                "or a quantum-chemical calculation checked at the decision boundary",
+                related_state=related,
+                data_request=DataRequest(target, quantity, related),
+            ),
+        )
+    else:
+        verdict = VERDICT_PASS if True in allowed else VERDICT_FAIL
+        count = "all" if verdict == VERDICT_PASS else "none"
+        message = (
+            f"{count} of the complete applicable endpoint estimates satisfy the energy condition, "
+            f"{range_message}; {_EXIT_BALANCE_REASON[balance]}"
+        )
+    return _budget_result(verdict, message, blocking), ThermochemicalCalculation(
+        "unavailable",
+        None,
+        "eV",
+        message,
+        blocking,
+        inputs=({"calculation": "state_energy_difference_eV"},),
+        operation="competing_endpoint_collision_budget",
+        alternatives=tuple(
+            {
+                "value": residual,
+                "unit": "eV",
+                "operation": "relative_energy_minus_endpoint_estimate",
+                "inputs": estimate.inputs,
+                "conditions": {"relative_collision_energy_eV": relative},
+            }
+            for estimate, residual in zip(estimates, residuals, strict=True)
+        ),
+    )
+
+
+def _group_collision_budget(
+    group: _GroupEndpoints,
+    reaction: ReactionCandidate,
+    relative: float | None,
+    requirements: tuple[Requirement, ...],
+    balance: _ExitBalance,
+) -> tuple[Assessment, ThermochemicalCalculation]:
+    lower = cast(float, group.calculations[GROUP_ENERGY_LOWER].value)
+    upper = cast(float, group.calculations[GROUP_ENERGY_UPPER].value)
+    if requirements:
+        return _unresolved_budget(*requirements)
+    if relative is None and not _satisfied_at_any_incoming_energy(upper, balance):
+        return _unresolved_budget(
+            Requirement(
+                "user_inputs",
+                reaction.id,
+                "collision_energy_eV",
+                "supply the relative collision energy to compare the complete group endpoint range",
+            )
+        )
+    energy = relative if relative is not None else 0.0
+    if _satisfies_collision_balance(upper, _collision_residual(energy, upper), balance):
+        verdict = VERDICT_PASS
+        message = "every declared member satisfies the necessary energy condition"
+    elif not _satisfies_collision_balance(lower, _collision_residual(energy, lower), balance):
+        verdict = VERDICT_FAIL
+        message = "no declared member satisfies the necessary energy condition"
+    else:
+        if any(
+            _satisfies_collision_balance(min_e, _collision_residual(energy, min_e), balance)
+            and not _satisfies_collision_balance(max_e, _collision_residual(energy, max_e), balance)
+            for min_e, max_e in group.member_ranges.values()
+        ):
+            return _unresolved_budget(
+                Requirement(
+                    "source_selection",
+                    group.group,
+                    "state_energy_group_component",
+                    "applicable estimates for one group member give opposite collision outcomes",
+                )
+            )
+        return _unresolved_budget(
+            Requirement(
+                "identity",
+                group.group,
+                "state_energy_group_component",
+                "the collision energy separates group members; "
+                "identify the actual participating state",
+            )
+        )
+    message = (
+        f"{message} for the endpoint range [{lower:g}, {upper:g}] eV; "
+        f"{_EXIT_BALANCE_REASON[balance]}"
+    )
+    return _budget_result(verdict, message), ThermochemicalCalculation(
+        "unavailable",
+        None,
+        "eV",
+        "There is no single collision margin for a state group.",
+        inputs=({"calculation": GROUP_ENERGY_LOWER}, {"calculation": GROUP_ENERGY_UPPER}),
+        operation="complete_group_collision_budget",
+    )
 
 
 def _collision_model_requirement(reaction: ReactionCandidate, capture: bool) -> Requirement | None:
@@ -693,6 +1475,11 @@ def _collision_model_requirement(reaction: ReactionCandidate, capture: bool) -> 
             "integer event, not a scaled or generic net stoichiometric equation",
         )
     stabilization = reaction.stabilization
+    if stabilization == "radiative" and _single_product(reaction):
+        # A photon plus the product recoil can carry any positive residual COM energy.
+        # Transition probabilities and selection rules are independent of this bound.
+        # https://academic.oup.com/mnras/article/477/1/548/4973622
+        return None
     if stabilization not in {None, "unspecified", "isolated"}:
         return Requirement(
             "external_models",
@@ -734,7 +1521,7 @@ def _bound_endpoint_applicability(
 ) -> Assessment:
     if result.verdict != VERDICT_PASS:
         return result
-    capture = fsum(term.n for term in reaction.products) == 1 and reaction.third_body is None
+    capture = _single_product(reaction) and reaction.third_body is None
     requirements, dependencies = _bound_endpoint_assumptions(
         coefficients, candidates, state_assessments, capture
     )
@@ -847,12 +1634,16 @@ def _budget_result(
     )
 
 
-def collision_condition(
+def _collision_condition(
     reaction: ReactionCandidate, conditions: Conditions
 ) -> tuple[CollisionPair | Conditions, str] | None:
     """Bind a condition to the exact represented entrance pair, or keep the scalar input."""
     if not conditions.collision_pairs:
-        return (conditions, "conditions") if _matches_legacy_roles(reaction, conditions) else None
+        return (
+            (conditions, "conditions")
+            if _matches_global_collision_roles(reaction, conditions)
+            else None
+        )
     key = binary_collision_partners(reaction.reactants)
     if key is None:
         return None
@@ -863,28 +1654,32 @@ def collision_condition(
     return pair, f"conditions.collision_pairs[{index}]"
 
 
-def relative_collision_energy(
+def resolve_collision(
     reaction: ReactionCandidate,
     states: dict[str, StateCandidate],
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
-    conditions: CollisionPair | Conditions,
-    input_prefix: str,
+    conditions: Conditions,
     *,
     property_issues: dict[tuple[str, str], tuple[Requirement, ...]] | None = None,
-) -> tuple[float | None, tuple[dict, ...], tuple[Requirement, ...]]:
-    """Retain the matched input and resolve its COM energy when possible."""
-    projectile, target = conditions.projectile_state, conditions.target_state
-    source, energy, frame = _collision_energy_input(reaction, conditions)
+) -> CollisionCondition:
+    """Resolve a supplied condition once for every use of this entrance energy."""
+    selected = _collision_condition(reaction, conditions)
+    partners = binary_collision_partners(reaction.reactants)
+    if selected is None or partners is None:
+        return CollisionCondition(matched=selected is not None)
+    binding, input_prefix = selected
+    projectile, target = binding.projectile_state, binding.target_state
+    source, energy, frame = _collision_energy_input(reaction, binding)
     energy_input: dict = {
         "projectile_state": projectile,
         "target_state": target,
-        "target_at_rest": conditions.target_at_rest,
+        "target_at_rest": binding.target_at_rest,
     }
     if energy is None:
         if projectile is None and target is None:
-            return None, (), ()
+            return CollisionCondition(matched=True)
         energy_input["input"] = input_prefix
-        return None, (energy_input,), ()
+        return CollisionCondition(matched=True, inputs=(energy_input,))
     energy_input.update(
         input=f"{input_prefix}.{source}",
         energy_eV=energy,
@@ -894,12 +1689,15 @@ def relative_collision_energy(
     )
     if frame == "com":
         energy_input["coefficient"] = 1.0
-        return energy, (energy_input,), ()
+        fractions, _, missing = _laboratory_mass_fractions(partners, values, property_issues)
+        return CollisionCondition(
+            True, energy, (energy_input,), fractions=fractions, mass_requirements=missing
+        )
     if frame != "lab":
-        return (
-            None,
-            (energy_input,),
-            (
+        return CollisionCondition(
+            matched=True,
+            inputs=(energy_input,),
+            requirements=(
                 Requirement(
                     "user_inputs",
                     reaction.id,
@@ -909,30 +1707,70 @@ def relative_collision_energy(
             ),
         )
 
-    roles, requirements = _laboratory_roles(reaction, states, conditions, source, input_prefix)
+    roles, requirements = _laboratory_roles(reaction, states, binding, source, input_prefix)
     if roles is None:
-        return None, (energy_input,), requirements
+        return CollisionCondition(matched=True, inputs=(energy_input,), requirements=requirements)
     projectile, target = roles
     energy_input.update(projectile_state=projectile, target_state=target)
     if projectile == target:
         energy_input.update(coefficient=0.5, operation="equal_represented_mass_cancellation")
-        return energy / 2, (energy_input,), ()
-
-    mp, mt = (_mass_input(state, values) for state in (projectile, target))
-    if mp is None or mt is None:
-        return (
-            None,
+        return CollisionCondition(
+            True,
+            energy / 2,
             (energy_input,),
+            lab_eV=energy,
+            lab_projectile=projectile,
+            fractions={projectile: 0.5},
+        )
+
+    fractions, mass_inputs, missing = _laboratory_mass_fractions(roles, values, property_issues)
+    if missing:
+        return CollisionCondition(
+            matched=True,
+            inputs=(energy_input,),
+            requirements=missing,
+            lab_eV=energy,
+            lab_projectile=projectile,
+            mass_requirements=missing,
+        )
+    fraction = fractions[projectile]
+    energy_input["coefficient"] = fraction
+    return CollisionCondition(
+        True,
+        fraction * energy,
+        (*mass_inputs, energy_input),
+        lab_eV=energy,
+        lab_projectile=projectile,
+        fractions=fractions,
+    )
+
+
+def _laboratory_mass_fractions(
+    partners: tuple[str, str],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    property_issues: dict[tuple[str, str], tuple[Requirement, ...]] | None,
+) -> tuple[dict[str, float], tuple[dict, ...], tuple[Requirement, ...]]:
+    left, right = partners
+    if left == right:
+        return {left: 0.5}, (), ()
+    first, second = (_mass_input(state, values) for state in partners)
+    if first is None or second is None:
+        return (
+            {},
+            (),
             tuple(
                 requirement
-                for state, mass in ((projectile, mp), (target, mt))
+                for state, mass in zip(partners, (first, second), strict=True)
                 if mass is None
                 for requirement in _mass_requirements(state, values, property_issues or {})
             ),
         )
-    fraction = mt[0] / (mp[0] + mt[0])
-    energy_input["coefficient"] = fraction
-    return fraction * energy, (mp[1], mt[1], energy_input), ()
+    total = first[0] + second[0]
+    return (
+        {left: second[0] / total, right: first[0] / total},
+        (first[1], second[1]),
+        (),
+    )
 
 
 def _collision_energy_input(
@@ -995,7 +1833,11 @@ def _laboratory_roles(
     elif (
         source == "ion_energy_eV"
         and projectile is not None
-        and (projectile == ELECTRON or states[projectile].charge == 0)
+        and (
+            projectile == ELECTRON
+            or (state := states.get(projectile) or parse_state_id(projectile)) is None
+            or state.charge == 0
+        )
     ):
         return (
             None,
@@ -1033,7 +1875,7 @@ def _laboratory_roles(
     return (projectile, target), ()
 
 
-def _matches_legacy_roles(reaction: ReactionCandidate, conditions: Conditions) -> bool:
+def _matches_global_collision_roles(reaction: ReactionCandidate, conditions: Conditions) -> bool:
     projectile, target = conditions.projectile_state, conditions.target_state
     roles = {state for state in (projectile, target) if state is not None}
     participants = {term.species for term in reaction.reactants}
@@ -1064,20 +1906,46 @@ def _mass_requirements(
     if issues := property_issues.get(key):
         return issues
     if key in values:
-        return (Requirement("source_selection", *key, "select a compatible nominal mass"),)
-    return (Requirement("source_information", *key, "obtain a reviewed nominal mass"),)
+        return (
+            Requirement(
+                "source_selection",
+                *key,
+                "select a compatible nominal mass",
+                data_request=DataRequest(*key),
+            ),
+        )
+    return (
+        Requirement(
+            "source_information",
+            *key,
+            "obtain a reviewed nominal mass",
+            data_request=DataRequest(*key),
+        ),
+    )
 
 
-def _proton_transfer_calculations(
+def proton_transfer_calculations(
     reaction: ReactionCandidate,
-    net: dict[str, float],
     candidates: CandidateSet,
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     alternatives: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    *,
+    conservation: Assessment,
 ) -> dict[str, ThermochemicalCalculation]:
-    if reaction.family not in {"ion", "neutral"}:
+    """Evaluate finite-temperature PA/GB differences for gas conjugate pairs."""
+    if (
+        reaction.family not in {"ion", "neutral"}
+        or reaction.surface is not None
+        or conservation.verdict == VERDICT_FAIL
+    ):
         return {}
-    endpoints = _proton_transfer_endpoints(net, candidates)
+    endpoints = _proton_transfer_endpoints(net_stoichiometry(reaction), candidates)
+    if (
+        not endpoints
+        or candidates.nongas_participants(reaction)
+        or _isotope_requirements(reaction, conservation)
+    ):
+        return {}
     results = {}
     for quantity, output in (
         ("proton_affinity_eV", "proton_transfer_delta_h_eV"),
@@ -1094,9 +1962,7 @@ def _proton_transfer_calculations(
         result = _proton_affinity_calculation(
             reaction.id, quantity, selected, offered, selected_missing or missing
         )
-        results[output] = replace(
-            result, alternatives=_difference_alternatives(result, offered, {})
-        )
+        results[output] = replace(result, alternatives=_difference_alternatives(result, offered))
     return results
 
 

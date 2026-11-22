@@ -42,7 +42,9 @@ def test_energy_figure_keeps_distinct_entrances_and_omits_missing_residuals() ->
                 "state_energy_difference_eV": {"value": difference},
                 "collision_energy_margin_eV": {
                     "value": residual,
-                    "inputs": [{"input": "conditions.collision_energy_eV", "frame": "com"}],
+                    "inputs": [
+                        {"input": "conditions.collision_energy_eV", "frame": "com", "energy_eV": 10}
+                    ],
                     "conditions": {"relative_collision_energy_eV": 10},
                 },
             },

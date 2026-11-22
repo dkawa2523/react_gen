@@ -6,11 +6,19 @@ from pathlib import Path
 import pytest
 
 from reactgen import export, ingest, yamlio
-from reactgen.assessment import assess_reaction_evidence, assess_thermochemistry
+from reactgen.assessment import assess_reaction_evidence, evaluate
 from reactgen.case import Case, Conditions
+from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.pipeline import analyze
-from reactgen.records import Property, ReactionRecord
+from reactgen.quantities import resolve
+from reactgen.records import (
+    FormationReference,
+    Property,
+    ReactionRecord,
+    calculation_record_reference,
+)
 
 
 def snapshot(path: Path, scopes: list[str] | None) -> Path:
@@ -18,18 +26,33 @@ def snapshot(path: Path, scopes: list[str] | None) -> Path:
         "id": "numerical-record",
         "reaction": "e + Ar -> e + e + Ar+",
         "type": "ionization",
+        "kind": "rate_coefficient",
         "status": "reviewed",
         "form": "constant",
         "unit": "m3/s",
         "parameters": {"value": 1e-15},
         "independent_variable": "gas_temperature",
         "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 300, "unit": "K"},
-        "threshold_eV": 17.0,
-        "deltaE_products_minus_reactants_eV": 16.0,
+        "energy_properties": {
+            quantity: {
+                "value": value,
+                "unit": "eV",
+                "tier": "reviewed",
+                "review_scope": [quantity] if scopes and quantity in scopes else [],
+                "definition": "products_minus_reactants"
+                if quantity == "delta_e_eV"
+                else "channel_threshold",
+                "formation_reference": {"temperature_K": 0} if quantity == "delta_e_eV" else None,
+            }
+            for quantity, value in (("threshold_eV", 17.0), ("delta_e_eV", 16.0))
+        },
     }
     if scopes is not None:
         record["review_scope"] = scopes
-    path.write_text(yamlio.dump({"snapshot_version": 1, "records": [record]}), encoding="utf-8")
+    path.write_text(
+        yamlio.dump({"snapshot_version": 1, "kind": "rate_coefficient", "records": [record]}),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -43,6 +66,22 @@ def selected_reaction(analysis):
     )
 
 
+def requested_energy_results(analysis, reaction, records):
+    catalog = EvidenceCatalog(reaction_records=records)
+    conditions = Conditions()
+    evaluation = evaluate(analysis.candidates, catalog, conditions)
+    return {
+        quantity: resolve(
+            DataRequest(reaction.id, quantity),
+            candidates=analysis.candidates,
+            evaluation=evaluation,
+            catalog=catalog,
+            conditions=conditions,
+        )
+        for quantity in ("threshold_eV", "state_energy_difference_eV")
+    }
+
+
 @pytest.mark.parametrize(
     "scopes",
     [None, [], ["rate_coefficient"], ["channel_assertion"], ["threshold_eV"], ["delta_e_eV"]],
@@ -53,16 +92,22 @@ def test_snapshot_review_qualifies_only_its_declared_claims(tmp_path: Path, scop
     analysis = analyze(case, EvidenceCatalog.load_paths((source,)))
     reaction = selected_reaction(analysis)
     assessments = analysis.evaluation.reaction_assessments[reaction.id]
-    values = analysis.evaluation.thermochemistry.get(reaction.id, {})
-    numerical = not scopes or "rate_coefficient" in scopes
+    values = requested_energy_results(
+        analysis, reaction, analysis.evaluation.reaction_evidence[reaction.id].records
+    )
+    numerical = bool(scopes and "rate_coefficient" in scopes)
     assert assessments["reaction_evidence"].verdict == (
         "pass" if scopes and "channel_assertion" in scopes else "unknown"
     )
     assert analysis.evaluation.data_use[reaction.id].status == (
         "coefficient" if numerical else "unavailable"
     )
-    assert ("threshold_eV" in values) == bool(scopes and "threshold_eV" in scopes)
-    assert ("source_delta_e_eV" in values) == bool(scopes and "delta_e_eV" in scopes)
+    assert (values["threshold_eV"].status == "available") == bool(
+        scopes and "threshold_eV" in scopes
+    )
+    assert (values["state_energy_difference_eV"].status == "available") == bool(
+        scopes and "delta_e_eV" in scopes
+    )
 
 
 def test_numerical_snapshot_and_ingest_agree_without_recreating_channel_review(tmp_path) -> None:
@@ -77,9 +122,11 @@ def test_numerical_snapshot_and_ingest_agree_without_recreating_channel_review(t
     for analysis in (direct, staged):
         judgments = analysis.evaluation.reaction_assessments[reaction.id]
         assert judgments["reaction_evidence"].verdict == "unknown"
-        values = analysis.evaluation.thermochemistry.get(reaction.id, {})
-        assert "threshold_eV" not in values
-        assert "source_delta_e_eV" not in values
+        values = requested_energy_results(
+            analysis, reaction, analysis.evaluation.reaction_evidence[reaction.id].records
+        )
+        assert values["threshold_eV"].status != "available"
+        assert values["state_energy_difference_eV"].status != "available"
         assert analysis.evaluation.data_use[reaction.id].value == 1e-15
 
 
@@ -96,7 +143,10 @@ def test_rejected_or_conflicting_source_cannot_be_approved_by_a_reviewed_tier(tm
         analysis.evaluation.reaction_assessments[reaction.id]["reaction_evidence"].verdict
         == "unknown"
     )
-    assert "threshold_eV" not in analysis.evaluation.thermochemistry.get(reaction.id, {})
+    values = requested_energy_results(
+        analysis, reaction, analysis.evaluation.reaction_evidence[reaction.id].records
+    )
+    assert values["threshold_eV"].status != "available"
     use = analysis.evaluation.data_use[reaction.id]
     assert use.status == ("conflict" if status == "conflicting" else "unavailable")
     assert use.value is None
@@ -108,8 +158,19 @@ def channel_declaration(reaction) -> ReactionRecord:
         reaction.equation_key,
         reaction.family,
         reaction.process,
-        (),
-        energy_properties={"threshold_eV": Property(16.0, "eV", tier="reviewed")},
+        tuple(
+            parse_state_id(name)
+            for name in sorted({term.species for term in (*reaction.reactants, *reaction.products)})
+        ),
+        energy_properties={
+            "threshold_eV": Property(
+                16.0,
+                "eV",
+                tier="reviewed",
+                review_scope=("threshold_eV",),
+                definition="channel_threshold",
+            )
+        },
         status="reviewed",
         tier="reviewed",
         review_scope=("channel_assertion", "threshold_eV"),
@@ -144,10 +205,12 @@ def test_a_stated_conflict_affects_only_its_scoped_claim(scopes, verdict) -> Non
     for ordered in ((reviewed, conflicting), (conflicting, reviewed)):
         evidence = ReactionEvidence(ordered)
         assert assess_reaction_evidence(reaction, evidence).verdict == verdict
-        _, values = assess_thermochemistry(
-            reaction, analysis.candidates, {}, evidence, Conditions()
+        values = requested_energy_results(analysis, reaction, ordered)
+        assert values["threshold_eV"].status == "available"
+        assert values["threshold_eV"].payload["value"] == 16.0
+        assert values["threshold_eV"].selected_record_refs == (
+            calculation_record_reference(reviewed),
         )
-        assert ("threshold_eV" not in values) == (scopes == ("threshold_eV",))
 
 
 @pytest.mark.parametrize("same_id", [False, True])
@@ -158,7 +221,9 @@ def test_another_energy_quantity_does_not_change_the_channel_assertion(same_id) 
     changed = replace(
         reviewed,
         id=reviewed.id if same_id else "independent-source",
-        energy_properties={"threshold_eV": Property(17.0, "eV", tier="reviewed")},
+        energy_properties={
+            "threshold_eV": Property(17.0, "eV", tier="reviewed", review_scope=("threshold_eV",))
+        },
     )
     for ordered in ((reviewed, changed), (changed, reviewed)):
         result = assess_reaction_evidence(reaction, ReactionEvidence(ordered))
@@ -207,17 +272,31 @@ def test_same_record_other_scalar_conflict_does_not_discard_an_independent_energ
     reviewed = replace(
         channel_declaration(reaction),
         energy_properties=channel_declaration(reaction).energy_properties
-        | {"delta_e_eV": Property(10.0, "eV", tier="reviewed")},
+        | {
+            "delta_e_eV": Property(
+                10.0,
+                "eV",
+                tier="reviewed",
+                review_scope=("delta_e_eV",),
+                definition="products_minus_reactants",
+                formation_reference=FormationReference(0),
+            )
+        },
         review_scope=("channel_assertion", "threshold_eV", "delta_e_eV"),
         source_declaration={
-            "threshold_eV": 16.0,
-            "deltaE_products_minus_reactants_eV": 10.0,
+            "energy_properties": {
+                "threshold_eV": {"value": 16.0, "unit": "eV"},
+                "delta_e_eV": {"value": 10.0, "unit": "eV"},
+            }
         },
     )
-    declaration = dict(reviewed.source_declaration)
-    declaration[
-        "threshold_eV" if changed == "threshold_eV" else "deltaE_products_minus_reactants_eV"
-    ] = 20.0
+    declaration = {
+        "energy_properties": {
+            name: dict(value)
+            for name, value in reviewed.source_declaration["energy_properties"].items()
+        }
+    }
+    declaration["energy_properties"][changed]["value"] = 20.0
     another = replace(
         reviewed,
         energy_properties=reviewed.energy_properties
@@ -227,13 +306,15 @@ def test_same_record_other_scalar_conflict_does_not_discard_an_independent_energ
     for ordered in ((reviewed, another), (another, reviewed)):
         evidence = ReactionEvidence(ordered)
         assert assess_reaction_evidence(reaction, evidence).verdict == "pass"
-        _, values = assess_thermochemistry(
-            reaction, analysis.candidates, {}, evidence, Conditions()
+        values = requested_energy_results(analysis, reaction, ordered)
+        changed_output = (
+            "threshold_eV" if changed == "threshold_eV" else "state_energy_difference_eV"
         )
-        changed_output = "threshold_eV" if changed == "threshold_eV" else "source_delta_e_eV"
-        retained_output = "source_delta_e_eV" if changed == "threshold_eV" else "threshold_eV"
-        assert changed_output not in values
-        assert retained_output in values
+        retained_output = (
+            "state_energy_difference_eV" if changed == "threshold_eV" else "threshold_eV"
+        )
+        assert values[changed_output].status != "available"
+        assert values[retained_output].status == "available"
 
 
 def test_channel_claim_projection_keeps_unknown_scientific_conditions() -> None:

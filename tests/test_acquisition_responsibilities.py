@@ -16,6 +16,8 @@ from acquire import (
     atoms,
     cccbdb,
     cli,
+    download,
+    http,
     ideal_gas,
     molecular,
     nasa,
@@ -36,7 +38,7 @@ def write(path: Path, document: dict) -> Path:
     return path
 
 
-@pytest.mark.parametrize("formula", ["Ar_junk", "CF3+", "CH3(CH2)2OH", "Ar0"])
+@pytest.mark.parametrize("formula", ["Ar_junk", "CF3+", "CH3(CH2)2OH", "Ar0", "Xx", "D", "T"])
 def test_plain_formula_never_partially_interprets_another_identity(formula):
     assert naming.parse_formula(formula) == {}
 
@@ -53,13 +55,21 @@ def test_property_mapping_rejects_malformed_declarations(properties):
 
 def test_property_loaders_do_not_discard_malformed_declarations(tmp_path):
     properties = {"mass_amu": 40}
-    overlay = write(tmp_path / "overlay.yaml", {"properties": {"Ar": properties}})
+    overlay = write(
+        tmp_path / "overlay.yaml",
+        {"state_records": {"Ar@ground": [{"phase": "gas", "properties": properties}]}},
+    )
     with pytest.raises(ValueError, match="properties must be a mapping"):
         EvidenceCatalog.load(None, overlay)
     root = tmp_path / "registry"
     write(
         root / "species" / "Ar.yaml",
-        {"id": "Ar", "composition": {"Ar": 1}, "properties": properties},
+        {
+            "id": "Ar",
+            "composition": {"Ar": 1},
+            "phase": "gas",
+            "records": [{"properties": properties}],
+        },
     )
     with pytest.raises(ValueError, match="properties must be a mapping"):
         Registry.load(root)
@@ -67,10 +77,9 @@ def test_property_loaders_do_not_discard_malformed_declarations(tmp_path):
         snapshot_state({"species": "Ar", "phase": "gas", "properties": properties}, {})
 
 
-@pytest.mark.parametrize("container", ["properties", "thermo", "states"])
-def test_an_invalid_legacy_overlay_target_is_not_silently_removed(tmp_path, container):
-    path = write(tmp_path / "overlay.yaml", {container: {"not a physical target": {}}})
-    with pytest.raises(ValueError, match="invalid state target"):
+def test_an_invalid_overlay_state_record_target_is_rejected(tmp_path):
+    path = write(tmp_path / "overlay.yaml", {"state_records": {"not a physical target": [{}]}})
+    with pytest.raises(ValueError, match="invalid target"):
         EvidenceCatalog.load(None, path)
 
 
@@ -78,7 +87,10 @@ def test_an_invalid_legacy_overlay_target_is_not_silently_removed(tmp_path, cont
 def test_direct_snapshot_loading_names_unidentified_targets_and_the_matching_operation(
     tmp_path, record
 ):
-    path = write(tmp_path / "snapshot.yaml", {"records": [record]})
+    path = write(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "scientific_record", "records": [record]},
+    )
     with pytest.raises(ValueError, match="unidentified .* target; use ingest"):
         EvidenceCatalog.load(None, known=(path,))
 
@@ -139,6 +151,52 @@ def test_formula_lookup_retains_source_structure_instead_of_identifying_every_is
     assert source.candidate.structure == identity["inChI"]
 
 
+def test_matched_explicit_source_graph_retains_the_requested_physical_target():
+    identity = {
+        "molecularFormula": "C2H6O",
+        "smiles": "CCO",
+        "inChI": "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3",
+        "cas": "64-17-5",
+    }
+    request = targets.requests([{"id": "C2H6O", "structure": "smiles:CCO"}])[0][0]
+    record = targets.records_for(
+        request,
+        [{"property": "mass_amu", "value": 46.07, "source_declaration": {"native_id": "original"}}],
+        identity=identity,
+    )[0]
+    assert record["species"] == request.target.id
+    assert record["structure"] == request.target.structure
+    assert record["source_identity"] == identity
+    assert record["source_declaration"]["native_id"] == "original"
+
+
+@pytest.mark.parametrize(
+    "declared", ["ethanol", "ConnectivitySMILES=CCO", "InChIKey=source-key", "CAS=source-cas"]
+)
+def test_alias_match_does_not_remove_explicit_source_nuclides(declared):
+    identity = {
+        "molecularFormula": "C2H6O",
+        "name": "ethanol",
+        "smiles": "[13CH3]CO",
+        "connectivity_smiles": "CCO",
+        "inchikey": "source-key",
+        "cas": "source-cas",
+        "inChI": "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3/i1+1",
+    }
+    request = targets.requests([{"id": "C2H6O", "structure": declared}])[0][0]
+    assert targets.source_structure(identity, request) == identity["inChI"]
+
+
+def test_full_smiles_match_does_not_remove_nuclides_declared_only_by_source_inchi():
+    identity = {
+        "molecularFormula": "C2H6O",
+        "smiles": "CCO",
+        "inChI": "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3/i1+1",
+    }
+    request = targets.requests([{"id": "C2H6O", "structure": "smiles:CCO"}])[0][0]
+    assert targets.source_structure(identity, request) == identity["inChI"]
+
+
 def test_source_metadata_cannot_be_replaced_by_requested_identity():
     request = targets.requests([{"id": "C2H6O", "structure": "ethanol"}])[0][0]
     with pytest.raises(ValueError, match="composition"):
@@ -169,7 +227,7 @@ def test_pubchem_formula_agreement_does_not_confirm_an_explicit_isomer(registere
         inchikey="LCGLNKUTAGEVQW-UHFFFAOYSA-N",
         synonyms=["dimethyl ether"],
     )
-    summary, records = cli._identity_result(entry, request, identity)
+    summary, records = pubchem.identity_result(entry, request, identity)
     assert summary["verdict"] == "unresolved"
     assert "source structure" in summary["error"]
     assert not records
@@ -191,22 +249,24 @@ def test_pubchem_formula_agreement_does_not_confirm_an_explicit_isomer(registere
         ({"CanonicalSMILES": "CC(F)O"}, None, "CC(F)O"),
     ],
 )
-def test_pubchem_current_and_historical_smiles_keep_their_identity_scope(
+def test_pubchem_full_and_connectivity_smiles_keep_their_identity_scope(
     monkeypatch, source_fields, full_smiles, connectivity
 ):
     payload = {"CID": 1, "MolecularFormula": "C2H5FO", "MolecularWeight": "64.06"}
     monkeypatch.setattr(
         pubchem,
         "_get",
-        lambda url: {"PropertyTable": {"Properties": [payload | source_fields]}},
+        lambda url, *_history: pubchem.PropertyResponse(
+            url, b"{}", {"PropertyTable": {"Properties": [payload | source_fields]}}
+        ),
     )
-    monkeypatch.setattr(pubchem, "_synonyms", lambda cid: [])
+    monkeypatch.setattr(pubchem, "_synonyms", lambda cid, **_kwargs: [])
     identity = pubchem._one("source query")
     assert identity.smiles == full_smiles
     assert identity.connectivity_smiles == connectivity
     entry = {"id": "C2H5FO", "structure": "SMILES=C[C@H](F)O"}
     request = targets.requests([entry])[0][0]
-    summary, records = cli._identity_result(entry, request, identity)
+    summary, records = pubchem.identity_result(entry, request, identity)
     assert summary["verdict"] == ("fills_gap" if full_smiles else "unresolved")
     assert bool(records) == bool(full_smiles)
     if records:
@@ -215,7 +275,7 @@ def test_pubchem_current_and_historical_smiles_keep_their_identity_scope(
         assert source["connectivity_smiles"] == connectivity
     opposite = {"id": "C2H5FO", "structure": "SMILES=C[C@@H](F)O"}
     request = targets.requests([opposite])[0][0]
-    assert cli._identity_result(opposite, request, identity)[0]["verdict"] == "unresolved"
+    assert pubchem.identity_result(opposite, request, identity)[0]["verdict"] == "unresolved"
 
 
 def test_cccbdb_cli_keeps_multiple_requested_structures_of_the_same_formula(tmp_path, monkeypatch):
@@ -223,7 +283,12 @@ def test_cccbdb_cli_keeps_multiple_requested_structures_of_the_same_formula(tmp_
         cccbdb.Listed("C2H6O", "ethanol", 5.2),
         cccbdb.Listed("C2H6O", "dimethyl ether", 5.1),
     ]
-    monkeypatch.setattr(cccbdb, "fetch", lambda offline: (listed, None))
+    monkeypatch.setattr(cccbdb, "parse", lambda body: listed)
+    monkeypatch.setattr(
+        download,
+        "fetch",
+        lambda *args, **kwargs: download.Fetched(cccbdb.LIST_URL, b"fixture HTML"),
+    )
     request = write(
         tmp_path / "request.yaml",
         {
@@ -367,7 +432,7 @@ def test_pubchem_404_is_absence_but_service_errors_are_failures(monkeypatch, cod
     def failed(request, **kwargs):
         raise HTTPError(request.full_url, code, "test response", {}, None)
 
-    monkeypatch.setattr(pubchem, "urlopen", failed)
+    monkeypatch.setattr(http, "urlopen", failed)
     identity = pubchem._one("Ar")
     assert identity.cid is None
     assert ("no PubChem entry" in identity.error) is (code == 404)
@@ -386,7 +451,13 @@ def test_pubchem_bad_response_is_not_an_absent_identity(monkeypatch, body):
         def read(self):
             return body
 
-    monkeypatch.setattr(pubchem, "urlopen", lambda *args, **kwargs: Response())
+        def geturl(self):
+            return pubchem.BASE + "/fixture"
+
+        def getcode(self):
+            return 200
+
+    monkeypatch.setattr(http, "urlopen", lambda *args, **kwargs: Response())
     identity = pubchem._one("Ar")
     assert "request failed" in identity.error
     assert "no PubChem entry" not in identity.error
@@ -396,11 +467,15 @@ def test_optional_synonym_failure_does_not_erase_known_identity_or_mass(monkeypa
     monkeypatch.setattr(
         pubchem,
         "_get",
-        lambda url: {"PropertyTable": {"Properties": [{"CID": 1, "MolecularWeight": "40"}]}},
+        lambda url, *_history: pubchem.PropertyResponse(
+            url,
+            b"{}",
+            {"PropertyTable": {"Properties": [{"CID": 1, "MolecularWeight": "40"}]}},
+        ),
     )
 
-    def failed(cid):
-        raise OSError("synonyms unavailable")
+    def failed(cid, **kwargs):
+        raise ValueError("synonyms unavailable")
 
     monkeypatch.setattr(pubchem, "_synonyms", failed)
     identity = pubchem._one("Ar")
@@ -435,6 +510,89 @@ def test_pubchem_cli_preserves_alias_queries_without_creating_an_unidentified_pr
         "identity_only",
         "not_applicable",
     }
+
+
+@pytest.mark.parametrize("query", ["ethanol", None])
+def test_pubchem_stages_verified_structure_with_existing_mass_and_archives_original(
+    tmp_path, monkeypatch, query
+):
+    pytest.importorskip("rdkit.Chem")
+    if query:
+        url = f"{pubchem.BASE}/name/ethanol/property/{pubchem.PROPERTIES}/JSON"
+    else:
+        url = f"{pubchem.BASE}/fastidentity/smiles/property/{pubchem.PROPERTIES}/JSON?smiles=CCO"
+    document = {
+        "PropertyTable": {
+            "Properties": [
+                {
+                    "CID": 702,
+                    "MolecularFormula": "C2H6O",
+                    "MolecularWeight": "46.07",
+                    "SMILES": "OCC",
+                }
+            ]
+        }
+    }
+    raw = json.dumps(document, indent=2).encode()
+
+    def get(request_url, *_history):
+        assert request_url == url
+        return pubchem.PropertyResponse(url, raw, document)
+
+    monkeypatch.setattr(pubchem, "_get", get)
+    monkeypatch.setattr(pubchem, "_synonyms", lambda cid, **_kwargs: [])
+    request = write(
+        tmp_path / "request.yaml",
+        [{"id": "C2H6O", "query": query, "structure": "smiles:CCO", "mass_amu": 46.07}],
+    )
+    out = tmp_path / "out"
+    assert cli.main(["pubchem", str(request), "--out", str(out)]) == 0
+    archived = yamlio.load((out / "snapshot.yaml").read_text(encoding="utf-8"))
+    record = next(
+        row for row in archived["records"] if "structure_identity" in row.get("review_scope", [])
+    )
+    mass = next(row for row in archived["records"] if row.get("property") == "mass_amu")
+    assert mass["value"] == 46.07
+    assert mass["status"] == "imported"
+    assert record["review_scope"] == ["structure_identity"]
+    assert record["candidate_scope"] == "reference_only"
+    assert "property" not in record
+    assert record["structure"].startswith("smiles:")
+    assert record["source_identity"]["smiles"] == "OCC"
+    acquisition = record["source_declaration"]["acquisition"]
+    assert (out / acquisition["raw_path"]).read_bytes() == raw
+    assert acquisition["source_manifest"]["requested_url"] == url
+
+
+@pytest.mark.parametrize("source_smiles", ["COC", "[13CH3]CO", "O[CH2+][CH3]"])
+def test_pubchem_does_not_stage_same_formula_with_different_structure(source_smiles):
+    pytest.importorskip("rdkit.Chem")
+    entry = {"id": "C2H6O", "structure": "smiles:CCO", "query": "explicit source"}
+    request = targets.requests([entry])[0][0]
+    identity = pubchem.Identity(
+        "explicit source", cid=42, formula="C2H6O", mass_amu=46.07, smiles=source_smiles
+    )
+    summary, records = pubchem.identity_result(entry, request, identity)
+    assert summary["verdict"] == "unresolved"
+    assert not records
+
+
+def test_pubchem_ambiguous_query_preserves_alternatives_without_selecting(monkeypatch):
+    hits = [{"CID": 1, "SMILES": "CCO"}, {"CID": 2, "SMILES": "COC"}]
+    document = {"PropertyTable": {"Properties": hits}}
+
+    def lookup(url, *_history):
+        assert url.startswith(f"{pubchem.BASE}/fastformula/C2H6O/property/")
+        return pubchem.PropertyResponse(url, b"{}", document)
+
+    monkeypatch.setattr(pubchem, "_get", lookup)
+    identity = pubchem._one("C2H6O")
+    entry = {"id": "C2H6O"}
+    request = targets.requests([entry])[0][0]
+    summary, records = pubchem.identity_result(entry, request, identity)
+    assert summary["verdict"] == "unresolved"
+    assert summary["alternatives"] == hits
+    assert not records
 
 
 def test_vibration_fetch_does_not_supply_undeclared_geometry_or_atom_count(monkeypatch):

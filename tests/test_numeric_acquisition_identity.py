@@ -45,6 +45,7 @@ def _record(*, native: bool = True) -> dict:
         "independent_variable": "gas_temperature",
         "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 500, "unit": "K"},
         "status": "reviewed",
+        "review_scope": ["rate_coefficient"],
         "method": "measured",
         "source": {"record_id": "native-1"} if native else {},
         "source_declaration": {"native_condition": {"pressure_Pa": 10}},

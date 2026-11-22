@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import asdict
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -28,8 +29,16 @@ def _record(identity: str = "source") -> dict:
         "phase": "gas",
         "existence": "confirmed",
         "status": "reviewed",
+        "review_scope": ["state_existence"],
         "method": "measured",
-        "properties": {"ionization_energy_eV": {"value": 15.76, "unit": "eV", "tier": "reviewed"}},
+        "properties": {
+            "ionization_energy_eV": {
+                "value": 15.76,
+                "unit": "eV",
+                "tier": "reviewed",
+                "review_scope": ["ionization_energy_eV"],
+            }
+        },
         "source_declaration": {"native_condition": {"pressure_Pa": 10}},
     }
     if identity == "source":
@@ -54,6 +63,10 @@ def _write(path: Path, body: dict) -> Path:
 
 
 def _snapshot(path: Path, record: dict, index: int) -> Path:
+    raw_path = path.parent / f"directory-{index}" / "raw.txt"
+    raw_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_bytes = yamlio.dump(record).encode("utf-8")
+    raw_path.write_bytes(raw_bytes)
     return _write(
         path,
         {
@@ -64,7 +77,8 @@ def _snapshot(path: Path, record: dict, index: int) -> Path:
                 "acquisition": {
                     "retrieved_at": f"2026-10-{index:02d}T00:00:00Z",
                     "requested_url": f"https://example.invalid/request/{index}",
-                    "raw_path": f"directory-{index}/raw.txt",
+                    "raw_path": raw_path.relative_to(path.parent).as_posix(),
+                    "sha256": sha256(raw_bytes).hexdigest(),
                 }
             },
             "records": [record],
@@ -132,109 +146,22 @@ def test_anonymous_state_identity_includes_scientific_header_context(field) -> N
     assert scientific_state_content(first) != scientific_state_content(second)
 
 
-def test_saved_canonical_state_id_is_preserved_and_old_native_identity_can_match() -> None:
+def test_saved_canonical_state_id_and_native_namespace_are_preserved() -> None:
     original = _record("top")
     original.pop("source_declaration")
     fresh = _normalized(original)
     saved = state_record_payload(fresh)
-    legacy = deepcopy(saved)
-    legacy["record_id"] = "native-1"
-    legacy["provenance"]["record_id"] = None
-    restored = _normalized(legacy, {}, preserved=True)
-    assert restored.record_id == "native-1"
-    assert scientific_record_key(legacy) == scientific_record_key(saved)
+    restored = _normalized(saved, {}, preserved=True)
+    assert scientific_record_key(state_record_payload(restored)) == scientific_record_key(saved)
     assert scientific_state_content(restored) == scientific_state_content(fresh)
     assert _normalized(saved, {}, preserved=True).record_id == fresh.record_id
 
 
 def test_saved_anonymous_id_is_not_regenerated() -> None:
     saved = state_record_payload(_normalized(_record("anonymous")))
-    saved["record_id"] = "local-state:legacy-preserved-content-id"
+    saved["record_id"] = "local-state:explicit-content-id"
     restored = _normalized(saved, {}, preserved=True)
     assert restored.record_id == saved["record_id"]
-
-
-def _thermal_record() -> dict:
-    return _record() | {
-        "thermo": {
-            "low": [2.5, 0, 0, 0, 0, 0, 0],
-            "high": [2.5, 0, 0, 0, 0, 0, 0],
-            "t_min": 200,
-            "t_mid": 1000,
-            "t_max": 2000,
-            "phase": "gas",
-            "standard_pressure_Pa": 100000,
-            "tier": "reviewed",
-            "original_model_note": {"pressure_reference": "declared standard pressure"},
-        }
-    }
-
-
-def test_older_property_and_thermo_payloads_share_default_status_without_losing_raw() -> None:
-    fresh = state_record_payload(_normalized(_thermal_record()))
-    old = deepcopy(fresh)
-    old["record_id"] = "native-1"
-    for prop in old["properties"].values():
-        prop.pop("status")
-    old["thermo"].pop("status")
-    before = deepcopy(old)
-    assert scientific_state_content(old) == scientific_state_content(fresh)
-    assert old == before
-    assert old["thermo"]["source_declaration"]["original_model_note"] == {
-        "pressure_reference": "declared standard pressure"
-    }
-    restored = _normalized(old, {}, preserved=True)
-    assert restored.properties == _normalized(_thermal_record()).properties
-    assert restored.thermo == _normalized(_thermal_record()).thermo
-    assert restored.source_declaration == fresh["source_declaration"]
-    changed = deepcopy(old)
-    changed["thermo"]["source_declaration"]["original_model_note"]["pressure_reference"] = (
-        "changed reference"
-    )
-    assert scientific_state_content(changed) != scientific_state_content(old)
-    changed = deepcopy(old)
-    changed["properties"]["ionization_energy_eV"]["future_condition"] = {"population": "A"}
-    assert scientific_state_content(changed) != scientific_state_content(old)
-
-
-def test_older_payload_reacquisition_keeps_its_id_and_original_declarations(tmp_path) -> None:
-    root = tmp_path / "registry"
-    first = _snapshot(tmp_path / "first.yaml", _thermal_record(), 1)
-    direct = EvidenceCatalog.load(None, known=(first,)).state_records[0]
-    old = state_record_payload(direct)
-    old["record_id"] = "native-1"
-    for prop in old["properties"].values():
-        prop.pop("status")
-    old["thermo"].pop("status")
-    species_path = _write(
-        root / "species" / "Ar.yaml",
-        {
-            "id": "Ar",
-            "composition": {"Ar": 1},
-            "phase": "gas",
-            "state": {"kind": "ground"},
-            "records": [old],
-        },
-    )
-    export.write(
-        tmp_path / "bundle",
-        analyze(Case("argon", ("Ar",), limits=Limits(max_depth=1)), EvidenceCatalog.load(root)),
-    )
-    second = _snapshot(tmp_path / "second.yaml", _thermal_record(), 2)
-    overlay = _write(tmp_path / "overlay.yaml", {"state_records": {"Ar@ground": [old]}})
-    assert ingest.ingest(second, tmp_path / "bundle", overlay).accepted == 1
-    overlay_records = yamlio.load(overlay.read_text(encoding="utf-8"))["state_records"]["Ar@ground"]
-    assert len(overlay_records) == 2
-    assert {item["record_id"] for item in overlay_records} == {"native-1"}
-    assert overlay_records[0] == old
-    report = adopt.adopt(overlay, root)
-    assert report.values == 1
-    assert report.written == {"Ar@ground": ["native-1"]}
-    persisted = yamlio.load(species_path.read_text(encoding="utf-8"))["records"]
-    assert len(persisted) == 2
-    assert persisted[0] == old
-    assert {item["record_id"] for item in persisted} == {"native-1"}
-    assert adopt.adopt(overlay, root).values == 0
 
 
 def test_conflicting_native_identity_declarations_are_rejected() -> None:
@@ -275,7 +202,7 @@ def test_null_top_native_id_falls_back_to_source_and_blank_id_remains_invalid(ki
                 assert normalized is not None
                 return normalized.id
 
-            changed = entry | {"threshold_eV": 1}
+            changed = entry | {"energy_properties": {"threshold_eV": {"value": 1, "unit": "eV"}}}
     expected = identifier(entry)
     assert identifier(entry | {"record_id": None}) == expected
     assert identifier(changed | {"record_id": None}) == expected
@@ -310,13 +237,22 @@ def test_reacquisition_roundtrip_keeps_all_originals_and_rejects_scientific_chan
     assert len({record.record_id for record in records}) == 1
     assert adopt.adopt(overlay, root).values == 2
     assert adopt.adopt(overlay, root).values == 0
-    saved = [record for record in EvidenceCatalog.load(root).state_records if record.record_id]
+    saved = [
+        record
+        for record in EvidenceCatalog.load(root).state_records
+        if record.candidate.id == "Ar@ground"
+    ]
     assert len(saved) == 2
     assert {
         record.source_declaration["snapshot_source"]["acquisition"]["retrieved_at"]
         for record in saved
     } == {"2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z"}
     assert {asdict(record.provenance)["provider"] for record in saved} == {"laboratory"}
+    for record in saved:
+        acquisition = record.source_declaration["snapshot_source"]["acquisition"]
+        raw_bytes = (root / acquisition["raw_path"]).read_bytes()
+        assert sha256(raw_bytes).hexdigest() == acquisition["sha256"]
+        assert acquisition["original_raw_path"] in {"directory-1/raw.txt", "directory-2/raw.txt"}
 
     invalid_overlay = deepcopy(yamlio.load(overlay.read_text(encoding="utf-8")))
     invalid_overlay["state_records"]["Ar@ground"][0]["properties"]["ionization_energy_eV"][
@@ -345,12 +281,12 @@ def test_reacquisition_roundtrip_keeps_all_originals_and_rejects_scientific_chan
         assert overlay.read_bytes() == before
 
 
-def test_adoption_preserves_a_legacy_canonical_id_for_new_acquisition(tmp_path) -> None:
+def test_adoption_preserves_an_explicit_canonical_id_for_new_acquisition(tmp_path) -> None:
     root = tmp_path / "registry"
     first = _snapshot(tmp_path / "first.yaml", _record(), 1)
     original = EvidenceCatalog.load(None, known=(first,)).state_records[0]
     saved = state_record_payload(original)
-    saved["record_id"] = "native-1"
+    saved["record_id"] = "local-measured-state"
     species_path = _write(
         root / "species" / "Ar.yaml",
         {
@@ -371,7 +307,7 @@ def test_adoption_preserves_a_legacy_canonical_id_for_new_acquisition(tmp_path) 
     assert adopt.adopt(overlay, root).values == 1
     records = yamlio.load(species_path.read_text(encoding="utf-8"))["records"]
     assert len(records) == 2
-    assert {record["record_id"] for record in records} == {"native-1"}
+    assert {record["record_id"] for record in records} == {"local-measured-state"}
     assert (
         len(
             {

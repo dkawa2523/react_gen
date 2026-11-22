@@ -283,6 +283,15 @@ def test_a_chemkin_block_yields_both_temperature_ranges(tmp_path):
     # The file writes the high range first.
     assert entry.high[0] == pytest.approx(5.5563634)
     assert entry.low[0] == pytest.approx(2.9)
+    (record,) = chemkin.records([entry], "synthetic CHEMKIN source")
+    assert record["thermo"] == {
+        "low": list(entry.low),
+        "high": list(entry.high),
+        "t_min": entry.t_min,
+        "t_mid": entry.t_mid,
+        "t_max": entry.t_max,
+    }
+    assert record["composition"] == entry.composition
 
 
 def test_an_incomplete_block_is_dropped(tmp_path):
@@ -347,7 +356,11 @@ OXYGEN_LEVELS = "\n".join(
 def _levels(monkeypatch, text):
     from acquire import asd
 
-    monkeypatch.setattr(asd, "_request", lambda symbol: text)
+    monkeypatch.setattr(
+        asd.http,
+        "get",
+        lambda url, **_kwargs: asd.http.Response(url, text.encode("utf-8"), ()),
+    )
     return asd.fetch(["X"])[0]
 
 
@@ -484,7 +497,7 @@ def test_cccbdb_cli_does_not_assign_neutral_values_to_ions(tmp_path):
     )
     page = Path(__file__).parent / "fixtures" / "cccbdb_polarizability.html"
     output = tmp_path / "acquired"
-    assert main(["cccbdb", str(states), "--page", str(page), "--out", str(output)]) == 0
+    assert main(["cccbdb", str(states), "--page", str(page), "--out", str(output)]) == 1
     assert yaml.safe_load((output / "snapshot.yaml").read_text(encoding="utf-8"))["records"] == []
 
 
@@ -539,7 +552,7 @@ def test_nasa_cli_reads_analysis_state_entries(monkeypatch, tmp_path):
     monkeypatch.setattr(nasa, "available", lambda: True)
     monkeypatch.setattr(nasa, "fetch", lambda items: received.extend(items) or [])
     monkeypatch.setattr(nasa, "records", lambda items, citation: [])
-    assert main(["nasa", str(states), "--out", str(tmp_path / "nasa")]) == 0
+    assert main(["nasa", str(states), "--out", str(tmp_path / "nasa")]) == 1
     assert [item["id"] for item in received] == ["Ar@ground"]
 
 
@@ -692,15 +705,19 @@ def test_additivity_does_not_apply_to_another_phase_or_target_composition(monkey
 def test_additivity_cli_reports_an_undeclared_phase_without_inventing_one(
     tmp_path, monkeypatch, capsys
 ):
-    from acquire import additivity, cccbdb
+    from acquire import additivity, download
 
-    monkeypatch.setattr(cccbdb, "fetch", lambda offline: ([], None))
+    monkeypatch.setattr(
+        download,
+        "fetch",
+        lambda *args, **kwargs: download.Fetched("https://example.invalid/cccbdb", b""),
+    )
     monkeypatch.setattr(additivity, "fit", lambda training: ({"Ar": 1.5}, 0.0))
     states = tmp_path / "states.yaml"
     states.write_text(
         yaml.safe_dump({"states": [{"id": "Ar", "composition": {"Ar": 1}}]}), encoding="utf-8"
     )
     out = tmp_path / "acquired"
-    assert main(["additivity", str(states), "--out", str(out)]) == 0
+    assert main(["additivity", str(states), "--out", str(out)]) == 1
     assert "gas phase must be explicit" in capsys.readouterr().out
     assert yaml.safe_load((out / "snapshot.yaml").read_text(encoding="utf-8"))["records"] == []

@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from reactgen.assessment import assess_consistency
 from reactgen.balance import conservation
-from reactgen.case import Case, Conditions, Limits, RequestedReaction
-from reactgen.chemistry import candidate_state, composition_partitions, parse_state_id
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
+from reactgen.chemistry import (
+    candidate_state,
+    composition_partitions,
+    electron_state,
+    parse_state_id,
+)
+from reactgen.cli import main
 from reactgen.evidence import EvidenceCatalog, snapshot_state
 from reactgen.export import document, read, write
 from reactgen.generate import candidates
-from reactgen.model import ReactionCandidate, Term
+from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pathway import checked_pathway_query
 from reactgen.pipeline import analyze
-from reactgen.records import Property, ReactionRecord, StateRecord
+from reactgen.process import assess_consistency
+from reactgen.reaction_selection import selected_reactions
+from reactgen.records import FormationReference, Property, ReactionRecord, StateRecord
 from reactgen.structure import (
     StructureUnavailable,
     bind_structure,
@@ -27,6 +36,69 @@ from reactgen.structure import (
 )
 
 SMALL = Limits(max_depth=2, max_species=90, max_reactions=600, max_candidate_trials=3000)
+
+
+def test_registry_group_membership_does_not_supply_a_level_transition():
+    group = "Ar@4s;kind=electronic;resolution=lumped"
+    member = "Ar@1s5"
+    case = Case(
+        "excitation domains",
+        ("Ar",),
+        supplies=("e", member),
+        reactions=(RequestedReaction(f"e + {member} -> e + {group}", "level_transfer"),),
+        limits=Limits(max_depth=2, max_atoms=1),
+    )
+    catalog = EvidenceCatalog.load_paths((Path(__file__).resolve().parents[1] / "registry",))
+    result = analyze(case, catalog)
+    assert member in result.candidates.states[group].members
+    requested = next(
+        row for row in result.candidates.reactions.values() if row.origin == "requested"
+    )
+    assert result.evaluation.reaction_assessments[requested.id]["consistency"].verdict == "fail"
+    level_changes = {
+        (row.reactants, row.products)
+        for row in result.candidates.reactions.values()
+        if row.process == "level_transfer" and row.origin == "mechanical"
+    }
+    assert (requested.reactants, requested.products) not in level_changes
+    assert (requested.products, requested.reactants) not in level_changes
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_conflicting_complete_group_definitions_are_not_joined_as_one_candidate(reverse_order):
+    group = candidate_state({"Ar": 1}, 0, "electronic", label="4s")
+    records = tuple(
+        StateRecord(
+            identifier,
+            group,
+            members=(member,),
+            tier="reviewed",
+            status="reviewed",
+            review_scope=("state_membership_complete",),
+        )
+        for identifier, member in (("first scope", "Ar@1s5"), ("second scope", "Ar@1s2"))
+    )
+    catalog = EvidenceCatalog(state_records=records[::-1] if reverse_order else records)
+    assert catalog.declared_states(nomination_only=True) == ()
+    assert catalog.complete_group(group) is None
+    assert catalog.state(group).match == "compatible"
+    assert {record.id for record in catalog.state(group).records} == {"first scope", "second scope"}
+
+
+def test_partial_membership_lists_do_not_claim_a_closed_group_definition():
+    group = candidate_state({"Ar": 1}, 0, "electronic", label="4s")
+    records = (
+        StateRecord("first list", group, members=("Ar@1s5",)),
+        StateRecord("second list", group, members=("Ar@1s2",)),
+    )
+    for offered in (records, records[::-1]):
+        catalog = EvidenceCatalog(state_records=offered)
+        assert catalog.with_members(group).members == ("Ar@1s2", "Ar@1s5")
+        assert catalog.complete_group(group) is None
+        assert {record.id for record in catalog.state(group).records} == {
+            "first list",
+            "second list",
+        }
 
 
 @pytest.mark.parametrize("gases", [("Ar",), ("Ar", "O2"), ("Ar", "CF4"), ("BCl3", "NH3")])
@@ -86,6 +158,312 @@ def test_default_atom_envelope_holds_initial_binary_growth_and_is_explicit():
     assert any(state.composition == {"Ar": 2} for state in generated.states.values())
     with pytest.raises(ValueError, match="max_atoms"):
         candidates(("SiH4",), replace(SMALL, max_atoms=4))
+
+
+def test_family_qualified_scope_controls_which_channels_can_supply_the_frontier():
+    limits = Limits(max_atoms=1, max_depth=2)
+    scopes = ("electron:ionization", "ion:charge_exchange", "neutral:elastic")
+    generated = candidates(("Ar", "O"), limits, supplies=("e",), processes=scopes)
+    assert {f"{row.family}:{row.process}" for row in generated.reactions.values()} == set(scopes)
+    assert any(
+        row.process == "charge_exchange" and row.depth == 2 and Term("O+@ground") in row.reactants
+        for row in generated.reactions.values()
+    )
+
+    heavy_only = candidates(("Ar", "O"), limits, supplies=("e",), processes=scopes[1:])
+    assert heavy_only.complete
+    assert "O+@ground" not in heavy_only.states
+    assert {f"{row.family}:{row.process}" for row in heavy_only.reactions.values()} == {
+        "neutral:elastic"
+    }
+
+
+@pytest.mark.parametrize(
+    ("scope", "extra_gases", "supplies", "initial_role"),
+    [
+        ("electron:ionization", [], ["e"], "parent"),
+        ("ion:collision_ionization", [], ["e", "Ar+"], "parent"),
+        ("neutral:collision_ionization", ["Ar"], ["e"], "parent"),
+        ("ion:dissociative_charge_transfer", [], ["e", "H2+"], "collider"),
+    ],
+)
+def test_intact_charge_change_supplies_only_compatible_states_to_the_frontier(
+    scope, extra_gases, supplies, initial_role
+):
+    pytest.importorskip("rdkit.Chem")
+    composition = {"C": 2, "H": 4, "O": 1}
+    intact = bind_structure(candidate_state(composition, 1), "CC=[O+]")
+    different_isomer = bind_structure(candidate_state(composition, 1), "C1C[O+]1")
+    fallback = candidate_state(composition, 1, "composition", resolution="lumped")
+    catalog = EvidenceCatalog(
+        state_records=tuple(
+            StateRecord(
+                state.id,
+                state,
+                existence="confirmed",
+                existence_source="test graph",
+                tier="reviewed",
+            )
+            for state in (intact, different_isomer)
+        ),
+    )
+    case = Case.from_document(
+        {
+            "gases": ["C2H4O", *extra_gases],
+            "supplies": supplies,
+            "structures": {"C2H4O": "CC=O"},
+            "screening": {"processes": [scope, "electron:elastic"], "layers": ["state", "energy"]},
+            "limits": {"max_atoms": 7, "max_depth": 2},
+        }
+    )
+    generated = analyze(case, catalog).candidates
+    parent = next(
+        state.id for state in generated.states.values() if state.depth == 0 and state.structure
+    )
+    exits = {
+        offered: row
+        for row in generated.reactions.values()
+        if f"{row.family}:{row.process}" == scope
+        for roles in _interpretations(row.transformation)
+        if roles.get(initial_role) == parent
+        if (offered := roles.get("collider_product" if initial_role == "collider" else "product"))
+        and generated.states[offered].charge == 1
+    }
+    assert set(exits) == {intact.id, fallback.id}
+    assert assess_consistency(exits[intact.id], generated).verdict == "pass"
+    assert different_isomer.id not in generated.states
+    assert any(
+        row.process == "elastic" and Term(intact.id) in row.reactants
+        for row in generated.reactions.values()
+    )
+
+
+def test_exact_nuclide_ionization_uses_the_available_state_energy():
+    pytest.importorskip("rdkit.Chem")
+    neutral = bind_structure(candidate_state({"Ar": 1}, 0), "[36Ar]")
+    ion = bind_structure(candidate_state({"Ar": 1}, 1), "[36Ar+]")
+    energy = Property(
+        15.8,
+        "eV",
+        tier="reviewed",
+        review_scope=("ionization_energy_eV",),
+        definition="adiabatic",
+        related_state=ion.id,
+    )
+    catalog = EvidenceCatalog(
+        state_records=(
+            StateRecord(neutral.id, neutral, properties={"ionization_energy_eV": energy}),
+            StateRecord(ion.id, ion),
+        ),
+    )
+    case = Case(
+        "labelled ionization",
+        ("Ar",),
+        supplies=("e",),
+        structures={"Ar": "[36Ar]"},
+        conditions=Conditions(collision_energy_eV=20, collision_energy_frame="com"),
+        screening=Screening(processes=("electron:ionization",), layers=("state", "energy")),
+        limits=Limits(max_atoms=1, max_depth=1),
+    )
+    saved = document(analyze(case, catalog))
+    exits = {row["transformation"]["product"]: row for row in saved["reactions"]}
+    exact = exits[ion.id]
+    assert exact["assessments"]["conservation"]["verdict"] == "pass"
+    assert exact["assessments"]["energy"]["verdict"] == "pass"
+    quantities = exact["thermochemical_calculations"]
+    assert quantities["state_energy_difference_eV"]["value"] == pytest.approx(15.8)
+    assert quantities["collision_energy_margin_eV"]["value"] == pytest.approx(4.2)
+    assert set(exits) == {ion.id}
+
+
+def test_intact_atomic_ionization_preserves_the_declared_nucleus_without_state_evidence():
+    pytest.importorskip("rdkit.Chem")
+    neutral = bind_structure(candidate_state({"Ar": 1}, 0), "[36Ar]")
+    ion = bind_structure(candidate_state({"Ar": 1}, 1), "[36Ar+]")
+    other_isotope = bind_structure(candidate_state({"Ar": 1}, 1), "[40Ar+]")
+    result = analyze(
+        Case(
+            "labelled nucleus",
+            ("Ar",),
+            supplies=("e",),
+            structures={"Ar": "[36Ar]"},
+            screening=Screening(processes=("electron:ionization",), layers=("state", "energy")),
+            limits=Limits(max_atoms=1, max_depth=1),
+        ),
+        EvidenceCatalog(state_records=(StateRecord(other_isotope.id, other_isotope),)),
+    )
+    (reaction,) = result.candidates.reactions.values()
+    assert set(reaction.reactants) == {Term(neutral.id), Term("e")}
+    assert reaction.transformation["product"] == ion.id
+    assert "unresolved_nuclides" not in reaction.transformation
+    assert result.evaluation.reaction_assessments[reaction.id]["conservation"].verdict == "pass"
+    assert result.evaluation.state_assessments[ion.id]["state"].verdict == "unknown"
+    assert result.evaluation.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
+    assert other_isotope.id not in result.candidates.states
+    assert "Ar+@ground" not in result.candidates.states
+    assert result.candidates.complete
+
+
+@pytest.mark.parametrize(
+    ("scope", "gases", "supplies", "role"),
+    [
+        ("neutral:collision_ionization", ("Ar", "He"), (), "parent"),
+        ("ion:collision_ionization", ("Ar",), ("He+",), "parent"),
+        ("ion:charge_exchange", ("Ar",), ("He+",), "partners"),
+        ("ion:dissociative_charge_transfer", ("Ar",), ("H2+",), "collider"),
+    ],
+)
+def test_intact_atomic_nucleus_is_shared_by_heavy_charge_change_roles(scope, gases, supplies, role):
+    pytest.importorskip("rdkit.Chem")
+    neutral = bind_structure(candidate_state({"Ar": 1}, 0), "[36Ar]")
+    generated = candidates(
+        gases,
+        Limits(max_atoms=2, max_depth=1),
+        supplies=supplies,
+        structures={"Ar": "[36Ar]"},
+        processes=(scope,),
+    )
+    exits = []
+    for reaction in generated.reactions.values():
+        mapping = reaction.transformation
+        if role == "partners":
+            if neutral.id not in mapping["partners"]:
+                continue
+            target = mapping["partner_products"][mapping["partners"].index(neutral.id)]
+        elif mapping.get(role) == neutral.id:
+            target = mapping["collider_product" if role == "collider" else "product"]
+        else:
+            continue
+        product = generated.states[target]
+        sign = "+" if product.charge > 0 else "-"
+        expected = bind_structure(candidate_state({"Ar": 1}, product.charge), f"[36Ar{sign}]")
+        assert product.id == expected.id
+        assert (
+            conservation(reaction.reactants, reaction.products, generated.states).isotope_unresolved
+            == ()
+        )
+        exits.append(target)
+    assert exits
+
+
+def test_depth_limit_only_blocks_an_actual_new_selected_branch():
+    shallow = candidates(
+        ("Ar",), Limits(max_atoms=1, max_depth=1), processes=("electron:ionization",)
+    )
+    deeper = candidates(
+        ("Ar",), Limits(max_atoms=1, max_depth=2), processes=("electron:ionization",)
+    )
+    assert shallow.reactions.keys() == deeper.reactions.keys()
+    assert shallow.complete
+    assert deeper.complete
+    assert shallow.unexpanded == deeper.unexpanded == []
+
+    # Elastic scattering of the newly made ion is a real omitted branch.
+    blocked = candidates(
+        ("Ar",),
+        Limits(max_atoms=1, max_depth=1),
+        processes=("electron:ionization", "electron:elastic"),
+    )
+    assert not blocked.complete
+    assert blocked.stop_reason == "max_depth=1"
+    assert any(
+        task.get("progress") == "depth_limited" and task.get("next_process") == "elastic"
+        for task in blocked.unexpanded
+    )
+    assert all(reaction.depth <= 1 for reaction in blocked.reactions.values())
+
+
+def test_neutral_ground_quenching_is_scoped_without_duplicating_a_declared_branch(tmp_path):
+    source = EvidenceCatalog.load_paths((Path(__file__).resolve().parents[1] / "registry",))
+    scoped = Case(
+        "ground quenching",
+        ("He",),
+        supplies=("Ar@1s5",),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=("state", "energy"), processes=("neutral:quenching",)),
+    )
+    catalog = EvidenceCatalog(state_records=source.state_records)
+    declared = RequestedReaction("Ar@1s5 + He -> Ar + He", "level_transfer")
+    expected_equation = declared.candidate.equation_key
+
+    def matching(result):
+        return [
+            row
+            for row in result.candidates.reactions.values()
+            if row.equation_key == expected_equation
+        ]
+
+    result = analyze(scoped, catalog)
+    (generated,) = matching(result)
+    assert generated.process == "quenching"
+    assert result.evaluation.reaction_assessments[generated.id]["energy"].verdict == "pass"
+    for layers in (
+        ("state", "energy", "reaction_evidence"),
+        ("reaction_evidence", "state", "energy"),
+    ):
+        reordered = replace(scoped, screening=replace(scoped.screening, layers=layers))
+        evaluated = analyze(reordered, catalog)
+        (same,) = matching(evaluated)
+        assert same.id == generated.id
+        assert (
+            evaluated.evaluation.reaction_assessments[same.id]["energy"]
+            == result.evaluation.reaction_assessments[generated.id]["energy"]
+        )
+    broad = replace(
+        scoped, screening=replace(scoped.screening, processes=("neutral:level_transfer",))
+    )
+    (same,) = matching(analyze(broad, catalog))
+    assert same.id == generated.id
+    # The same physical event already identified by evidence keeps that record's ID
+    # and its matched evidence rather than producing a second mechanical reaction.
+    anchored = EvidenceCatalog(
+        state_records=source.state_records,
+        reaction_records=(
+            ReactionRecord(
+                "known transition", expected_equation, "neutral", "level_transfer", declared.states
+            ),
+        ),
+    )
+    referenced = analyze(scoped, anchored)
+    (known,) = matching(referenced)
+    assert known.id == declared.candidate.id
+    assert known.transformation["process_classification"] == "quenching"
+    assert [
+        record.id for record in referenced.evaluation.reaction_evidence[known.id].exact_records
+    ] == ["known transition"]
+    payload = write(tmp_path, referenced)
+    assert read(tmp_path, verify_views=True) == payload
+    assert known.id in {row["id"] for row in selected_reactions(payload, process="quenching")}
+    network = tmp_path / "view"
+    assert main(["view", str(tmp_path), "--kind", "network", "--out", str(network)]) == 0
+    html = (network / "network.html").read_text(encoding="utf-8")
+    data = json.loads(
+        html.split('id="network-data" type="application/json">', 1)[1].split("</script>", 1)[0]
+    )
+    row = next(reaction for reaction in data["reactions"] if reaction["id"] == known.id)
+    assert row["reaction_type"] == "quenching"
+    assert row["process"] == "level_transfer"
+    assert row["process_scope"] == ["level_transfer", "quenching"]
+
+
+def test_vibrational_relaxation_scope_requires_a_vibrational_state_and_unique_collider():
+    initial = parse_state_id("H2@v1")
+    upper = parse_state_id("H2@v2")
+    assert initial is not None
+    assert upper is not None
+    limits = Limits(max_atoms=2, max_depth=1)
+    selected = candidates(
+        ("H2", "He"),
+        limits,
+        supplies=(initial.id,),
+        known_states=(upper,),
+        processes=("neutral:v_t_relaxation",),
+    )
+    assert any(
+        row.process == "v_t_relaxation" and Term("He@ground") in row.reactants
+        for row in selected.reactions.values()
+    )
+    assert all(Term(upper.id) not in row.products for row in selected.reactions.values())
 
 
 def test_formula_partition_does_not_require_an_invented_bond_graph():
@@ -175,7 +553,12 @@ def test_collision_dissociation_uses_exact_isotope_endpoints_and_parent_graph(mo
         channel_scope="energy_relation",
         energy_properties={
             "delta_e_eV": Property(
-                4.55, "eV", tier="reviewed", definition="products_minus_reactants"
+                4.55,
+                "eV",
+                tier="reviewed",
+                review_scope=("delta_e_eV",),
+                definition="products_minus_reactants",
+                formation_reference=FormationReference(0),
             )
         },
     )
@@ -215,7 +598,7 @@ def test_collision_dissociation_uses_exact_isotope_endpoints_and_parent_graph(mo
         assess_consistency(replace(reaction, transformation=incorrect), result.candidates).verdict
         == "fail"
     )
-    monkeypatch.setattr("reactgen.assessment.validate_graph_transformation", lambda *a, **k: None)
+    monkeypatch.setattr("reactgen.process.validate_graph_transformation", lambda *a, **k: None)
     graph_only = replace(reaction, transformation=graph)
     pending = assess_consistency(graph_only, result.candidates)
     assert pending.verdict == "unknown"
@@ -334,7 +717,7 @@ def test_species_budget_leaves_existing_state_reactions_available():
     gases = ("Ar", "Ne")
     supplies = ("e", "Ar+", "Ne+")
     limits = Limits(max_depth=1, max_species=5, expand_unresolved_states=False)
-    declared = RequestedReaction("e + Ne+ + Ar -> Ne + Ar", "recombination")
+    declared = RequestedReaction("e + Ne+ + M -> Ne + M", "three_body_association")
     case = Case(
         "fixed state inventory", gases, limits=limits, supplies=supplies, reactions=(declared,)
     )
@@ -350,6 +733,10 @@ def test_species_budget_leaves_existing_state_reactions_available():
     assert ionization.candidate.id in closed_inventory
     assert set(generated.reactions) == closed_inventory | {declared.candidate.id}
     assert generated.reactions[declared.candidate.id].depth == 1
+    assert (
+        analysis.evaluation.reaction_assessments[declared.candidate.id]["consistency"].verdict
+        == "pass"
+    )
     assert len(generated.states) == limits.max_species
     saved = document(analysis)
     generation = saved["metadata"]["generation"]
@@ -439,9 +826,11 @@ def test_expansion_does_not_reassign_a_declared_collision_partner():
         )
         for limit in (2, 30)
     )
-    assert "F@ground" not in {state["id"] for state in small["states"]}
-    assert "F@ground" in {state["id"] for state in larger["states"]}
+    assert small["metadata"]["generation"]["trials"] < larger["metadata"]["generation"]["trials"]
     for saved in (small, larger):
+        # The declared unlabelled atomic graph identifies the same fluorine
+        # state. More exploration must not introduce a second bare spelling.
+        assert "F@ground" not in {state["id"] for state in saved["states"]}
         assert saved["input"]["conditions"]["target_state"] == fluorine.id
         collision = next(
             reaction
@@ -558,7 +947,7 @@ def test_unverified_smiles_is_saved_but_cannot_supply_a_checked_pathway(monkeypa
     )
 
 
-def test_graph_process_label_must_match_the_declared_bond_change():
+def test_graph_process_requires_its_bond_change_and_collision_envelope():
     pytest.importorskip("rdkit.Chem")
     donor = bind_structure(parse_state_id("NH3"), "N")
     acceptor = bind_structure(parse_state_id("BCl3"), "ClB(Cl)Cl")
@@ -576,6 +965,38 @@ def test_graph_process_label_must_match_the_declared_bond_change():
         )
         is False
     )
+
+    (product,) = edit.products
+    electron = electron_state()
+    state_set = CandidateSet({state.id: state for state in (donor, acceptor, product, electron)})
+    reaction = ReactionCandidate(
+        "coordinate addition",
+        (Term(donor.id), Term(acceptor.id)),
+        (Term(product.id),),
+        "neutral",
+        edit.process,
+        "test",
+        "test",
+        1,
+        transformation=edit.transformation,
+    )
+    fractional = replace(
+        reaction,
+        reactants=(Term(donor.id, 0.5), Term(acceptor.id, 0.5)),
+        products=(Term(product.id, 0.5),),
+    )
+    spectator = replace(
+        reaction,
+        family="electron",
+        reactants=(*reaction.reactants, Term(electron.id)),
+        products=(*reaction.products, Term(electron.id)),
+    )
+    assert assess_consistency(reaction, state_set).verdict == "pass"
+    for mismatch in (fractional, spectator):
+        inventory = conservation(mismatch.reactants, mismatch.products, state_set.states)
+        assert inventory.elements_conserved
+        assert inventory.charge_conserved
+        assert assess_consistency(mismatch, state_set).verdict == "fail"
 
 
 def test_identified_graph_product_is_a_separate_branch_with_its_own_map_reference():
@@ -598,6 +1019,31 @@ def test_identified_graph_product_is_a_separate_branch_with_its_own_map_referenc
     assert other_isomer.id not in targets
     assert any(generated.states[target].state.kind == "composition" for target in targets)
     assert all(assess_consistency(reaction, generated).verdict == "pass" for reaction in branches)
+
+
+def test_verified_atomic_fragment_can_match_a_nominal_atom_without_assuming_an_isotope():
+    pytest.importorskip("rdkit.Chem")
+
+    atom = candidate_state({"F": 1}, 0)
+    source = StateRecord(
+        atom.id,
+        atom,
+        existence="confirmed",
+        existence_source="assigned atomic state",
+        status="reviewed",
+        tier="reviewed",
+        review_scope=("state_existence",),
+    )
+    catalog = EvidenceCatalog((source,))
+    nominal, isotope = (
+        candidate_state(
+            atom.composition, 0, "composition", resolution="lumped", structure=structure
+        )
+        for structure in ("smiles:[F]", "smiles:[18F]")
+    )
+    assert catalog.identified_graph_state(nominal) == atom
+    assert catalog.identified_graph_state(isotope) is None
+    assert EvidenceCatalog().identified_graph_state(nominal) is None
 
 
 @pytest.mark.parametrize(

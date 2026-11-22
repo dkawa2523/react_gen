@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from reactgen.assessment import assess_consistency, assess_reaction_evidence, assess_state
+from reactgen.assessment import assess_reaction_evidence, assess_state
 from reactgen.case import Conditions
 from reactgen.evidence import EvidenceCatalog, registry_reaction_candidate, registry_state_candidate
 from reactgen.model import CandidateSet
 from reactgen.numeric import data_use
+from reactgen.process import assess_consistency
 from reactgen.registry import Registry
 from reactgen.thermo import enthalpy_RT, entropy_R
 
@@ -51,7 +52,7 @@ def test_son_association_rows_keep_their_original_numbers_and_unspecified_stabil
         for dataset in record.datasets
         if dataset.source.get("source_id") == "doi:10.1007/s11090-013-9513-1"
     )
-    assert dataset.params["source_value"] == pytest.approx(source_rate, rel=1e-12, abs=0)
+    assert dataset.parameters["source_value"] == pytest.approx(source_rate, rel=1e-12, abs=0)
 
 
 def test_pooling_equation_does_not_establish_a_lumped_rate(
@@ -105,7 +106,9 @@ def test_ground_level_and_ionization_have_separate_nist_support(
 def test_reviewed_argon_nasa_has_monatomic_heat_capacity_and_explicit_reference(
     registry: Registry,
 ) -> None:
-    thermo = registry.species["Ar"].thermo
+    thermo = next(
+        record.thermo for record in registry.species["Ar"].records if record.thermo is not None
+    )
     assert thermo is not None
     assert thermo.phase == "gas"
     assert thermo.standard_pressure_Pa == 101325
@@ -119,5 +122,7 @@ def test_reviewed_argon_nasa_has_monatomic_heat_capacity_and_explicit_reference(
         assert entropy_R(thermo, high) - entropy_R(thermo, low) == pytest.approx(
             2.5 * log(high / low)
         )
-    assert registry.species["Ar+"].thermo is not None
-    assert registry.species["Ar+"].thermo.tier == "imported"
+    ion_thermo = next(
+        record.thermo for record in registry.species["Ar+"].records if record.thermo is not None
+    )
+    assert ion_thermo.tier == "imported"

@@ -39,9 +39,10 @@ def saved_curve() -> dict:
         unit="m2",
         independent_variable="electron_energy",
         observable="elastic",
-        params={"value": 1e-20},
+        parameters={"value": 1e-20},
         tier="reviewed",
         validity=Validity("electron_energy", 1, 10, "eV"),
+        review_scope=("cross_section",),
     )
     return export.document(analyze(case, EvidenceCatalog(overlay_datasets={target.id: (curve,)})))
 
@@ -75,7 +76,6 @@ def test_native_curve_and_coefficient_work_are_separate_and_roundtrip(
     assert native["observable"] == "elastic"
     assert native["value"] is None
     assert native["requirements"] == []
-    assert native["required_transforms"] == []
     work = reaction["data_use"]["requirements"]
     assert {item["responsibility"] for item in work} == {"external_models", "transforms"}
     assert reaction["assessments"]["kinetics"]["verdict"] == "unknown"
@@ -86,13 +86,16 @@ def test_native_curve_and_coefficient_work_are_separate_and_roundtrip(
     assert export.read(tmp_path, verify_views=True) == document
 
 
-@pytest.mark.parametrize("field", ["required_inputs", "scope"])
+@pytest.mark.parametrize("field", ["requirements", "scope"])
 def test_current_numerical_fields_cannot_drop_saved_responsibility(
     field: str, curve_result: dict
 ) -> None:
     document = curve_result
     use = curve_reaction(document)["data_use"]
-    use[field] = ["gas_temperature"] if field == "required_inputs" else ""
+    if field == "requirements":
+        del use[field]
+    else:
+        use[field] = ""
     rehash(document)
     with pytest.raises(ValueError, match="responsibilit|scope"):
         export.validate(document)
@@ -130,39 +133,6 @@ def test_participant_projection_uses_exact_saved_state_claims(curve_result: dict
         export.validate(document)
 
 
-def test_thermal_flat_values_are_only_a_projection_of_calculation_outcomes(
-    curve_result: dict,
-) -> None:
-    document = curve_result
-    reaction = curve_reaction(document)
-    reaction["thermochemical_calculations"]["delta_h_eV"] = {
-        "status": "computed",
-        "value": 0,
-        "unit": "eV",
-        "reason": "same-state cancellation",
-        "requirements": [],
-        "conditions": {},
-        "label": "computed",
-        "blocking_causes": [],
-    }
-    reaction["thermochemistry"]["delta_h_eV"] = 1
-    rehash(document)
-    with pytest.raises(ValueError, match="thermal values contradict"):
-        export.validate(document)
-    reaction["thermochemistry"]["delta_h_eV"] = 0
-    document["summary"] = export.summary(document["states"], document["reactions"])
-    rehash(document)
-    export.validate(document)
-
-
-def test_current_results_cannot_omit_an_unavailable_thermal_calculation(curve_result: dict) -> None:
-    document = curve_result
-    del curve_reaction(document)["thermochemical_calculations"]["delta_g_eV"]
-    rehash(document)
-    with pytest.raises(ValueError, match="calculation outcomes are missing"):
-        export.validate(document)
-
-
 def test_saved_mapped_supply_must_describe_its_recorded_graph(monkeypatch) -> None:
     state = parse_state_id("C2H6O@ground;structure=smiles:CCO")
     assert state is not None
@@ -196,7 +166,7 @@ def test_saved_mapped_supply_must_describe_its_recorded_graph(monkeypatch) -> No
         export.validate(result)
 
 
-def test_saved_work_is_used_without_parsing_messages_or_obsolete_string_fields(
+def test_saved_work_is_used_without_parsing_explanatory_messages(
     curve_result: dict,
 ) -> None:
     document = curve_result
@@ -204,47 +174,11 @@ def test_saved_work_is_used_without_parsing_messages_or_obsolete_string_fields(
     altered = deepcopy(document)
     use = curve_reaction(altered)["data_use"]
     use["reason"] = "not a source of scientific work categories"
-    use["required_inputs"] = ["made_up_input"]
     after = needs.build(altered, detail=True)
     target = use["dataset_id"]
     expected = [item for item in before["work_details"] if item["target"] == target]
     actual = [item for item in after["work_details"] if item["target"] == target]
     assert actual == expected
-
-
-def test_historical_format_three_does_not_receive_new_scientific_meaning(
-    tmp_path: Path, curve_result: dict
-) -> None:
-    document = curve_result
-    document["metadata"]["helper_view_format"] = 3
-    for candidate in (*document["states"], *document["reactions"]):
-        for assessment in candidate["assessments"].values():
-            assessment.pop("label")
-            assessment.pop("blocking_causes")
-    for reaction in document["reactions"]:
-        reaction.pop("thermochemical_calculations")
-        use = reaction["data_use"]
-        for record in (use, *use["datasets"]):
-            record.pop("scope")
-            record.pop("requirements")
-        for record in use["datasets"]:
-            record.pop("kind")
-            record.pop("observable")
-        # Historic native records included coefficient-conversion requirements.
-        if use["dataset_id"]:
-            record = use["datasets"][0]
-            record.update(
-                status="needs_input",
-                required_inputs=use["required_inputs"],
-                required_transforms=use["required_transforms"],
-            )
-    rehash(document)
-    document["summary"] = export.summary(document["states"], document["reactions"])
-    from reactgen import yamlio
-
-    (tmp_path / "result.yaml").write_text(yamlio.dump(document), encoding="utf-8")
-    export.rebuild_views(document, tmp_path)
-    assert export.read(tmp_path, verify_views=True) == document
 
 
 def test_source_priority_cannot_change_the_quantity_or_override_coefficient_purpose() -> None:
@@ -272,9 +206,10 @@ def test_source_priority_cannot_change_the_quantity_or_override_coefficient_purp
         unit="m2",
         independent_variable="electron_energy",
         observable="elastic",
-        params={"value": 1e-20},
+        parameters={"value": 1e-20},
         tier="reviewed",
         validity=Validity("electron_energy", 1, 10, "eV"),
+        review_scope=("cross_section",),
     )
     transport = replace(curve, id="transport", observable="momentum_transfer", method="measured")
     document = export.document(
@@ -319,7 +254,6 @@ def test_valid_native_quantity_cannot_include_coefficient_conversion_work(
             "reason": "wrong responsibility",
         }
     ]
-    native["required_transforms"] = ["eedf_integration"]
     rehash(document)
     with pytest.raises(ValueError, match="native quantity"):
         export.validate(document)
@@ -346,9 +280,10 @@ def rate_result(*values: float) -> dict:
             "constant",
             unit="m3/s",
             observable="reaction_rate",
-            params={"value": value},
+            parameters={"value": value},
             tier="reviewed",
             validity=Validity("gas_temperature", 200, 400, "K"),
+            review_scope=("rate_coefficient",),
         )
         for index, value in enumerate(values)
     )
@@ -378,5 +313,5 @@ def test_usable_coefficient_cannot_have_unresolved_typed_prerequisites() -> None
         }
     ]
     rehash(document)
-    with pytest.raises(ValueError, match="coefficient has unresolved"):
+    with pytest.raises(ValueError, match="coefficient has unresolved|status contradicts"):
         export.validate(document)

@@ -12,6 +12,7 @@ from reactgen.evidence import ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import DataUse, data_use
 from reactgen.records import NumericDataset, Uncertainty, normalized_dataset
+from reactgen.selection import DataSelection
 from reactgen.units import EV_PER_K
 
 REACTION = ReactionCandidate(
@@ -37,14 +38,19 @@ def _rate(dataset_id: str, value: float = 1e-15, **changes: object) -> NumericDa
         "parameters": {"value": value},
         "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 1000, "unit": "K"},
         "status": "reviewed",
+        "review_scope": ["rate_coefficient"],
     }
     document.update(changes)
     return normalized_dataset(document)
 
 
-def _use(*datasets: NumericDataset, conditions: Conditions | None = None) -> DataUse:
+def _use(
+    *datasets: NumericDataset,
+    conditions: Conditions | None = None,
+    selection: DataSelection | None = None,
+) -> DataUse:
     return data_use(
-        REACTION, ReactionEvidence(overlay_datasets=datasets), conditions or Conditions()
+        REACTION, ReactionEvidence(overlay_datasets=datasets), conditions or Conditions(), selection
     )
 
 
@@ -58,8 +64,10 @@ def test_different_rate_orders_need_explicit_selection_regardless_of_magnitude(
     first = _use(elementary, empirical, conditions=Conditions(gas_temperature_K=300))
     second = _use(empirical, elementary, conditions=Conditions(gas_temperature_K=300))
     assert first == second
-    assert first.status == "needs_input"
-    assert first.required_inputs == ("rate_law_selection",)
+    assert first.status == "unavailable"
+    assert {(item.responsibility, item.quantity) for item in first.requirements} == {
+        ("source_selection", "data_selection")
+    }
     assert first.dataset_id is None
     assert first.value is None
     assert {item.status for item in first.datasets} == {"valid"}
@@ -67,26 +75,20 @@ def test_different_rate_orders_need_explicit_selection_regardless_of_magnitude(
 
 
 @pytest.mark.parametrize("selected", ["elementary", "empirical"])
-def test_preferred_source_can_choose_between_declared_rate_laws(selected: str) -> None:
-    elementary = replace(_rate("elementary"), preferred=selected == "elementary")
-    empirical = replace(
-        _rate("empirical", reaction_order=3, unit="m6/s"),
-        preferred=selected == "empirical",
+def test_record_selection_chooses_between_declared_rate_laws(selected: str) -> None:
+    elementary = _rate("elementary")
+    empirical = _rate("empirical", reaction_order=3, unit="m6/s")
+    result = _use(
+        elementary,
+        empirical,
+        conditions=Conditions(gas_temperature_K=300),
+        selection=DataSelection.from_document(
+            {"quantities": {"rate_coefficient": {"record": selected}}}
+        ),
     )
-    result = _use(elementary, empirical, conditions=Conditions(gas_temperature_K=300))
     assert result.status == "coefficient"
     assert result.dataset_id == selected
     assert result.unit == ("m3/s" if selected == "elementary" else "m6/s")
-    assert "explicitly preferred" in result.reason
-
-
-def test_two_preferred_rate_laws_do_not_resolve_model_ambiguity() -> None:
-    elementary = replace(_rate("elementary"), preferred=True)
-    empirical = replace(_rate("empirical", reaction_order=3, unit="m6/s"), preferred=True)
-    result = _use(elementary, empirical, conditions=Conditions(gas_temperature_K=300))
-    assert result.status == "needs_input"
-    assert result.required_inputs == ("rate_law_selection",)
-    assert result.value is None
 
 
 def test_out_of_range_rate_law_does_not_hide_the_applicable_coefficient() -> None:
@@ -127,7 +129,9 @@ def test_disjoint_one_sided_ranges_need_temperature_not_conflict() -> None:
     first, second = _use(low, high), _use(high, low)
     assert first == second
     assert first.status == "needs_input"
-    assert first.required_inputs == ("gas_temperature",)
+    assert {
+        item.quantity for item in first.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert first.dataset_id is None
     assert first.value is None
     assert {item.status for item in first.datasets} == {"needs_input"}
@@ -138,7 +142,9 @@ def test_temperature_can_resolve_rate_orders_in_separate_regimes() -> None:
     high = replace(high, reaction_order=3, unit="m6/s")
     missing = _use(low, high)
     assert missing.status == "needs_input"
-    assert missing.required_inputs == ("gas_temperature",)
+    assert {
+        item.quantity for item in missing.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert missing.dataset_id is None
     specified = _use(low, high, conditions=Conditions(gas_temperature_K=600))
     assert specified.status == "coefficient"
@@ -177,7 +183,9 @@ def test_overlapping_one_sided_ranges_keep_missing_temperature_when_values_confl
     )
     result = _use(low, high)
     assert result.status == "conflict"
-    assert result.required_inputs == ("gas_temperature",)
+    assert {
+        item.quantity for item in result.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert "checked points" in result.reason
 
 
@@ -203,7 +211,9 @@ def test_one_sided_temperature_ranges_are_converted_without_changing_quantity() 
     )
     result = _use(first, second, conditions=Conditions(gas_temperature_K=300))
     assert result.status == "needs_input"
-    assert result.required_inputs == ("electron_temperature",)
+    assert {
+        item.quantity for item in result.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.electron_temperature_eV"}
     specified = _use(first, second, conditions=Conditions(electron_temperature_eV=600 * EV_PER_K))
     assert specified.status == "coefficient"
     assert specified.dataset_id == "hot"
@@ -214,7 +224,7 @@ def test_finite_point_agreement_does_not_prove_continuous_domain_equivalence() -
     peaked = replace(
         _rate("peaked"),
         form="arrhenius",
-        params={"A": 1.6e-15 * exp(4), "b": -4, "Ea": 1800 * EV_PER_K},
+        parameters={"A": 1.6e-15 * exp(4), "b": -4, "Ea": 1800 * EV_PER_K},
         reference_temperature_K=450,
         parameter_units={"Ea": "eV"},
     )
@@ -222,7 +232,9 @@ def test_finite_point_agreement_does_not_prove_continuous_domain_equivalence() -
     assert missing.status == "needs_input"
     assert missing.dataset_id is None
     assert missing.value is None
-    assert missing.required_inputs == ("gas_temperature",)
+    assert {
+        item.quantity for item in missing.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert "finite-point checks" in missing.reason
     assert "do not establish continuous-domain equivalence" in missing.reason
     peak = _use(constant, peaked, conditions=Conditions(gas_temperature_K=450))
@@ -230,14 +242,13 @@ def test_finite_point_agreement_does_not_prove_continuous_domain_equivalence() -
     assert "supplied conditions" in peak.reason
 
 
-def _pending_electron_rate(*, order: int = 3, preferred: bool = False) -> NumericDataset:
+def _pending_electron_rate(*, order: int = 3) -> NumericDataset:
     return _rate(
         "electron-regime",
         reaction_order=order,
         unit="m6/s" if order == 3 else "m3/s",
         independent_variable="electron_temperature",
         validity={"quantity": "electron_temperature", "minimum": 0.1, "maximum": 10, "unit": "eV"},
-        preferred=preferred,
     )
 
 
@@ -248,7 +259,9 @@ def test_an_applicable_rate_cannot_discard_a_source_with_unknown_applicability(o
     first, second = _use(known, pending, conditions=inputs), _use(pending, known, conditions=inputs)
     assert first == second
     assert first.status == "needs_input"
-    assert first.required_inputs == ("electron_temperature",)
+    assert {
+        item.quantity for item in first.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.electron_temperature_eV"}
     assert first.dataset_id is first.value is first.unit is None
     by_id = {item.dataset_id: item for item in first.datasets}
     assert by_id["gas-regime"].status == "valid"
@@ -267,8 +280,10 @@ def test_conditions_can_exclude_a_pending_rate_law_or_reveal_selection_ambiguity
     both = _use(
         known, pending, conditions=Conditions(gas_temperature_K=300, electron_temperature_eV=1)
     )
-    assert both.status == "needs_input"
-    assert both.required_inputs == ("rate_law_selection",)
+    assert both.status == "unavailable"
+    assert {(item.responsibility, item.quantity) for item in both.requirements} == {
+        ("source_selection", "data_selection")
+    }
     assert both.dataset_id is both.value is None
 
 
@@ -276,31 +291,27 @@ def test_conditions_can_exclude_a_pending_rate_law_or_reveal_selection_ambiguity
 def test_explicit_preference_retains_the_selected_source_application_requirements(
     selected: str,
 ) -> None:
-    known = replace(_rate("gas-regime"), preferred=selected == "known")
-    pending = _pending_electron_rate(preferred=selected == "pending")
-    result = _use(known, pending, conditions=Conditions(gas_temperature_K=300))
+    known = _rate("gas-regime")
+    pending = _pending_electron_rate()
+    result = _use(
+        known,
+        pending,
+        conditions=Conditions(gas_temperature_K=300),
+        selection=DataSelection.from_document(
+            {
+                "quantities": {
+                    "rate_coefficient": {
+                        "record": "gas-regime" if selected == "known" else "electron-regime"
+                    }
+                }
+            }
+        ),
+    )
     assert result.dataset_id == ("gas-regime" if selected == "known" else "electron-regime")
     assert result.status == ("coefficient" if selected == "known" else "needs_input")
-    assert result.required_inputs == (() if selected == "known" else ("electron_temperature",))
-    assert "explicitly preferred source" in result.reason
-
-
-def test_two_preferences_do_not_discard_the_one_with_unknown_applicability() -> None:
-    known = replace(_rate("gas-regime"), preferred=True)
-    result = _use(
-        known, _pending_electron_rate(preferred=True), conditions=Conditions(gas_temperature_K=300)
-    )
-    assert result.status == "needs_input"
-    assert result.dataset_id is result.value is None
-    assert result.required_inputs == ("electron_temperature",)
-
-
-def test_missing_source_conditions_are_not_replaced_by_another_applicable_rate() -> None:
-    pending = _rate("undeclared-range", validity=None)
-    result = _use(_rate("known"), pending, conditions=Conditions(gas_temperature_K=300))
-    assert result.status == "needs_input"
-    assert result.required_inputs == ("dataset_applicability_conditions",)
-    assert result.dataset_id is result.value is None
+    assert {
+        item.quantity for item in result.requirements if item.responsibility == "user_inputs"
+    } == (set() if selected == "known" else {"conditions.electron_temperature_eV"})
 
 
 @pytest.mark.parametrize("order", [float("nan"), float("inf"), float("-inf")])

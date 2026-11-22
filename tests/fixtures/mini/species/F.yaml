@@ -1,15 +1,93 @@
 phase: gas
 id: F
-composition: {F: 1}
+composition:
+  F: 1
 charge: 0
-classes: [neutral, radical]
-properties:
-  mass_amu: {value: 18.998, unit: amu, source: fixture}
-thermo:
-  t_min: 200.0
-  t_mid: 1000.0
-  t_max: 6000.0
-  source: fixture polynomial
-  low:  [2.5, 0.0, 0.0, 0.0, 0.0, 8700.0, 4.0]
-  high: [2.5, 0.0, 0.0, 0.0, 0.0, 8700.0, 4.0]
-metadata: {status: curated}
+classes:
+- neutral
+- radical
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: fixture
+      review_scope:
+      - mass_amu
+      source: fixture
+      source_declaration:
+        source: fixture
+        unit: amu
+        value: 18.998
+      status: imported
+      unit: amu
+      value: 18.998
+      evidence_tier: imported
+  provenance:
+    source_id: registry:F
+  review_scope: []
+  source:
+    source_id: registry:F
+  source_declaration: {}
+  species: F@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: curated
+  thermo:
+    high:
+    - 2.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 8700.0
+    - 4.0
+    low:
+    - 2.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 8700.0
+    - 4.0
+    method: unknown
+    provenance:
+      citation: fixture polynomial
+    review_scope:
+    - thermochemical_model
+    source: fixture polynomial
+    source_declaration:
+      high:
+      - 2.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 8700.0
+      - 4.0
+      low:
+      - 2.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 8700.0
+      - 4.0
+      source: fixture polynomial
+      t_max: 6000.0
+      t_mid: 1000.0
+      t_min: 200.0
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:c9e82e5e68331094fcc7
+state: {}

@@ -15,8 +15,11 @@ from reactgen.assessment import (
 )
 from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state, electron_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import CandidateSet, ReactionCandidate, Term
+from reactgen.process import checked_balance, conservation_assessment, equation_assessment
+from reactgen.quantities import assess
 from reactgen.records import FormationReference, Property, ReactionRecord, StateRecord, Uncertainty
 from reactgen.units import JOULE_PER_EV
 
@@ -70,6 +73,7 @@ def _ionization(
         (),
         energy_properties={"threshold_eV": threshold},
         tier=channel_tier,
+        review_scope=("channel_assertion",),
     )
     records = (
         (record,)
@@ -80,7 +84,17 @@ def _ionization(
         )
     )
     evidence = ReactionEvidence(records)
-    result, values = assess_thermochemistry(reaction, candidates, states, evidence, Conditions())
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
+    result, values = assess_thermochemistry(
+        reaction,
+        candidates,
+        states,
+        evidence,
+        Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
+    )
     return result, values, assess_reaction_evidence(reaction, evidence)
 
 
@@ -89,8 +103,22 @@ def test_unspecified_or_vertical_molecular_ie_does_not_supply_the_adiabatic_lowe
     definition: str | None,
 ) -> None:
     result, values, _ = _ionization(
-        (Property(10, "eV", tier="reviewed", definition=definition),),
-        Property(11, "eV", tier="reviewed", definition="channel_threshold"),
+        (
+            Property(
+                10,
+                "eV",
+                tier="reviewed",
+                definition=definition,
+                review_scope=("ionization_energy_eV",),
+            ),
+        ),
+        Property(
+            11,
+            "eV",
+            tier="reviewed",
+            definition="channel_threshold",
+            review_scope=("threshold_eV",),
+        ),
         molecular=True,
     )
     assert result.verdict == "unknown"
@@ -101,9 +129,18 @@ def test_unspecified_or_vertical_molecular_ie_does_not_supply_the_adiabatic_lowe
 
 
 def test_vertical_ie_is_an_independent_observable_and_not_an_adiabatic_conflict() -> None:
-    adiabatic = Property(10, "eV", source="adiabatic", tier="reviewed", definition="adiabatic")
+    adiabatic = Property(
+        10,
+        "eV",
+        source="adiabatic",
+        tier="reviewed",
+        definition="adiabatic",
+        review_scope=("ionization_energy_eV",),
+    )
     vertical = replace(adiabatic, value=14, source="vertical", definition="vertical")
-    threshold = Property(11, "eV", tier="reviewed", definition="channel_threshold")
+    threshold = Property(
+        11, "eV", tier="reviewed", definition="channel_threshold", review_scope=("threshold_eV",)
+    )
     baseline = _ionization((adiabatic,), threshold, molecular=True)
     assert baseline[0].verdict == "pass"
     assert _ionization((adiabatic, vertical), threshold, molecular=True) == baseline
@@ -122,13 +159,22 @@ def test_ionization_compares_both_declared_uncertainty_ranges(
     verdict: str,
 ) -> None:
     result, _, _ = _ionization(
-        (Property(10, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=0.2)),),
+        (
+            Property(
+                10,
+                "eV",
+                tier="reviewed",
+                uncertainty=Uncertainty(absolute=0.2),
+                review_scope=("ionization_energy_eV",),
+            ),
+        ),
         Property(
             center * scale,
             unit,
             tier="reviewed",
             definition="channel_threshold",
             uncertainty=Uncertainty(absolute=error * scale),
+            review_scope=("threshold_eV",),
         ),
     )
     assert result.verdict == verdict
@@ -138,8 +184,10 @@ def test_ionization_compares_both_declared_uncertainty_ranges(
 
 
 def test_channel_review_and_energy_review_cannot_promote_each_other() -> None:
-    ie = Property(10, "eV", tier="reviewed")
-    threshold = Property(11, "eV", tier="reviewed", definition="channel_threshold")
+    ie = Property(10, "eV", tier="reviewed", review_scope=("ionization_energy_eV",))
+    threshold = Property(
+        11, "eV", tier="reviewed", definition="channel_threshold", review_scope=("threshold_eV",)
+    )
     result, _, channel = _ionization((ie,), threshold)
     assert result.verdict == "pass"
     assert channel.verdict == "unknown"
@@ -157,8 +205,10 @@ def test_channel_review_and_energy_review_cannot_promote_each_other() -> None:
 
 
 def test_an_appearance_quantity_does_not_conflict_with_the_actual_channel_threshold() -> None:
-    threshold = Property(11, "eV", tier="reviewed", definition="channel_threshold")
-    ie = (Property(10, "eV", tier="reviewed"),)
+    threshold = Property(
+        11, "eV", tier="reviewed", definition="channel_threshold", review_scope=("threshold_eV",)
+    )
+    ie = (Property(10, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)),)
     baseline = _ionization(ie, threshold)
     assert (
         _ionization(
@@ -193,7 +243,12 @@ def test_participant_aggregate_references_distinct_existence_and_binding_claims(
         existence="confirmed",
         existence_source="observed identity",
         tier="reviewed",
-        properties={"electron_affinity_eV": Property(1, "eV", tier="reviewed")},
+        properties={
+            "electron_affinity_eV": Property(
+                1, "eV", tier="reviewed", review_scope=("electron_affinity_eV",)
+            )
+        },
+        review_scope=("state_existence",),
     )
     result = evaluate(candidates, EvidenceCatalog(state_records=(record,)), Conditions())
     assert result.state_assessments[neutral.id]["state"].proposition == "state_existence_support"
@@ -240,6 +295,7 @@ def test_calculable_delta_h_does_not_supply_an_unimplemented_occurrence_judgment
                             "eV",
                             tier="reviewed",
                             formation_reference=FormationReference(0, "standard_elements", 100000),
+                            review_scope=("enthalpy_formation_eV",),
                         ),
                     },
                 ),
@@ -247,20 +303,29 @@ def test_calculable_delta_h_does_not_supply_an_unimplemented_occurrence_judgment
         )
         for state, value in ((molecule, 0), (atom, 1))
     }
-    result, values = assess_thermochemistry(
-        reaction,
-        CandidateSet(states={state.id: state for state in (molecule, atom)}),
-        states,
-        ReactionEvidence(),
-        Conditions(),
+    candidates = CandidateSet(
+        states={state.id: state for state in (molecule, atom)}, reactions={reaction.id: reaction}
     )
-    assert values["delta_h_eV"] == 2
+    catalog = EvidenceCatalog(
+        state_records=tuple(record for evidence in states.values() for record in evidence.records)
+    )
+    conditions = Conditions()
+    evaluation = evaluate(candidates, catalog, conditions)
+    quantity = assess(
+        DataRequest(reaction.id, "delta_h_eV"),
+        candidates=candidates,
+        evaluation=evaluation,
+        catalog=catalog,
+        conditions=conditions,
+    )
+    result = evaluation.reaction_assessments[reaction.id]["thermochemistry"]
+    assert quantity["status"] == "available"
+    assert quantity["value"] == 2
     assert result.verdict == "not_applicable"
     assert result.proposition == "reaction_energy_relation"
     assert not result.requirements
     assert "No implemented energy relation" in result.scope
     assert "no applicable declaration comparison for process 'dissociation'" in result.message
-    assert "available calculated or declared values are retained independently" in result.message
     assert "evidence or required conditions are missing" not in result.message
 
 
@@ -298,7 +363,11 @@ def test_charge_transfer_compares_declared_defect_ranges_without_a_fixed_energy_
                     state,
                     properties={
                         "ionization_energy_eV": Property(
-                            value, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=error)
+                            value,
+                            "eV",
+                            tier="reviewed",
+                            uncertainty=Uncertainty(absolute=error),
+                            review_scope=("ionization_energy_eV",),
                         ),
                     },
                 ),
@@ -312,6 +381,7 @@ def test_charge_transfer_compares_declared_defect_ranges_without_a_fixed_energy_
         tier="reviewed",
         definition="products_minus_reactants",
         uncertainty=None if uncertainty is None else Uncertainty(absolute=uncertainty),
+        review_scope=("delta_e_eV",),
     )
     record = ReactionRecord(
         "defect",
@@ -321,12 +391,19 @@ def test_charge_transfer_compares_declared_defect_ranges_without_a_fixed_energy_
         (),
         energy_properties={"delta_e_eV": defect},
     )
+    relation_candidates = CandidateSet(
+        states={state.id: state for state in (donor, ion, target, product)}
+    )
+    reaction_balance = checked_balance(reaction, relation_candidates.states)
+    _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
     result, _ = assess_thermochemistry(
         reaction,
-        CandidateSet(states={state.id: state for state in (donor, ion, target, product)}),
+        relation_candidates,
         states,
         ReactionEvidence((record,)),
         Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert result.verdict == verdict
     assert "overlap does not establish equal true values" in result.scope
@@ -367,7 +444,11 @@ def test_charge_transfer_model_mismatch_does_not_request_more_ground_ie(product_
                 StateRecord(
                     state.id,
                     state,
-                    properties={"ionization_energy_eV": Property(value, "eV", tier="reviewed")},
+                    properties={
+                        "ionization_energy_eV": Property(
+                            value, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)
+                        )
+                    },
                 ),
             ),
         )
@@ -380,17 +461,28 @@ def test_charge_transfer_model_mismatch_does_not_request_more_ground_ie(product_
         reaction.process,
         (),
         energy_properties={
-            "delta_e_eV": Property(-3, "eV", tier="reviewed", definition="products_minus_reactants")
+            "delta_e_eV": Property(
+                -3,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                review_scope=("delta_e_eV",),
+            )
         },
     )
+    relation_candidates = CandidateSet(
+        states={state.id: state for state in (donor, ion, target, ground_product, product)}
+    )
+    reaction_balance = checked_balance(reaction, relation_candidates.states)
+    _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
     result, values = assess_thermochemistry(
         reaction,
-        CandidateSet(
-            states={state.id: state for state in (donor, ion, target, ground_product, product)}
-        ),
+        relation_candidates,
         states,
         ReactionEvidence((record,)),
         Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert result.verdict == "unknown"
     assert {(item.responsibility, item.quantity) for item in result.requirements} == {
@@ -416,8 +508,14 @@ def test_energy_missing_work_identifies_the_actual_unusable_field(
     responsibility: str,
 ) -> None:
     result, _, _ = _ionization(
-        (Property(value, unit, tier="reviewed"),),
-        Property(11, "eV", tier="reviewed", definition="channel_threshold"),
+        (Property(value, unit, tier="reviewed", review_scope=("ionization_energy_eV",)),),
+        Property(
+            11,
+            "eV",
+            tier="reviewed",
+            definition="channel_threshold",
+            review_scope=("threshold_eV",),
+        ),
         record_status=record_status,
     )
     assert result.verdict == "unknown"
@@ -429,11 +527,34 @@ def test_energy_missing_work_identifies_the_actual_unusable_field(
 @pytest.mark.parametrize(
     ("threshold", "field"),
     [
-        (Property(None, "eV", tier="reviewed", definition="channel_threshold"), "value"),
-        (Property(11, "unsupported unit", tier="reviewed", definition="channel_threshold"), "unit"),
         (
             Property(
-                11, "eV", tier="reviewed", definition="channel_threshold", qualifier="upper limit"
+                None,
+                "eV",
+                tier="reviewed",
+                definition="channel_threshold",
+                review_scope=("threshold_eV",),
+            ),
+            "value",
+        ),
+        (
+            Property(
+                11,
+                "unsupported unit",
+                tier="reviewed",
+                definition="channel_threshold",
+                review_scope=("threshold_eV",),
+            ),
+            "unit",
+        ),
+        (
+            Property(
+                11,
+                "eV",
+                tier="reviewed",
+                definition="channel_threshold",
+                qualifier="upper limit",
+                review_scope=("threshold_eV",),
             ),
             "qualifier",
         ),
@@ -443,7 +564,9 @@ def test_channel_energy_work_does_not_request_an_already_known_definition(
     threshold: Property,
     field: str,
 ) -> None:
-    result, _, _ = _ionization((Property(10, "eV", tier="reviewed"),), threshold)
+    result, _, _ = _ionization(
+        (Property(10, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)),), threshold
+    )
     assert result.verdict == "unknown"
     assert any(item.quantity == f"threshold_eV.{field}" for item in result.requirements)
     assert all(item.quantity != "threshold_eV.definition" for item in result.requirements)
@@ -458,8 +581,14 @@ def test_parent_ie_does_not_supply_an_ionization_bound_for_another_phase_or_stru
     changes: dict,
 ) -> None:
     result, values, _ = _ionization(
-        (Property(10, "eV", tier="reviewed"),),
-        Property(11, "eV", tier="reviewed", definition="channel_threshold"),
+        (Property(10, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)),),
+        Property(
+            11,
+            "eV",
+            tier="reviewed",
+            definition="channel_threshold",
+            review_scope=("threshold_eV",),
+        ),
         product_changes=changes,
     )
     assert result.verdict == "unknown"
@@ -469,8 +598,14 @@ def test_parent_ie_does_not_supply_an_ionization_bound_for_another_phase_or_stru
 
 def test_ground_parent_ie_is_only_a_lower_bound_for_the_corresponding_excited_ion() -> None:
     result, values, _ = _ionization(
-        (Property(10, "eV", tier="reviewed"),),
-        Property(11, "eV", tier="reviewed", definition="channel_threshold"),
+        (Property(10, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)),),
+        Property(
+            11,
+            "eV",
+            tier="reviewed",
+            definition="channel_threshold",
+            review_scope=("threshold_eV",),
+        ),
         product_changes={"kind": "electronic", "label": "resolved level", "resolution": "resolved"},
     )
     assert result.verdict == "pass"
@@ -501,15 +636,27 @@ def test_solid_affinity_requires_a_phase_model_instead_of_a_repeated_definition(
                     parent,
                     properties={
                         "electron_affinity_eV": Property(
-                            1, "eV", tier="reviewed", definition="adiabatic"
+                            1,
+                            "eV",
+                            tier="reviewed",
+                            definition="adiabatic",
+                            review_scope=("electron_affinity_eV",),
                         )
                     },
                 ),
             ),
         )
     }
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     result, _ = assess_thermochemistry(
-        reaction, candidates, states, ReactionEvidence(), Conditions()
+        reaction,
+        candidates,
+        states,
+        ReactionEvidence(),
+        Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert result.verdict == "unknown"
     assert {(item.responsibility, item.quantity) for item in result.requirements} == {
@@ -524,6 +671,7 @@ def test_same_source_energy_in_another_unit_retains_its_common_scientific_meanin
         tier="reviewed",
         definition="channel_threshold",
         uncertainty=Uncertainty(absolute=0.1),
+        review_scope=("threshold_eV",),
     )
     alternate = replace(
         threshold,
@@ -531,7 +679,15 @@ def test_same_source_energy_in_another_unit_retains_its_common_scientific_meanin
         unit="J",
         uncertainty=Uncertainty(absolute=0.1 * JOULE_PER_EV),
     )
-    ie = (Property(10, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=0.2)),)
+    ie = (
+        Property(
+            10,
+            "eV",
+            tier="reviewed",
+            uncertainty=Uncertainty(absolute=0.2),
+            review_scope=("ionization_energy_eV",),
+        ),
+    )
     first = _ionization(ie, threshold, extra_threshold=alternate)
     second = _ionization(ie, alternate, extra_threshold=threshold)
     assert first == second
@@ -541,9 +697,11 @@ def test_same_source_energy_in_another_unit_retains_its_common_scientific_meanin
 
 
 def test_nearby_same_unit_source_values_are_not_rounded_into_one_declaration() -> None:
-    threshold = Property(11, "eV", tier="reviewed", definition="channel_threshold")
+    threshold = Property(
+        11, "eV", tier="reviewed", definition="channel_threshold", review_scope=("threshold_eV",)
+    )
     result, values, _ = _ionization(
-        (Property(10, "eV", tier="reviewed"),),
+        (Property(10, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)),),
         threshold,
         extra_threshold=replace(threshold, value=11 + 1e-13),
     )
@@ -553,10 +711,14 @@ def test_nearby_same_unit_source_values_are_not_rounded_into_one_declaration() -
 
 @pytest.mark.parametrize("qualifier", ["upper limit", "lower limit", "approximate"])
 def test_a_qualified_state_ie_is_not_a_nominal_lower_bound_point(qualifier: str) -> None:
-    prop = Property(10, "eV", tier="reviewed", qualifier=qualifier)
+    prop = Property(
+        10, "eV", tier="reviewed", qualifier=qualifier, review_scope=("ionization_energy_eV",)
+    )
     result, values, _ = _ionization(
         (prop,),
-        Property(9, "eV", tier="reviewed", definition="channel_threshold"),
+        Property(
+            9, "eV", tier="reviewed", definition="channel_threshold", review_scope=("threshold_eV",)
+        ),
     )
     assert result.verdict == "unknown"
     assert "ionization_energy_eV" not in values

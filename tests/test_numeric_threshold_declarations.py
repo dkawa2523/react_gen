@@ -12,9 +12,11 @@ from reactgen.records import (
     Property,
     ReactionRecord,
     Uncertainty,
+    calculation_record_reference,
     normalized_dataset,
     qualified_channel_energy,
 )
+from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.units import JOULE_PER_EV
 
 REACTION = ReactionCandidate(
@@ -40,7 +42,12 @@ def declaration(prop: Property, identifier: str = "energy-source") -> ReactionRe
     )
 
 
-def check(tmp_path, *records: ReactionRecord, related: tuple[ReactionRecord, ...] = ()):
+def check(
+    tmp_path,
+    *records: ReactionRecord,
+    related: tuple[ReactionRecord, ...] = (),
+    selection: DataSelection | None = None,
+):
     path = tmp_path / "cross_section.csv"
     path.write_text("energy_eV,sigma_m2\n8,1e-20\n12,2e-20\n", encoding="utf-8")
     dataset = normalized_dataset(
@@ -61,11 +68,15 @@ def check(tmp_path, *records: ReactionRecord, related: tuple[ReactionRecord, ...
                 "unresolved_conditions": {"energy_frame": "com"},
             },
             "status": "reviewed",
+            "review_scope": ["cross_section"],
         },
         base=tmp_path,
     )
     return assess_dataset(
-        dataset, REACTION, ReactionEvidence(tuple(records), related), Conditions()
+        dataset,
+        REACTION,
+        ReactionEvidence(tuple(records), related, selection=selection),
+        Conditions(),
     )
 
 
@@ -77,6 +88,7 @@ def threshold(**changes) -> Property:
             tier="reviewed",
             definition="channel_threshold",
             source_declaration={"energy_frame": "com"},
+            review_scope=("threshold_eV",),
         ),
         **changes,
     )
@@ -145,7 +157,9 @@ def test_different_observable_or_unqualified_declaration_does_not_reject_the_cur
     assert check(tmp_path, declaration(threshold(**changes))).status == "valid"
 
 
-def test_legacy_unspecified_threshold_keeps_only_nominal_declaration_comparison(tmp_path) -> None:
+def test_threshold_without_a_definition_supports_only_nominal_declaration_comparison(
+    tmp_path,
+) -> None:
     result = check(tmp_path, declaration(threshold(definition=None)))
     assert result.status == "invalid"
     assert "nominal declared" in result.reason
@@ -227,7 +241,7 @@ def test_other_quantity_conflict_does_not_remove_threshold_comparison(tmp_path) 
         first,
         energy_properties=first.energy_properties
         | {
-            "delta_e_eV": Property(100, "eV", tier="reviewed"),
+            "delta_e_eV": Property(100, "eV", tier="reviewed", review_scope=("delta_e_eV",)),
         },
     )
     assert check(tmp_path, first, changed).status == "invalid"
@@ -248,3 +262,48 @@ def test_related_channel_conflict_requires_the_same_source_record_id(tmp_path) -
     assert check(tmp_path, first, related=(collision,)).status == "valid"
     unrelated = replace(collision, id="different-source")
     assert check(tmp_path, first, related=(unrelated,)).status == "invalid"
+
+
+def test_threshold_source_choice_controls_the_curve_check_without_mutating_records(tmp_path):
+    first = declaration(threshold())
+    other = declaration(threshold(value=6), "other")
+    assert check(tmp_path, first, other).status == "valid"
+    for record, status in ((first, "invalid"), (other, "valid")):
+        selection = DataSelection(
+            targets={
+                REACTION.id: {
+                    "threshold_eV": QuantitySelection(record=calculation_record_reference(record))
+                }
+            }
+        )
+        assert check(tmp_path, first, other, selection=selection).status == status
+        assert check(tmp_path, other, first, selection=selection).status == status
+    assert first.energy_properties["threshold_eV"].value == 10
+    assert other.energy_properties["threshold_eV"].value == 6
+
+
+def test_curve_coordinate_qualification_precedes_threshold_preference(tmp_path):
+    first = declaration(threshold())
+    unrelated = declaration(
+        threshold(value=20, method="calculated", source_declaration={"energy_frame": "unknown"}),
+        "unbound-coordinate",
+    )
+    selection = DataSelection(
+        quantities={"threshold_eV": QuantitySelection(methods=("calculated",))}
+    )
+    assert check(tmp_path, first, selection=selection).status == "invalid"
+    assert check(tmp_path, unrelated, first, selection=selection).status == "invalid"
+    assert check(tmp_path, first, unrelated, selection=selection).status == "invalid"
+    only = DataSelection(
+        quantities={"threshold_eV": QuantitySelection(mode="only", methods=("calculated",))}
+    )
+    assert check(tmp_path, first, unrelated, selection=only).status == "valid"
+
+
+def test_a_calculation_use_override_does_not_discard_a_stated_threshold_conflict(tmp_path):
+    first = declaration(threshold())
+    stopped = declaration(threshold(status="conflicting"), "stopped")
+    selection = DataSelection(
+        quantities={"threshold_eV": QuantitySelection(use="checked_calculation")}
+    )
+    assert check(tmp_path, first, stopped, selection=selection).status == "valid"

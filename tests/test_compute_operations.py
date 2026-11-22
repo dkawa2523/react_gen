@@ -1,0 +1,134 @@
+"""Operation APIs preserve job provenance and return actual quantity outcomes."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from reactgen import yamlio
+from reactgen.case import RequestedReaction
+from reactgen.evidence import EvidenceCatalog
+from reactgen_compute import endpoints, operations, thermal
+from reactgen_compute.psi4 import BackendError, StationaryPoint
+
+
+def _job():
+    atom = {"atoms": ["F"], "geometry": [[0, 0, 0]], "units": "bohr"}
+    return {
+        "model": {"method": "hf", "basis": "aug-cc-pvdz"},
+        "states": {
+            state: atom | {"multiplicity": spin, "electronic_state": term}
+            for state, spin, term in (
+                ("F", 2, "ground 2P"),
+                ("F+", 3, "ground 3P"),
+                ("F-", 1, "ground 1S"),
+            )
+        },
+        "quantities": [
+            {"quantity": name, "state": "F", "related_state": related}
+            for name, related in (("ionization_energy_eV", "F+"), ("electron_affinity_eV", "F-"))
+        ],
+    }
+
+
+def test_invalid_endpoint_geometry_is_reported_from_the_worker(tmp_path):
+    job = _job()
+    job["states"]["F"].pop("multiplicity")
+    out = tmp_path / "invalid-geometry"
+    with pytest.raises(ValueError, match="explicit positive multiplicity"):
+        operations.run("endpoints", job, out, {"timeout_s": 10})
+    assert json.loads((out / "execution.json").read_bytes())["status"] == "invalid_input"
+    assert yamlio.load((out / "job.yaml").read_bytes()) == job
+
+
+@pytest.mark.parametrize("failed_charge", [None, -1])
+def test_operation_reports_partial_quantities_and_retains_unreviewed_records(
+    tmp_path, monkeypatch, failed_charge, engine_producer
+):
+    options = []
+
+    class Backend:
+        engine = SimpleNamespace(__version__="test")
+
+        def __init__(self, _model, **resources):
+            options.append(resources)
+
+        def options(self, _geometry):
+            return {}
+
+        def minimum(self, geometry, log):
+            log.write_text("native endpoint", encoding="utf-8")
+            if geometry.charge == failed_charge:
+                raise BackendError("the anion calculation did not converge")
+            return StationaryPoint(
+                {-1: -100.1, 0: -100, 1: -99.5}[geometry.charge],
+                (),
+                ((0, 0, 0),),
+                (19,),
+                {-1: 0, 0: 0.75, 1: 2}[geometry.charge],
+            )
+
+    monkeypatch.setattr(endpoints, "Psi4", Backend)
+    job = _job()
+    result = operations.run("endpoints", job, tmp_path / "out", {"threads": 2, "memory": "2 GiB"})
+    assert yamlio.load(result.artifacts["input"].read_bytes()) == job
+    assert result.artifacts["endpoint_report"] == result.artifacts["report"]
+    assert options == [{"threads": 2, "memory": "2 GiB"}]
+    statuses = {item.quantity: item.status for item in result.attempts}
+    assert statuses == {
+        "ionization_energy_eV": "produced",
+        "electron_affinity_eV": "produced" if failed_charge is None else "failed",
+    }
+    assert {item.target for item in result.attempts} == {"F@ground"}
+    catalog = EvidenceCatalog.load_paths((result.artifacts["snapshot"],))
+    assert len(catalog.state_records) == (2 if failed_charge is None else 1)
+    assert catalog.declared_states(nomination_only=True) == ()
+    assert all(
+        not prop.reviewed_for(name)
+        for record in catalog.state_records
+        for name, prop in record.properties.items()
+    )
+
+
+def test_prepare_produces_a_job_without_claiming_its_values_are_calculated(tmp_path):
+    using = _job()
+    using.pop("quantities")
+    job = {
+        "requests": [
+            {"target": "F@ground", "quantity": "ionization_energy_eV", "related_state": "F+@ground"}
+        ],
+        "inputs": using,
+    }
+    result = operations.run("prepare", job, tmp_path / "prepared")
+    assert yamlio.load(result.artifacts["input"].read_bytes()) == job
+    assert result.artifacts["job"].is_file()
+    assert result.attempts == ()
+    assert result.status == "completed"
+    assert "snapshot" not in result.artifacts
+
+
+@pytest.mark.parametrize("stabilization", [None, "radiative"])
+def test_thermal_model_limit_is_reported_for_each_standard_quantity(
+    tmp_path, monkeypatch, stabilization
+):
+    def unsupported(*_args):
+        raise thermal.ThermalModelUnavailable("H2@ground: classical rotor limit")
+
+    monkeypatch.setattr(thermal, "run_job", unsupported)
+    job = {
+        "endpoint_report": str(tmp_path / "parent" / "report.json"),
+        "equation": "H2 -> 2 H",
+        "process": "dissociation",
+    }
+    if stabilization is not None:
+        job["stabilization"] = stabilization
+    result = operations.run("thermal", job, tmp_path / "thermal")
+    assert {item.quantity for item in result.attempts} == {
+        "delta_h_standard_eV",
+        "delta_g_eV",
+    }
+    assert {item.status for item in result.attempts} == {"not_supported"}
+    assert {item.target for item in result.attempts} == {
+        RequestedReaction(job["equation"], job["process"], stabilization).candidate.id
+    }
+    assert set(result.artifacts) == {"input"}

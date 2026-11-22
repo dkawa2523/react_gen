@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from fractions import Fraction
+from typing import TYPE_CHECKING, TypeAlias
 
 from reactgen.model import (
     ELECTRON,
@@ -15,7 +16,11 @@ from reactgen.model import (
     stoichiometric_product,
     stoichiometric_sum,
 )
-from reactgen.records import RegistryReaction, Species
+
+if TYPE_CHECKING:
+    from reactgen.records import RegistryReaction, Species
+
+    EvidenceSpecies: TypeAlias = Species | StateCandidate
 
 
 @dataclass(frozen=True)
@@ -37,9 +42,6 @@ class Balance:
     @property
     def elements_conserved(self) -> bool:
         return not self.element_differences
-
-
-EvidenceSpecies = Species | StateCandidate
 
 
 def conservation(
@@ -155,6 +157,42 @@ def declares_nuclides(state: EvidenceSpecies) -> bool:
     """Check whether the structure carries resolved or opaque isotope information."""
     labels, unresolved = _isotope_declaration(state)
     return bool(labels) or unresolved
+
+
+def mass_inventory(state: EvidenceSpecies) -> dict[str, int] | None:
+    """Use distinct atomic inputs for unlabelled elements and declared nuclides."""
+    labels, unresolved = _isotope_declaration(state)
+    if unresolved:
+        return None
+    counts = dict(state.composition)
+    for (element, mass), count in labels.items():
+        counts[element] -= count
+        counts[mass + element] = count
+    return {element: count for element, count in counts.items() if count}
+
+
+def mass_declaration_matches(state: EvidenceSpecies, declaration: object) -> bool:
+    """Retain earlier derivations only when their atomic inputs fit this inventory."""
+    if not isinstance(declaration, Mapping):
+        return True
+    operation = declaration.get("operation")
+    if operation == "composition_mass_approximation":
+        inventory = mass_inventory(state)
+        return inventory is not None and inventory == declaration.get(
+            "mass_inventory", declaration.get("composition")
+        )
+    if operation == "excited_mass_approximation":
+        inputs = declaration.get("parent_mass_properties")
+        return (
+            isinstance(inputs, tuple | list)
+            and bool(inputs)
+            and all(
+                isinstance(prop, Mapping)
+                and mass_declaration_matches(state, prop.get("source_declaration"))
+                for prop in inputs
+            )
+        )
+    return True
 
 
 def nuclide_correspondence(initial: StateCandidate, final: StateCandidate) -> bool | None:

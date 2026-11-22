@@ -10,10 +10,15 @@ https://webbook.nist.gov/chemistry/ion/
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from math import fsum, isclose
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from fractions import Fraction
+from math import fsum
+from typing import cast
 
+from reactgen.balance import nuclide_correspondence
+from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
 from reactgen.model import (
     DIRECT_STATE_RELATION,
     ELECTRON,
@@ -22,11 +27,27 @@ from reactgen.model import (
     StateCandidate,
     StateKey,
     state_excitation,
+    stoichiometric_sum,
 )
-from reactgen.records import FormationReference
-from reactgen.structure import endpoint_structure_matches, physical_state_id, physical_state_key
+from reactgen.records import (
+    FormationReference,
+    Property,
+    energy_properties_equivalent,
+    normalized_property,
+)
+from reactgen.structure import (
+    endpoint_structure_matches,
+    named_adiabatic_structure_matches,
+    physical_state_id,
+    physical_state_key,
+    structure_key,
+)
+from reactgen.thermo import complete_formation_reference, formation_state_reference
+from reactgen.units import energy_eV
 
 EnergyVector = tuple[tuple[StateKey, float], ...]
+ReviewSource = tuple[str, tuple[str, str | None, str | None]]
+COMPLETE_RELATION_CONFLICT = "inconsistent_complete_energy_relation"
 
 
 @dataclass(frozen=True)
@@ -44,6 +65,10 @@ class EnergyInput:
     method: str = "unknown"
     provider: str | None = None
     collection: str | None = None
+    declared_range: tuple[float, float] | None = None
+    series: tuple[str, str] | None = None
+    property_record: Property | None = None
+    numerical_use: str = "reviewed"
 
     def term(self, coefficient: float) -> dict:
         result = {
@@ -62,6 +87,10 @@ class EnergyInput:
         }
         if self.related_state is not None:
             result["related_state"] = self.related_state
+        if self.series is not None:
+            result["calculation_report_sha256"], result["calculation_stage"] = self.series
+        if self.numerical_use != "reviewed":
+            result["numerical_use"] = self.numerical_use
         return result
 
 
@@ -79,6 +108,217 @@ class EnergyDifference:
     operation: str
     inputs: tuple[dict, ...] = ()
     conditions: dict[str, float] = field(default_factory=dict)
+    declared_range: tuple[float, float] | None = None
+    # Expanded original terms for comparison. Keep the actual offered record in inputs.
+    source_inputs: tuple[dict, ...] | None = None
+    dependencies: tuple[DataRequest, ...] = ()
+
+    @property
+    def original_inputs(self) -> tuple[dict, ...]:
+        return self.inputs if self.source_inputs is None else self.source_inputs
+
+
+_SourceExpression = frozenset[tuple[tuple[str, str, str], Fraction]]
+
+
+def distinct_endpoint_estimates(estimates: list[EnergyDifference]) -> list[EnergyDifference]:
+    """Compare a proven common signed source expression once, retaining audit offers elsewhere."""
+    if not any(item.source_inputs is not None for item in estimates):
+        return estimates
+    expressions = [_source_expression(item.original_inputs) for item in estimates]
+    expanded = {
+        expression
+        for item, expression in zip(estimates, expressions, strict=True)
+        if item.source_inputs is not None and expression
+    }
+    representatives: dict[_SourceExpression, EnergyDifference] = {}
+    for item, expression in sorted(
+        zip(estimates, expressions, strict=True),
+        key=lambda offer: (offer[0].declared_range is None, offer[0].source_inputs is not None),
+    ):
+        if expression is not None and expression in expanded:
+            representatives.setdefault(expression, item)
+    result = []
+    for item, expression in zip(estimates, expressions, strict=True):
+        if expression is None or expression not in expanded:
+            result.append(item)
+        elif expression in representatives:
+            result.append(representatives.pop(expression))
+    return result
+
+
+def _source_expression(inputs: tuple[dict, ...]) -> _SourceExpression | None:
+    coefficients: dict[tuple[str, str, str], Fraction] = defaultdict(Fraction)
+    for term in inputs:
+        if not {"record_ref", "target", "quantity", "coefficient"} <= term.keys():
+            return None
+        key = (term["record_ref"], term["target"], term["quantity"])
+        coefficients[key] += Fraction(str(term["coefficient"]))
+    return frozenset((key, value) for key, value in coefficients.items() if value)
+
+
+@dataclass(frozen=True)
+class LevelChange:
+    initial: str
+    final: str
+    estimates: tuple[EnergyDifference, ...]
+    conflicts: tuple[Requirement, ...] = ()
+
+
+def complete_route_conflicts(requirements: Iterable[Requirement]) -> tuple[Requirement, ...]:
+    """Source choices from complete endpoint arithmetic, before missing-data enrichment."""
+    return tuple(
+        dict.fromkeys(item for item in requirements if item.responsibility == "source_selection")
+    )
+
+
+def _comparable_combinations(
+    groups: Sequence[Sequence[EnergyDifference]], requirements: list[Requirement] | None
+) -> Iterator[tuple[EnergyDifference, ...]]:
+    """Compare one varying term or complete cases linked by their original calculation."""
+    if any(not group for group in groups):
+        return
+    offers = [
+        [(item, _calculation_origins(item.original_inputs)) for item in group] for group in groups
+    ]
+    varying = {i for i, group in enumerate(groups) if len({item.value for item in group}) > 1}
+    covered: list[set[float]] = [set() for _ in groups]
+    tested = set()
+    for anchor, stage in _energy_cases(offers, varying):
+        combination = _fill_energy_terms(offers, varying, anchor, stage)
+        if combination is None:
+            continue
+        key = tuple((term.value, repr(term.inputs)) for term in combination)
+        if key in tested:
+            continue
+        tested.add(key)
+        for values, term in zip(covered, combination, strict=True):
+            values.add(term.value)
+        yield combination
+    if requirements is not None:
+        unresolved_groups = varying if varying and any(covered) else set(range(len(groups)))
+        targets = {
+            (term["target"], term["quantity"], term.get("related_state"))
+            for i in unresolved_groups
+            for option, origins in offers[i]
+            if option.value not in covered[i]
+            if not tested or not _excluded_stage(offers, i, origins)
+            for term in option.original_inputs
+            if "record_ref" in term
+        }
+        requirements.extend(
+            Requirement(
+                "source_selection",
+                target,
+                quantity,
+                "qualified terms of a complete energy relation lack a consistent set of records; "
+                "review their source correspondence or provide a direct difference",
+                related_state=related,
+                data_request=DataRequest(target, quantity, related),
+            )
+            for target, quantity, related in sorted(targets, key=repr)
+        )
+
+
+_Origin = tuple[str, str]
+_EnergyOffer = tuple[EnergyDifference, frozenset[_Origin]]
+
+
+def _calculation_origins(inputs: Iterable[dict]) -> frozenset[_Origin]:
+    return frozenset(
+        (term["calculation_report_sha256"], term["calculation_stage"])
+        for term in inputs
+        if "calculation_report_sha256" in term
+    )
+
+
+def _consistent_stages(origins: frozenset[_Origin]) -> bool:
+    return len(origins) == len(dict(origins))
+
+
+def _excluded_stage(
+    offers: list[list[_EnergyOffer]], index: int, origins: frozenset[_Origin]
+) -> bool:
+    """An alternative cannot use the opposite stage of a mandatory term."""
+    return any(
+        i != index and all(not _consistent_stages(origins | other) for _, other in group)
+        for i, group in enumerate(offers)
+    )
+
+
+def _energy_cases(
+    offers: list[list[_EnergyOffer]], varying: set[int]
+) -> Iterator[tuple[tuple[int, _EnergyOffer] | None, _Origin | None]]:
+    if len(varying) > 1:
+        stages = set.intersection(
+            *({origin for _, origins in offers[i] for origin in origins} for i in varying)
+        )
+        for stage in sorted(stages):
+            yield None, stage
+        return
+    available_stages = sorted(
+        {origin for group in offers for _, origins in group for origin in origins}
+    )
+    index = next(iter(varying), None)
+    anchors: list[tuple[int, _EnergyOffer] | None] = (
+        [(index, offer) for offer in offers[index]] if index is not None else [None]
+    )
+    for anchor in anchors:
+        yield anchor, None
+        for stage in available_stages:
+            yield anchor, stage
+
+
+def _fill_energy_terms(
+    offers: list[list[_EnergyOffer]],
+    varying: set[int],
+    anchor: tuple[int, _EnergyOffer] | None,
+    stage: _Origin | None,
+) -> tuple[EnergyDifference, ...] | None:
+    origins = frozenset((stage,)) if stage is not None else frozenset()
+    if anchor is not None:
+        origins |= anchor[1][1]
+    if not _consistent_stages(origins):
+        return None
+    scoped = []
+    for i, group in enumerate(offers):
+        if anchor is not None and i == anchor[0]:
+            group = [anchor[1]]
+        elif i in varying:
+            group = [offer for offer in group if stage in offer[1]]
+        applicable = [offer for offer in group if _consistent_stages(origins | offer[1])]
+        if len({item.value for item, _ in applicable}) != 1:
+            return None
+        scoped.append(applicable)
+    # Fix mandatory stage choices first. An equal-valued independent record
+    # need not impose another archive stage on the rest of the calculation.
+    ordered = sorted(range(len(scoped)), key=lambda i: len({offer[1] for offer in scoped[i]}))
+    terms = {}
+    for i in ordered:
+        applicable = [offer for offer in scoped[i] if _consistent_stages(origins | offer[1])]
+        if not applicable:
+            return None
+        item, written = min(
+            applicable,
+            key=lambda offer: (-len(offer[1] & origins), len(offer[1] - origins), sorted(offer[1])),
+        )
+        terms[i] = item
+        origins |= written
+    return tuple(terms[i] for i in range(len(scoped)))
+
+
+def _term_options(
+    records: Iterable[tuple[EnergyInput, float]],
+) -> tuple[EnergyDifference, ...]:
+    return tuple(
+        EnergyDifference(
+            coefficient * record.value,
+            "",
+            (record.term(coefficient),),
+            declared_range=_scaled_range(record.declared_range, coefficient),
+        )
+        for record, coefficient in records
+    )
 
 
 def physical_coefficients(
@@ -89,7 +329,7 @@ def physical_coefficients(
     for state_id, coefficient in contributors.items():
         if state_id != ELECTRON:
             terms[physical_state_key(states[state_id])].append(coefficient)
-    return {key: value for key, parts in terms.items() if (value := fsum(parts)) != 0}
+    return {key: value for key, parts in terms.items() if (value := stoichiometric_sum(parts)) != 0}
 
 
 def endpoint_order_issue(vector: dict[StateKey, float], value: float) -> str | None:
@@ -140,7 +380,16 @@ def admissible_differences(
             accepted.append(proposal)
         elif requirements is not None:
             requirements.extend(
-                Requirement("source_review", term["target"], term["quantity"], issue)
+                Requirement(
+                    "source_review",
+                    term["target"],
+                    term["quantity"],
+                    issue,
+                    related_state=term.get("related_state"),
+                    data_request=DataRequest(
+                        term["target"], term["quantity"], term.get("related_state")
+                    ),
+                )
                 for term in proposal.inputs
                 if "record_id" in term
             )
@@ -163,7 +412,9 @@ class EnergyRelations:
         relations: Iterable[EnergyRelation],
         *,
         rejected: Iterable[tuple[EnergyVector, Requirement]] = (),
+        review_sources: Mapping[str, ReviewSource] | None = None,
     ) -> None:
+        self.review_sources = dict(review_sources or {})
         self._rejected: dict[EnergyVector, list[Requirement]] = defaultdict(list)
         for vector, requirement in rejected:
             self._rejected[vector].append(requirement)
@@ -190,6 +441,7 @@ class EnergyRelations:
                 sign * source.value,
                 DIRECT_STATE_RELATION if sign == 1 else REVERSED_STATE_RELATION,
                 (source.term(sign),),
+                declared_range=_scaled_range(source.declared_range, sign),
             )
             for source, sign in self._signed.get(vector, ())
         ]
@@ -198,18 +450,21 @@ class EnergyRelations:
         for cut, fragments in self._fragments.items():
             remainder = coefficients.copy()
             for state, n in cut:
-                remainder[state] = remainder.get(state, 0.0) - n
+                remainder[state] = stoichiometric_sum((remainder.get(state, 0.0), -n))
             other = signature({state: -n for state, n in remainder.items() if n})
             if fragments.isdisjoint(self._fragments.get(other, ())):
                 continue
+            cuts = (
+                _term_options(self._signed[cut]),
+                _term_options((source, -sign) for source, sign in self._signed[other]),
+            )
             results.extend(
                 EnergyDifference(
-                    sign * source.value - other_sign * other_source.value,
+                    fsum((left.value, right.value)),
                     "two_dissociation_transfer_cycle",
-                    (source.term(sign), other_source.term(-other_sign)),
+                    (*left.inputs, *right.inputs),
                 )
-                for source, sign in self._signed[cut]
-                for other_source, other_sign in self._signed[other]
+                for left, right in _comparable_combinations(cuts, requirements)
             )
         if requirements is not None:
             requirements.extend(
@@ -218,8 +473,15 @@ class EnergyRelations:
         return results
 
 
+def _scaled_range(bounds: tuple[float, float] | None, scale: float) -> tuple[float, float] | None:
+    if bounds is None or scale == 1:
+        return bounds
+    lower, upper = bounds[0] * scale, bounds[1] * scale
+    return (upper, lower) if scale < 0 else (lower, upper)
+
+
 def _is_dissociation(coefficients: EnergyVector) -> bool:
-    return [n for _, n in coefficients if n < 0] == [-1] and sum(
+    return [n for _, n in coefficients if n < 0] == [-1] and stoichiometric_sum(
         n for _, n in coefficients if n > 0
     ) in {2, 3}
 
@@ -232,49 +494,176 @@ def formation_differences(
     operation: str = "zero_K_formation_difference",
     requirements: list[Requirement] | None = None,
 ) -> list[EnergyDifference]:
-    """Compare state formation values at one explicitly shared zero-K basis."""
+    """Compare 0 K formation values within a shared elemental reference."""
     if not contributors:
         return [EnergyDifference(0.0, "identical_state_cancellation")]
-    bases: dict[str, dict[str, list[EnergyInput]]] = defaultdict(lambda: defaultdict(list))
+    groups: dict[FormationReference, dict[str, list[EnergyInput]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     for state in contributors:
+        particle = states[state]
         if (
-            states[state].phase != "gas"
-            or states[state].state.resolution != "resolved"
-            or states[state].state.kind == "composition"
+            particle.phase != "gas"
+            or particle.state.resolution != "resolved"
+            or particle.state.kind == "composition"
         ):
             return []
         for item in values.get((state, "enthalpy_formation_eV"), ()):
-            ref = item.reference
-            if ref is not None and ref.temperature_K == 0 and ref.basis:
-                bases[ref.basis][state].append(item)
-    results = []
-    for basis, offers_by_state in sorted(bases.items()):
-        if set(offers_by_state) != set(contributors):
-            continue
-        if disagreements := [
-            state for state, offers in offers_by_state.items() if not _agree(offers)
-        ]:
-            if requirements is not None:
-                requirements.extend(
-                    Requirement(
-                        "source_selection",
-                        state,
-                        "enthalpy_formation_eV",
-                        f"qualified 0 K formation values disagree for {state} on basis {basis}",
-                    )
-                    for state in disagreements
-                )
-            continue
-        selected = {state: offers_by_state[state][0] for state in contributors}
-        results.append(
-            EnergyDifference(
-                fsum(contributors[state] * item.value for state, item in selected.items()),
-                operation,
-                tuple(selected[state].term(n) for state, n in contributors.items()),
-                {"reference_temperature_K": 0.0},
+            reference = formation_state_reference(item.reference, particle.charge)
+            if (
+                reference is not None
+                and reference.temperature_K == 0
+                and complete_formation_reference(reference, particle.charge, all_gas=True)
+            ):
+                groups[reference][state].append(item)
+    complete = {
+        reference for reference, offers in groups.items() if offers.keys() == contributors.keys()
+    }
+    if (
+        not complete
+        and requirements is not None
+        and {state for offers in groups.values() for state in offers} == contributors.keys()
+    ):
+        requirements.extend(
+            Requirement(
+                "source_review",
+                state,
+                "enthalpy_formation_eV.formation_reference",
+                "reconcile 0 K formation values at one common standard-pressure reference",
+                data_request=DataRequest(
+                    state,
+                    "enthalpy_formation_eV",
+                    reference={"temperature_K": 0, "basis": "standard_elements"},
+                ),
             )
+            for state in contributors
+        )
+    results: list[EnergyDifference] = []
+    for reference in sorted(complete, key=lambda ref: ref.standard_pressure_Pa or 0.0):
+        offers = [
+            tuple(
+                _formation_offer(record, coefficient, states[state], states, values)
+                for record in groups[reference][state]
+            )
+            for state, coefficient in contributors.items()
+        ]
+        results.extend(
+            _formation_sum(combination, operation)
+            for combination in _comparable_combinations(offers, requirements)
         )
     return results
+
+
+def _formation_offer(
+    record: EnergyInput,
+    coefficient: float,
+    state: StateCandidate,
+    states: Mapping[str, StateCandidate],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+) -> EnergyDifference:
+    sources = _formation_offset_sources(record, state, states, values)
+    if sources is None:
+        return EnergyDifference(coefficient * record.value, "", (record.term(coefficient),))
+    terms = tuple(source.term(coefficient) for source in sources)
+    declaration = {
+        "operation": "derived_formation_record",
+        "record_id": record.record_id,
+        "record_ref": record.record_ref,
+        "target": record.target,
+        "quantity": record.quantity,
+    }
+    return EnergyDifference(
+        _signed_native_energy_sum(terms),
+        "",
+        (*terms, declaration),
+        source_inputs=terms,
+    )
+
+
+def _formation_offset_sources(
+    record: EnergyInput,
+    state: StateCandidate,
+    states: Mapping[str, StateCandidate],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+) -> tuple[EnergyInput, EnergyInput] | None:
+    """Confirm the original two records of an explicit offset against qualified inputs."""
+    prop = record.property_record
+    if (
+        prop is None
+        or prop.method != "calculated"
+        or prop.unit != "eV"
+        or prop.uncertainty is not None
+    ):
+        return None
+    origin = prop.source_declaration
+    if not isinstance(origin, dict) or origin.get("operation") != "resolved_level_formation_offset":
+        return None
+    name = origin.get("parent_state")
+    declared = parse_state_id(name) if isinstance(name, str) else None
+    ground = ground_reference_state(state, states, state.charge)
+    if (
+        declared is None
+        or ground is None
+        or state.state.kind == "ground"
+        or physical_state_id(declared.id) != physical_state_id(ground.id)
+        or origin.get("reference_temperature_K") != 0
+    ):
+        return None
+    parent = _matching_property(
+        origin.get("parent_formation_enthalpy"),
+        values.get((ground.id, "enthalpy_formation_eV"), ()),
+    )
+    level = _matching_property(
+        origin.get("level_property"),
+        _offsets(values, state.id, "excitation_energy_eV", ground.id, None),
+    )
+    if parent is None or level is None or parent.reference != record.reference:
+        return None
+    expected = parent.value + level.value
+    if origin.get("level_energy_eV") != level.value or record.value not in (
+        expected,
+        round(expected, 6),
+    ):
+        return None
+    return parent, level
+
+
+def _matching_property(declaration: object, inputs: Sequence[EnergyInput]) -> EnergyInput | None:
+    if not isinstance(declaration, dict):
+        return None
+    try:
+        written = normalized_property(declaration)
+    except ValueError:
+        return None
+    matching = [
+        item
+        for item in inputs
+        if item.property_record is not None
+        and item.source_value == written.value
+        and item.source_unit == written.unit
+        and energy_properties_equivalent(item.property_record, written)
+    ]
+    return matching[0] if len(matching) == 1 else None
+
+
+def _formation_sum(combination: tuple[EnergyDifference, ...], operation: str) -> EnergyDifference:
+    inputs = tuple(source for term in combination for source in term.inputs)
+    originals = _combined_source_inputs(combination)
+    return EnergyDifference(
+        _signed_native_energy_sum(originals)
+        if originals
+        else fsum(term.value for term in combination),
+        operation,
+        inputs,
+        {"reference_temperature_K": 0.0},
+        source_inputs=originals,
+    )
+
+
+def _combined_source_inputs(terms: Sequence[EnergyDifference]) -> tuple[dict, ...] | None:
+    if not any(term.source_inputs is not None for term in terms):
+        return None
+    return tuple(source for term in terms for source in term.original_inputs)
 
 
 def level_differences(
@@ -293,36 +682,53 @@ def level_differences(
 
 def complete_level_differences(
     coefficients: dict[str, float],
-    changes: tuple[tuple[str, str, str, float], ...],
+    changes: list[LevelChange],
     states: Mapping[str, StateCandidate],
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     relations: EnergyRelations,
+    requirements: list[Requirement],
 ) -> list[EnergyDifference]:
     """Add validated level gaps to one independently evaluated endpoint remainder.
 
-    Each change supplies its initial state, final state, calculation reference,
-    and chosen signed gap. Subtraction fixes the remainder without searching
-    for possible splits or using the event calculation as one of its inputs.
+    Subtracting the mapped changes fixes the remaining signed stoichiometry.
+    A conflict matters only when every term, including the remainder, has coverage.
     """
-    if not coefficients or not changes:
+    if (
+        not coefficients
+        or not changes
+        or any(not (change.estimates or change.conflicts) for change in changes)
+    ):
         return []
-    remainder = coefficients.copy()
-    for initial, final, _, _ in changes:
-        remainder[initial] = remainder.get(initial, 0.0) + 1
-        remainder[final] = remainder.get(final, 0.0) - 1
-    remainder = {state: n for state, n in remainder.items() if n}
-    gaps = tuple(value for _, _, _, value in changes)
-    references = tuple(
-        {"calculation": calculation, "coefficient": 1.0} for _, _, calculation, _ in changes
-    )
+    remainder_terms = {state: [n] for state, n in coefficients.items()}
+    for change in changes:
+        remainder_terms.setdefault(change.initial, []).append(1)
+        remainder_terms.setdefault(change.final, []).append(-1)
+    remainder = {
+        state: n for state, terms in remainder_terms.items() if (n := stoichiometric_sum(terms))
+    }
+    remainder_requirements: list[Requirement] = []
+    residuals = _endpoint_differences(remainder, states, values, relations, remainder_requirements)
+    conflicts = complete_route_conflicts(remainder_requirements)
+    if not (residuals or conflicts):
+        return []
+    requirements.extend(conflicts)
+    requirements.extend(requirement for change in changes for requirement in change.conflicts)
     return [
         EnergyDifference(
-            fsum((*gaps, residual.value)),
+            fsum((*(gap.value for gap in gaps), residual.value)),
             "level_gaps_plus_remaining_endpoints",
-            (*references, *residual.inputs),
+            (*(term for gap in gaps for term in gap.inputs), *residual.inputs),
             residual.conditions,
+            source_inputs=_combined_source_inputs((residual, *gaps)),
+            dependencies=tuple(
+                {
+                    item.key: item for term in (residual, *gaps) for item in term.dependencies
+                }.values()
+            ),
         )
-        for residual in _endpoint_differences(remainder, states, values, relations)
+        for residual, *gaps in _comparable_combinations(
+            [residuals, *(change.estimates for change in changes)], requirements
+        )
     ]
 
 
@@ -343,13 +749,39 @@ def _endpoint_differences(
     ):
         return []
     vector = physical_coefficients(contributors, states)
-    return admissible_differences(
-        vector,
-        relations.difference(vector, requirements)
-        + formation_differences(contributors, states, values, requirements=requirements)
-        + reduced_differences(contributors, states, values, relations, requirements),
-        requirements,
+    direct = admissible_differences(
+        vector, relations.difference(vector, requirements), requirements
     )
+    return direct + derived_endpoint_differences(
+        contributors, vector, states, values, relations, requirements=requirements
+    )
+
+
+def derived_endpoint_differences(
+    contributors: dict[str, float],
+    vector: dict[StateKey, float],
+    states: Mapping[str, StateCandidate],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    relations: EnergyRelations,
+    *,
+    requirements: list[Requirement] | None = None,
+    level_changes: list[LevelChange] | None = None,
+) -> list[EnergyDifference]:
+    """Build comparable derived differences for both full events and residuals."""
+    derived = formation_differences(contributors, states, values, requirements=requirements)
+    derived.extend(reduced_differences(contributors, states, values, relations, requirements))
+    if level_changes:
+        derived.extend(
+            complete_level_differences(
+                contributors,
+                level_changes,
+                states,
+                values,
+                relations,
+                requirements if requirements is not None else [],
+            )
+        )
+    return admissible_differences(vector, derived, requirements)
 
 
 def reduced_differences(
@@ -361,64 +793,116 @@ def reduced_differences(
 ) -> list[EnergyDifference]:
     """Combine resolved level offsets and charge-stage differences on a common basis."""
     ground_terms: dict[str, list[float]] = defaultdict(list)
-    inputs: list[dict] = []
+    offsets: list[tuple[EnergyDifference, ...]] = []
     for state_id, n in contributors.items():
         level = _ground_level(states[state_id], states, values, requirements)
         if level is None:
             return []
-        ground, offset = level
+        ground, options = level
         ground_terms[ground.id].append(n)
-        if offset is not None:
-            inputs.append(offset.term(n))
+        if options:
+            offsets.append(_term_options((option, n) for option in options))
 
-    # Within one spectrum, level offsets use the ground of that charge stage.
-    # Reduce adjacent charge stages from the outside in so a shared ground
-    # cancels before it would require an IE/EA to go one stage closer to neutral.
-    neutral: dict[StateKey, list[float]] = defaultdict(list)
-    neutral_ids: dict[StateKey, str] = {}
-    while ground_terms:
-        ground_id = max(ground_terms, key=lambda item: (abs(states[item].charge), item))
-        n = fsum(ground_terms.pop(ground_id))
-        if not n:
-            continue
-        ground = states[ground_id]
-        if ground.charge == 0:
-            key = physical_state_key(ground)
-            neutral_ids[key] = ground.id
-            neutral[key].append(n)
-            continue
-        step = _ground_charge_step(ground, states, values, requirements)
-        if step is None:
-            return []
-        reference, offset, sign = step
-        ground_terms[reference.id].append(n)
-        inputs.append(offset.term(n * sign))
-    if not inputs:
-        # Without a charge or level offset this is the original endpoint
-        # calculation, already evaluated by the caller.
-        return []
-    vector = {key: v for key, parts in neutral.items() if (v := fsum(parts))}
-    offsets = fsum(item["coefficient"] * item["value_eV"] for item in inputs)
-    bases = relations.difference(vector)
+    results: list[EnergyDifference] = []
+    for neutral, terms in _charge_routes(ground_terms, offsets, states, values, requirements):
+        if terms and all(terms):
+            results.extend(_complete_cycle(neutral, terms, states, values, relations, requirements))
+    return results
+
+
+def _complete_cycle(
+    neutral: dict[str, float],
+    offsets: list[tuple[EnergyDifference, ...]],
+    states: Mapping[str, StateCandidate],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    relations: EnergyRelations,
+    requirements: list[Requirement] | None,
+) -> Iterator[EnergyDifference]:
+    vector = physical_coefficients(neutral, states)
+    bases = relations.difference(vector, requirements)
+    if not vector and len(offsets) == 1:
+        # The one input's declared range is meaningful even when nominal
+        # values agree. Keep each alternative for the collision comparison.
+        for term in offsets[0]:
+            yield _adiabatic_cycle(bases[0], term)
+        return
     if vector:
         bases.extend(
             formation_differences(
-                {neutral_ids[key]: n for key, n in vector.items()},
+                neutral,
                 states,
                 values,
                 operation="neutral_zero_K_formation_difference",
                 requirements=requirements,
             )
         )
-    return [
-        EnergyDifference(
-            base.value + offsets,
-            "adiabatic_charge_level_cycle:" + base.operation,
-            (*base.inputs, *inputs),
-            base.conditions,
+    for base, *terms in _comparable_combinations([bases, *offsets], requirements):
+        yield _adiabatic_cycle(base, *terms)
+
+
+def _charge_routes(
+    ground_terms: dict[str, list[float]],
+    offsets: list[tuple[EnergyDifference, ...]],
+    states: Mapping[str, StateCandidate],
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    requirements: list[Requirement] | None,
+) -> Iterator[tuple[dict[str, float], list[tuple[EnergyDifference, ...]]]]:
+    """Only branch on independently qualified adjacent charge steps."""
+    neutral = {}
+    while ground_terms:
+        ground_id = max(ground_terms, key=lambda item: (abs(states[item].charge), item))
+        counts = ground_terms.pop(ground_id)
+        n = stoichiometric_sum(counts)
+        if not n:
+            continue
+        ground = states[ground_id]
+        if ground.charge == 0:
+            neutral[ground_id] = n
+            continue
+        steps = _charge_steps(ground, n, ground_terms, states, values, requirements)
+        if not steps:
+            offsets.append(())
+            continue
+        # Carry the original counts to the next stage so a later cancellation
+        # can still expose a small contribution beside a large one.
+        for reference, options in steps[1:]:
+            branch = ground_terms | {reference: [*ground_terms.get(reference, ()), *counts]}
+            yield from _charge_routes(branch, [*offsets, options], states, values, requirements)
+        reference, options = steps[0]
+        ground_terms[reference] = [*ground_terms.get(reference, ()), *counts]
+        offsets.append(options)
+    yield neutral, offsets
+
+
+def _adiabatic_cycle(base: EnergyDifference, *terms: EnergyDifference) -> EnergyDifference:
+    inputs = [source for term in terms for source in term.inputs]
+    originals = _combined_source_inputs((base, *terms))
+    operands = originals if originals is not None else (*base.inputs, *inputs)
+    return EnergyDifference(
+        _signed_native_energy_sum(tuple(term for term in operands if "coefficient" in term)),
+        "adiabatic_charge_level_cycle:" + base.operation,
+        (*base.inputs, *inputs),
+        base.conditions,
+        # An exact cancellation leaves the same signed physical quantity as
+        # the one remaining record. Combining uncertain records needs more data.
+        declared_range=terms[0].declared_range if len(terms) == 1 and not base.inputs else None,
+        source_inputs=originals,
+    )
+
+
+def _signed_native_energy_sum(inputs: Sequence[dict]) -> float:
+    """Cancel same-unit energy contributions before conversion to eV."""
+    if len(inputs) == 1:
+        term = inputs[0]
+        return term["coefficient"] * term["value_eV"]
+    native_terms: dict[float, Fraction] = defaultdict(Fraction)
+    for term in inputs:
+        # These inputs have already passed the energy-unit qualification.
+        factor = cast(float, energy_eV(1.0, term["source_unit"]))
+        native_terms[factor] += Fraction(str(term["source_value"])) * Fraction(
+            str(term["coefficient"])
         )
-        for base in bases
-    ]
+    return fsum(float(total * Fraction(factor)) for factor, total in native_terms.items())
 
 
 def _ground_level(
@@ -426,84 +910,125 @@ def _ground_level(
     states: Mapping[str, StateCandidate],
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     requirements: list[Requirement] | None,
-) -> tuple[StateCandidate, EnergyInput | None] | None:
+) -> tuple[StateCandidate, tuple[EnergyInput, ...]] | None:
     if state.phase != "gas" or state.state.resolution != "resolved":
         return None
     if state.state.kind == "ground":
-        return state, None
+        return state, ()
     ground = ground_reference_state(state, states, state.charge)
     if ground is None:
         return None
-    excitation = _offset(values, state.id, "excitation_energy_eV", ground.id, requirements)
-    return (ground, excitation) if excitation is not None else None
+    options = _offsets(values, state.id, "excitation_energy_eV", ground.id, requirements)
+    return (ground, options) if options else None
 
 
-def _ground_charge_step(
+def _charge_steps(
     ground: StateCandidate,
+    coefficient: float,
+    residual: Mapping[str, list[float]],
     states: Mapping[str, StateCandidate],
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     requirements: list[Requirement] | None,
-) -> tuple[StateCandidate, EnergyInput, float] | None:
-    """One bound charge step on the same gas-phase nuclear/structure identity.
+) -> list[tuple[str, tuple[EnergyDifference, ...]]]:
+    """Use each supported edge. An unrelated unmeasured graph cannot preempt it."""
+    refs = charge_references(ground, states)
+    quantity = "ionization_energy_eV" if ground.charge > 0 else "electron_affinity_eV"
+    factor = coefficient if ground.charge > 0 else -coefficient
+    steps = []
+    for reference, requires_named in refs:
+        options = _offsets(
+            values, reference.id, quantity, ground.id, None, require_related=requires_named
+        )
+        coefficients = {reference.id: -coefficient, ground.id: coefficient}
+        vector = physical_coefficients(coefficients, states)
+        formations = admissible_differences(
+            vector,
+            formation_differences(coefficients, states, values, requirements=requirements),
+            requirements,
+        )
+        comparable = (
+            *_term_options((option, factor) for option in options),
+            *(
+                replace(offer, source_inputs=offer.original_inputs)
+                for offer in formations
+                if ground.charge > 0 or offer.value * coefficient < 0
+            ),
+        )
+        if comparable:
+            steps.append((reference.id, comparable))
+    requested = [
+        (reference, named)
+        for reference, named in refs
+        if (pending := stoichiometric_sum(residual.get(reference.id, ())))
+        and (pending < 0) != (coefficient < 0)
+    ]
+    missing = requested if len(requested) == 1 else []
+    if not requested and not steps:
+        missing = [(reference, named) for reference, named in refs if not named]
+    if missing:
+        reference, named = missing[0]
+        if all(target != reference.id for target, _ in steps):
+            _offsets(values, reference.id, quantity, ground.id, requirements, require_related=named)
+            if not steps:
+                # Track known cancellation targets while collecting other missing work.
+                steps.append((reference.id, ()))
+    return steps
 
-    NIST ASD specifies the ground ion obtained by removing one electron from
-    each initial atom or ion. With the free-electron zero, E(q+1)-E(q) is IE(q).
-    https://physics.nist.gov/PhysRefData/ASD/Html/iehelp.html
-    """
-    if ground.charge < -1:
-        return None
-    reference = ground_reference_state(ground, states, max(0, ground.charge - 1))
-    if reference is None:
-        return None
-    quantity, sign = (
-        ("ionization_energy_eV", 1.0) if ground.charge > 0 else ("electron_affinity_eV", -1.0)
+
+def _compatible_offsets(
+    values: dict[tuple[str, str], tuple[EnergyInput, ...]],
+    state_id: str,
+    quantity: str,
+    related_id: str,
+    require_related: bool,
+) -> tuple[EnergyInput, ...]:
+    related_key = physical_state_id(related_id)
+    return tuple(
+        item
+        for item in values.get((state_id, quantity), ())
+        if (
+            not require_related
+            if item.related_state is None
+            else physical_state_id(item.related_state) == related_key
+        )
     )
-    offset = _offset(values, reference.id, quantity, ground.id, requirements)
-    return (reference, offset, sign) if offset is not None else None
 
 
-def _offset(
+def _offsets(
     values: dict[tuple[str, str], tuple[EnergyInput, ...]],
     state_id: str,
     quantity: str,
     related_id: str,
     requirements: list[Requirement] | None,
-) -> EnergyInput | None:
-    offered = values.get((state_id, quantity), ())
-    related_key = physical_state_id(related_id)
-    compatible = tuple(
-        item
-        for item in offered
-        if item.related_state is None or physical_state_id(item.related_state) == related_key
-    )
-    if compatible and _agree(compatible):
-        offset = compatible[0]
-        if quantity != "electron_affinity_eV" or offset.value > 0:
-            return offset
-        return None  # A nonpositive EA cannot supply a bound endpoint.
-    if requirements is not None:
-        if compatible:
-            need = Requirement(
-                "source_selection",
-                state_id,
-                quantity,
-                f"qualified values for {state_id} relative to {related_id} disagree",
-            )
-        else:
-            definition = {
-                "ionization_energy_eV": "an adiabatic ionization energy",
-                "electron_affinity_eV": "an adiabatic electron affinity for a bound anion",
-                "excitation_energy_eV": "a resolved level offset",
-            }[quantity]
-            need = Requirement(
+    *,
+    require_related: bool = False,
+) -> tuple[EnergyInput, ...]:
+    compatible = _compatible_offsets(values, state_id, quantity, related_id, require_related)
+    if not compatible and requirements is not None:
+        definition = {
+            "ionization_energy_eV": "an adiabatic ionization energy",
+            "electron_affinity_eV": "an adiabatic electron affinity for a bound anion",
+            "excitation_energy_eV": "a resolved level offset",
+        }[quantity]
+        requirements.append(
+            Requirement(
                 "source_information",
                 state_id,
                 quantity,
                 f"the endpoint reduction needs {definition} for {state_id} "
                 f"relative to {related_id}",
+                related_state=related_id if quantity != "excitation_energy_eV" else None,
+                data_request=DataRequest(state_id, quantity, related_id),
             )
-        requirements.append(need)
-    return None
+        )
+    # A nonpositive EA cannot supply a bound endpoint.
+    return tuple(
+        replace(item, related_state=related_id)
+        if quantity in {"ionization_energy_eV", "electron_affinity_eV"}
+        else item
+        for item in compatible
+        if quantity != "electron_affinity_eV" or item.value > 0
+    )
 
 
 def ground_reference_state(
@@ -513,18 +1038,91 @@ def ground_reference_state(
     key = physical_state_key(state)
     options = [
         other
+        for other in _ground_charge_states(state, states, charge)
+        if endpoint_structure_matches(key, physical_state_key(other))
+    ]
+    return options[0] if len(options) == 1 else None
+
+
+def _ground_charge_states(
+    state: StateCandidate, states: Mapping[str, StateCandidate], charge: int
+) -> Iterator[StateCandidate]:
+    """Find ground-state names on the required inventory, phase and charge axes."""
+    return (
+        other
         for other in states.values()
         if other.composition == state.composition
         and other.phase == state.phase
         and other.charge == charge
         and other.state.kind == "ground"
         and other.state.resolution == "resolved"
-        and endpoint_structure_matches(key, physical_state_key(other))
-    ]
-    return options[0] if len(options) == 1 else None
-
-
-def _agree(values: list[EnergyInput] | tuple[EnergyInput, ...]) -> bool:
-    return all(
-        isclose(item.value, values[0].value, rel_tol=1e-10, abs_tol=1e-12) for item in values
     )
+
+
+def charge_pair_requires_name(
+    reference: StateCandidate, endpoint: StateCandidate, quantity: str
+) -> bool | None:
+    """Return the evidence required by a gas ground charge pair, or no correspondence."""
+    step = {"ionization_energy_eV": 1, "electron_affinity_eV": -1}.get(quantity)
+    if (
+        step is None
+        or reference.charge < 0
+        or (step < 0 and reference.charge != 0)
+        or endpoint.charge != reference.charge + step
+        or reference.composition != endpoint.composition
+        or any(
+            state.phase != "gas"
+            or state.state.kind != "ground"
+            or state.state.resolution != "resolved"
+            for state in (reference, endpoint)
+        )
+        or nuclide_correspondence(reference, endpoint) is not True
+    ):
+        return None
+    if endpoint_structure_matches(physical_state_key(reference), physical_state_key(endpoint)):
+        return False
+    if named_adiabatic_structure_matches(reference, endpoint):
+        return True
+    if (reference.structure is None) != (endpoint.structure is None):
+        specified = endpoint if reference.structure is None else reference
+        try:
+            if structure_key(specified) is not None:
+                return True
+        except ValueError:
+            return None
+    return None
+
+
+def charge_references(
+    endpoint: StateCandidate, states: Mapping[str, StateCandidate]
+) -> tuple[tuple[StateCandidate, bool], ...]:
+    """Allow unnamed evidence only for a unique ordinary reference."""
+    quantity = "ionization_energy_eV" if endpoint.charge > 0 else "electron_affinity_eV"
+    charge = max(0, endpoint.charge - 1)
+    offers = [
+        (reference, named)
+        for reference in _ground_charge_states(endpoint, states, charge)
+        if (named := charge_pair_requires_name(reference, endpoint, quantity)) is not None
+    ]
+    offers.sort(key=lambda item: item[0].id)
+    ordinary = [reference for reference, named in offers if not named]
+    anonymous = (
+        ordinary[0].id
+        if len(ordinary) == 1 and ordinary_charge_partner(ordinary[0], states, quantity) is not None
+        else None
+    )
+    return tuple((reference, reference.id != anonymous) for reference, _ in offers)
+
+
+def ordinary_charge_partner(
+    reference: StateCandidate, states: Mapping[str, StateCandidate], quantity: str
+) -> StateCandidate | None:
+    """Resolve an unnamed relation only when both charge-stage lookups are unique."""
+    step = {"ionization_energy_eV": 1, "electron_affinity_eV": -1}.get(quantity)
+    if step is None:
+        return None
+    endpoint = ground_reference_state(reference, states, reference.charge + step)
+    if endpoint is None or charge_pair_requires_name(reference, endpoint, quantity) is not False:
+        return None
+    inverse = ground_reference_state(endpoint, states, reference.charge)
+    return endpoint if inverse is not None and inverse.id == reference.id else None

@@ -1,42 +1,94 @@
 schema_version: 1
 id: SiH2_a3B1
-display_name: SiH2 (a 3B1)
-composition: {Si: 1, H: 2}
+composition:
+  Si: 1
+  H: 2
 charge: 0
 phase: gas
 classes:
 - neutral
 - molecule
 - excited
-state:
-  kind: electronic
-  label: a3B1
-  term: a 3B1
-  existence: confirmed
-  existence_source: Threshold photoelectron spectroscopy identifies the neutral triplet electronic origin.
-  status: reviewed
-  method: measured
-  review_scope: [state_existence]
+molecular_identity:
+  smiles: '[SiH2]'
   source:
     provider: RSC
     citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
     url: https://doi.org/10.1039/D5CP00558B
-properties:
-  excitation_energy_eV:
-    value: 0.94
-    unit: eV
-    related_state: SiH2@ground
-    source:
-      provider: RSC
-      citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
-      url: https://doi.org/10.1039/D5CP00558B
+state:
+  kind: electronic
+  label: a3B1
+records:
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Threshold photoelectron spectroscopy identifies the neutral triplet
+    electronic origin.
+  members: []
+  method: measured
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      definition: level_energy_above_ground
+      method: measured
+      provenance:
+        citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+        provider: RSC
+        url: https://doi.org/10.1039/D5CP00558B
+      related_state: SiH2@ground
+      review_scope:
+      - excitation_energy_eV
+      source: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+      source_declaration:
+        rounding_note: Subtracting the published 0.94 eV gap from the independently
+          rounded 9.16 eV singlet ionization energy gives 8.22 eV.
+        scope: Adiabatic X 1A1 to a 3B1 electronic origin separation reported by the
+          authors, no rotational resolution.
+        triplet_to_cation_absolute_uncertainty_eV: 0.01
+        triplet_to_cation_adiabatic_eV: 8.23
+      status: reviewed
+      uncertainty:
+        absolute: 0.01
+      unit: eV
+      value: 0.94
+      evidence_tier: reviewed
+  provenance:
+    citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+    provider: RSC
+    source_id: registry:SiH2_a3B1
+    url: https://doi.org/10.1039/D5CP00558B
+  review_scope:
+  - state_existence
+  source:
+    citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+    provider: RSC
+    source_id: registry:SiH2_a3B1
+    url: https://doi.org/10.1039/D5CP00558B
+  source_declaration:
+    existence: confirmed
+    existence_source: Threshold photoelectron spectroscopy identifies the neutral
+      triplet electronic origin.
+    kind: electronic
+    label: a3B1
     method: measured
-    evidence_tier: reviewed
+    review_scope:
+    - state_existence
+    source:
+      citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+      provider: RSC
+      url: https://doi.org/10.1039/D5CP00558B
     status: reviewed
-    review_scope: [excitation_energy_eV]
-    uncertainty: {absolute: 0.01, unit: eV}
-    source_declaration:
-      scope: Adiabatic X 1A1 to a 3B1 electronic origin separation reported by the authors, no rotational resolution.
-      triplet_to_cation_adiabatic_eV: 8.23
-      triplet_to_cation_absolute_uncertainty_eV: 0.01
-      rounding_note: Subtracting the published 0.94 eV gap from the independently rounded 9.16 eV singlet ionization energy gives 8.22 eV.
+    term: a 3B1
+  species: SiH2@a3b1
+  state:
+    kind: resolved
+    label: a3b1
+    resolution: resolved
+  status: reviewed
+  term: a 3B1
+  record_id: local-state:ceea4b25d0a27fa39ef9
+  molecular_identity:
+    smiles: '[SiH2]'
+    source:
+      citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+      provider: RSC
+      url: https://doi.org/10.1039/D5CP00558B

@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: H+
-display_name: H+
 composition:
   H: 1
 charge: 1
@@ -11,9 +10,43 @@ classes:
 state:
   kind: ground
   label: ''
-  excitation_energy_eV: 0.0
 metadata:
-  status: imported
   notes:
-  - Bare proton target used by the source-defined H(1s) ionization channel; no electronic excited population
-    or electron thermochemical convention is inferred.
+  - Bare proton target used by the source-defined H(1s) ionization channel; no electronic
+    excited population or electron thermochemical convention is inferred.
+records:
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:H+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:H+
+      source_declaration: registry:H+
+      status: imported
+      unit: eV
+      value: 0.0
+      evidence_tier: imported
+  provenance:
+    source_id: registry:H+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:H+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: ''
+  species: H+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+  record_id: local-state:2982d7b0d60a862640f4

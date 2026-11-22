@@ -27,6 +27,10 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
+from acquire import download
+from acquire.results import Acquired
+from reactgen.data_requests import DataRequest
+
 CM3_PER_M3 = 1e-6
 KELVIN_PER_EV = 11604.518
 HEAD_FIELDS = 9
@@ -260,3 +264,17 @@ def _overlapping_rows(left: Rate, right: Rate) -> bool:
 
 def _temperature_axis(rate: Rate) -> str:
     return "electron_temperature" if "e" in rate.reactants else "gas_temperature"
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    data = download.file_input("umist", inputs, out, requests)
+    if data.raw is None:
+        return data
+    raw = data.raw[0]
+    data.records = records(parse_text(raw.decode("utf-8"), inputs.get("format_version")))
+    data.kind = "rate_coefficient"
+    return data
+
+
+INPUT_FIELDS = frozenset(["catalog", "citation", "file", "format_version", "source_id"])
+FILE_FIELDS = frozenset(["catalog", "file"])

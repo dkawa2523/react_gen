@@ -7,10 +7,8 @@ from dataclasses import dataclass
 from heapq import heappop, heappush
 
 from reactgen.model import VERIFIED_STRUCTURE_BASIS, stoichiometric_sum
+from reactgen.outcomes import state_claim_references
 
-PATHWAY_POLICY_FORMAT = 9
-_PROCESS_CHECK_FORMAT = 8
-_OPAQUE_IDENTITY_FORMAT = 9
 MINIMUM_DEPTH_ALTERNATIVE = "minimum-depth alternative support"
 LATER_PRODUCER_CONTEXT = "later reachable producer / possible return"
 
@@ -138,7 +136,6 @@ def analyze_pathways(
     *,
     seeds: Iterable[str] | None = None,
     conditions: dict | None = None,
-    format_version: int = PATHWAY_POLICY_FORMAT,
 ) -> dict:
     """Project saved propositions into two explicit candidate hypergraphs.
 
@@ -148,9 +145,18 @@ def analyze_pathways(
     equation/process declarations. Unknown comparisons remain candidates.
     """
     supplied = feed_state_ids(states) if seeds is None else tuple(sorted(set(seeds)))
-    candidate_excluded = _excluded_assessments(reactions, "candidate", format_version)
-    conditioned_excluded = _excluded_assessments(reactions, "conditioned", format_version)
-    unconfirmed_states = _unconfirmed_states(states, format_version)
+    candidate_excluded = _excluded_assessments(reactions, "candidate")
+    conditioned_excluded, excluded_seeds = _conditioned_exclusions(states, reactions, supplied)
+    unconfirmed_states = _unconfirmed_states(states)
+    conditioned = _pathway_mode(
+        states,
+        reactions,
+        tuple(state for state in supplied if state not in excluded_seeds),
+        conditioned_excluded,
+        unconfirmed_states=unconfirmed_states,
+    )
+    if excluded_seeds:
+        conditioned["excluded_seeds"] = excluded_seeds
     return {
         "seeds": list(supplied),
         "conditions": conditions or {},
@@ -161,9 +167,7 @@ def analyze_pathways(
         ),
         "unconfirmed_states": unconfirmed_states,
         "candidate": _pathway_mode(states, reactions, supplied, candidate_excluded),
-        "conditioned": _pathway_mode(
-            states, reactions, supplied, conditioned_excluded, unconfirmed_states=unconfirmed_states
-        ),
+        "conditioned": conditioned,
     }
 
 
@@ -171,7 +175,7 @@ def checked_pathway_query(states: list[dict], reactions: list[dict], analysis: d
     """Require saved equation and energy checks without assuming state existence."""
     conditioned = analysis["conditioned"]
     unconfirmed = analysis["unconfirmed_states"]
-    refuted = _state_claim_references(states, "fail")
+    refuted = state_claim_references(states, "fail")
     excluded = conditioned["excluded"] | _checked_exclusions(
         [reaction for reaction in reactions if reaction["id"] not in conditioned["excluded"]],
         conditioned["unresolved"],
@@ -189,7 +193,7 @@ def checked_pathway_query(states: list[dict], reactions: list[dict], analysis: d
         reactions,
         seeds,
         excluded,
-        participant_notes=_state_claim_references(states, "unknown"),
+        participant_notes=state_claim_references(states, "unknown"),
     )
     return analysis | {"checked": checked | {"excluded_seeds": excluded_seeds}}
 
@@ -229,26 +233,9 @@ def _participant_references(
     ]
 
 
-def _state_claim_references(states: list[dict], verdict: str) -> dict[str, list[dict]]:
-    """Project state claims separately from stoichiometric cancellation and energy checks."""
-    return {
-        state["id"]: references
-        for state in states
-        if (
-            references := [
-                {"state": state["id"], "assessment": name, "proposition": claim["proposition"]}
-                for name, claim in sorted(state.get("assessments", {}).items())
-                if claim.get("verdict") == verdict
-                and claim.get("proposition")
-                in {"state_existence_support", "ground_anion_electron_binding"}
-            ]
-        )
-    }
-
-
 def pathway_state_claims(states: list[dict]) -> dict[str, dict[str, list[dict]]]:
     """Index unresolved and refuted state claims independently of edge eligibility."""
-    return {verdict: _state_claim_references(states, verdict) for verdict in ("fail", "unknown")}
+    return {verdict: state_claim_references(states, verdict) for verdict in ("fail", "unknown")}
 
 
 def pathway_participant_claims(
@@ -269,30 +256,34 @@ def pathway_participants(path_states: Iterable[str], path_reactions: list[dict])
     return participants
 
 
-def validate_saved_pathway_graph(
-    states: list[dict],
-    reactions: list[dict],
-    analysis: dict,
-    *,
-    format_version: int = PATHWAY_POLICY_FORMAT,
-) -> None:
+def validate_saved_pathway_graph(states: list[dict], reactions: list[dict], analysis: dict) -> None:
     """Check the saved AND distances without selecting another representative view."""
-    if not _same_notes(analysis["unconfirmed_states"], _unconfirmed_states(states, format_version)):
+    if not _same_notes(analysis["unconfirmed_states"], _unconfirmed_states(states)):
         raise ValueError("pathway state-connection notes contradict the saved identities")
     for mode in ("candidate", "conditioned"):
+        excluded_seeds: dict[str, list[dict]] = {}
+        if mode == "conditioned":
+            excluded, excluded_seeds = _conditioned_exclusions(states, reactions, analysis["seeds"])
+        else:
+            excluded = _excluded_assessments(reactions, mode)
         if not _valid_pathway_mode(
-            reactions, analysis[mode], analysis["seeds"], mode, format_version
+            reactions, analysis[mode], analysis["seeds"], excluded, excluded_seeds
         ):
             raise ValueError(f"saved pathway index contradicts its edge set and supply: {mode}")
 
 
 def _valid_pathway_mode(
-    reactions: list[dict], saved: dict, seeds: list[str], mode: str, format_version: int
+    reactions: list[dict],
+    saved: dict,
+    seeds: list[str],
+    excluded: dict[str, list[dict]],
+    excluded_seeds: dict[str, list[dict]],
 ) -> bool:
-    excluded = _excluded_assessments(reactions, mode, format_version)
-    if not _same_notes(saved["excluded"], excluded):
+    if not _same_notes(saved["excluded"], excluded) or not _same_notes(
+        saved.get("excluded_seeds", {}), excluded_seeds
+    ):
         return False
-    state_layers = dict.fromkeys(seeds, 0)
+    state_layers = dict.fromkeys(set(seeds) - excluded_seeds.keys(), 0)
     reaction_layers: dict[str, int] = {}
     producers: dict[str, list[str]] = {}
     unresolved = {}
@@ -337,14 +328,11 @@ def _same_notes(saved: dict, expected: dict) -> bool:
     )
 
 
-def _excluded_assessments(
-    reactions: list[dict], mode: str, format_version: int
-) -> dict[str, list[dict]]:
+def _excluded_assessments(reactions: list[dict], mode: str) -> dict[str, list[dict]]:
     propositions = {"element_charge_conservation"}
     if mode == "conditioned":
         propositions.add("collision_energy_necessary_condition")
-        if format_version >= _PROCESS_CHECK_FORMAT:
-            propositions.add("equation_consistency")
+        propositions.add("equation_consistency")
     excluded: dict[str, list[dict]] = {}
     for reaction in reactions:
         references = [
@@ -355,6 +343,19 @@ def _excluded_assessments(
         if references:
             excluded[reaction["id"]] = references
     return excluded
+
+
+def _conditioned_exclusions(
+    states: list[dict], reactions: list[dict], seeds: Iterable[str]
+) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+    excluded = _excluded_assessments(reactions, "conditioned")
+
+    refuted = state_claim_references(states, "fail")
+    if refuted:
+        for reaction in reactions:
+            if reasons := _participant_references(_participants(reaction), refuted):
+                excluded.setdefault(reaction["id"], []).extend(reasons)
+    return excluded, {state: refuted[state] for state in seeds if state in refuted}
 
 
 def _pathway_mode(
@@ -379,7 +380,7 @@ def _pathway_mode(
             unresolved[reaction_id] = notes
     preference_exclusions = (
         _checked_exclusions(
-            eligible, unresolved, unconfirmed_states, _state_claim_references(states, "fail")
+            eligible, unresolved, unconfirmed_states, state_claim_references(states, "fail")
         )
         if unconfirmed_states is not None
         else None
@@ -433,7 +434,7 @@ def _unresolved_edge(reaction: dict) -> list[dict]:
     return notes
 
 
-def _unconfirmed_states(states: list[dict], format_version: int) -> dict[str, list[str]]:
+def _unconfirmed_states(states: list[dict]) -> dict[str, list[str]]:
     out = {}
     for state in states:
         reasons = []
@@ -445,32 +446,28 @@ def _unconfirmed_states(states: list[dict], format_version: int) -> dict[str, li
         structure = state.get("structure") or ""
         if sum(state.get("composition", {}).values()) > 2 and not structure:
             reasons.append("molecular_structure_unidentified")
-        if structure and _unverified_structure(state, structure, format_version):
+        if structure and _unverified_structure(state, structure):
             reasons.append("structure_unverified")
         if reasons:
             out[state["id"]] = reasons
     return out
 
 
-def _unverified_structure(state: dict, structure: str, format_version: int) -> bool:
+def _unverified_structure(state: dict, structure: str) -> bool:
     claims = state.get("assessments", {})
-    if structure.startswith("smiles:") and format_version >= _PROCESS_CHECK_FORMAT:
+    if structure.startswith("smiles:"):
         claim = claims.get("consistency", {})
         return (
             claim.get("proposition") != "state_representation_consistency"
             or claim.get("verdict") != "pass"
             or VERIFIED_STRUCTURE_BASIS not in claim.get("basis", ())
         )
-    if format_version >= _OPAQUE_IDENTITY_FORMAT:
-        # An opaque identifier needs reviewed evidence for that exact state.
-        # A correctly parsed label or an independent binding claim is insufficient.
-        claim = claims.get("state", {})
-        return (
-            state.get("evidence", {}).get("match") != "exact"
-            or claim.get("proposition") != "state_existence_support"
-            or claim.get("verdict") != "pass"
-        )
-    return False
+    claim = claims.get("state", {})
+    return (
+        state.get("evidence", {}).get("match") != "exact"
+        or claim.get("proposition") != "state_existence_support"
+        or claim.get("verdict") != "pass"
+    )
 
 
 def saved_reachability(analysis: dict, mode: str = "conditioned") -> Reachability:
@@ -607,7 +604,7 @@ def _conditioned_producer_support(
         eligible,
         analysis["conditioned"]["unresolved"],
         analysis["unconfirmed_states"],
-        _state_claim_references(states, "fail"),
+        state_claim_references(states, "fail"),
     )
     # The terminal is fixed by the query. Prefer support that does not depend
     # on any earlier branch with a refuted participant.
@@ -781,6 +778,17 @@ def minimum_pathway_producers(selected: dict) -> dict[str, list[str]]:
         ]
         for state, producers in selected["producer_ids"].items()
     }
+
+
+def minimum_support_reactions(reactions: list[dict], analysis: dict, target: str) -> set[str]:
+    """Find every reaction in minimum-depth conditioned support for a target."""
+    selected = analysis["conditioned"]
+    reachability = saved_reachability(analysis)
+    if target not in reachability.state_layers:
+        return set()
+    by_id = {reaction["id"]: reaction for reaction in reactions}
+    related = _related_producer_context(by_id, {target}, reachability.seeds, selected)
+    return {reaction for reaction, role in related.items() if role == MINIMUM_DEPTH_ALTERNATIVE}
 
 
 def _related_producer_context(

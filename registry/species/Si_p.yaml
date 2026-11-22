@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: Si+
-display_name: Si+
 composition:
   Si: 1
 charge: 1
@@ -12,50 +11,136 @@ classes:
 state:
   kind: ion
   label: ''
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 28.084451
-    unit: amu
-    source: Si atomic mass minus the electron mass
-  enthalpy_formation_eV:
-    value: 12.815601
-    unit: eV
-    source: Si enthalpy plus its ionization energy
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic-ion symmetry
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
 metadata:
-  status: literature_supported
   notes:
   - Cation of an acquired ground atom; the ion is the neutral plus IE.
-thermo:
-  high:
-  - 2.64794579
-  - -0.000160109008
-  - 6.54024155e-08
-  - -1.16224655e-11
-  - 7.55961272e-16
-  - 148703.413
-  - 4.73171848
-  low:
-  - 4.24419073
-  - -0.00751160863
-  - 1.33368333e-05
-  - -1.09406149e-08
-  - 3.41357223e-12
-  - 148408.792
-  - -2.78917334
-  source: cantera bundled thermodynamic data, listed as Si+ in nasa_gas.yaml
-  t_max: 6000.0
-  t_mid: 1000.0
-  t_min: 298.15
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic-ion symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic-ion symmetry
+      source_declaration:
+        source: atomic-ion symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: Si enthalpy plus its ionization energy
+      review_scope:
+      - enthalpy_formation_eV
+      source: Si enthalpy plus its ionization energy
+      source_declaration:
+        source: Si enthalpy plus its ionization energy
+        unit: eV
+        value: 12.815601
+      status: imported
+      unit: eV
+      value: 12.815601
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:Si+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:Si+
+      source_declaration: registry:Si+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: Si atomic mass minus the electron mass
+      review_scope:
+      - mass_amu
+      source: Si atomic mass minus the electron mass
+      source_declaration:
+        source: Si atomic mass minus the electron mass
+        unit: amu
+        value: 28.084451
+      status: imported
+      unit: amu
+      value: 28.084451
+      evidence_tier: imported
+  provenance:
+    source_id: registry:Si+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:Si+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ion
+    label: ''
+  species: Si+@resolved;label=
+  state:
+    kind: resolved
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 2.64794579
+    - -0.000160109008
+    - 6.54024155e-08
+    - -1.16224655e-11
+    - 7.55961272e-16
+    - 148703.413
+    - 4.73171848
+    low:
+    - 4.24419073
+    - -0.00751160863
+    - 1.33368333e-05
+    - -1.09406149e-08
+    - 3.41357223e-12
+    - 148408.792
+    - -2.78917334
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as Si+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as Si+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 2.64794579
+      - -0.000160109008
+      - 6.54024155e-08
+      - -1.16224655e-11
+      - 7.55961272e-16
+      - 148703.413
+      - 4.73171848
+      low:
+      - 4.24419073
+      - -0.00751160863
+      - 1.33368333e-05
+      - -1.09406149e-08
+      - 3.41357223e-12
+      - 148408.792
+      - -2.78917334
+      source: cantera bundled thermodynamic data, listed as Si+ in nasa_gas.yaml
+      t_max: 6000.0
+      t_mid: 1000.0
+      t_min: 298.15
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 298.15
+    evidence_tier: imported
+  record_id: local-state:13addf982dfa4e7ffe51

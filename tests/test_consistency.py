@@ -5,11 +5,19 @@ from itertools import permutations
 
 import pytest
 
-from reactgen.assessment import assess_consistency, evaluate
-from reactgen.case import Conditions
+from reactgen.assessment import evaluate
+from reactgen.balance import conservation
+from reactgen.case import Conditions, RequestedReaction
 from reactgen.chemistry import candidate_state, electron_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term, reaction_id
+from reactgen.process import (
+    CollisionRoles,
+    assess_consistency,
+    checked_balance,
+    equation_assessment,
+)
 from reactgen.records import Property, ReactionRecord
 
 
@@ -45,6 +53,37 @@ def test_unsupported_process_keeps_known_balance_and_unknown_semantics(
     assert {need.responsibility for need in result.requirements} == {"external_models"}
 
 
+@pytest.mark.parametrize(("donor_exit", "ion_exit"), [("Ar", "Ne+"), ("Ar@lower", "Ne+@excited")])
+def test_penning_pattern_retains_roles_without_choosing_a_ground_endpoint_model(
+    donor_exit, ion_exit
+):
+    requested = RequestedReaction(
+        f"Ar@upper + Ne -> {donor_exit} + {ion_exit} + e", "penning_ionization"
+    )
+    indexed = {state.id: state for state in requested.states}
+    reaction = requested.candidate
+    assessment, match = equation_assessment(reaction, indexed, checked_balance(reaction, indexed))
+    assert assessment.verdict == "pass"
+    assert match.pattern is True
+    expected_exit = "Ar@ground" if donor_exit == "Ar" else donor_exit
+    expected_ion = "Ne+@ground" if ion_exit == "Ne+" else ion_exit
+    assert match.collision_roles == (
+        CollisionRoles("Ne@ground", expected_ion, "Ar@upper", expected_exit),
+    )
+
+
+def test_malformed_alternative_cannot_hide_behind_a_matching_witness(argon_states):
+    reaction = channel(
+        "elastic",
+        (Term("e"), Term("Ar@ground")),
+        transformation={
+            "kind": "alternatives",
+            "alternatives": [{"kind": "internal_identity"}, None],
+        },
+    )
+    assert assess_consistency(reaction, argon_states).verdict == "fail"
+
+
 @pytest.mark.parametrize(
     "products",
     [
@@ -73,6 +112,51 @@ def test_missing_reference_precedes_unsupported_process(argon_states) -> None:
     )
     assert result.verdict == "fail"
     assert "missing@ground" in result.message
+
+
+@pytest.mark.parametrize(
+    ("equation", "process", "verdict"),
+    [
+        ("He@metastable + He@excited -> He2+ + e", "associative_ionization", "pass"),
+        ("H- + H -> H2 + e", "associative_ionization", "fail"),
+        ("H- + H -> H2 + e", "associative_detachment", "pass"),
+        ("0.5 N2 + 1.5 O2 -> NO3+ + e", "associative_ionization", "fail"),
+    ],
+)
+def test_associative_ionization_has_its_own_collision_pattern(equation, process, verdict) -> None:
+    request = RequestedReaction(equation, process)
+    reaction = request.candidate
+    state_set = CandidateSet({state.id: state for state in request.states})
+    inventory = conservation(reaction.reactants, reaction.products, state_set.states)
+    assert inventory.elements_conserved
+    assert inventory.charge_conserved
+    assert assess_consistency(reaction, state_set).verdict == verdict
+
+
+@pytest.mark.parametrize(
+    ("reactants", "products", "process", "verdict"),
+    [
+        ((Term("Ar@ground"),), (Term("Ar@ground"),), "surface_recombination", "fail"),
+        ((Term("Ar@ground"),), (Term("Ar@ground"),), "surface_neutralization", "fail"),
+        ((Term("O@ground"),), (Term("O2@ground", 0.5),), "surface_recombination", "pass"),
+        (
+            (Term("F@ground"), Term("O2@ground")),
+            (Term("O2F@ground"),),
+            "surface_recombination",
+            "unknown",
+        ),
+    ],
+)
+def test_surface_process_is_limited_to_represented_gas_change(
+    reactants, products, process, verdict
+) -> None:
+    states = [
+        candidate_state(composition, 0)
+        for composition in ({"Ar": 1}, {"O": 1}, {"O": 2}, {"F": 1}, {"F": 1, "O": 2})
+    ]
+    state_set = CandidateSet({state.id: state for state in states})
+    reaction = combination_channel(process, reactants, products, "surface", surface="wall")
+    assert assess_consistency(reaction, state_set).verdict == verdict
 
 
 @pytest.mark.parametrize("coefficient", [True, "1", None, 0, -1, float("inf")])
@@ -187,15 +271,17 @@ def test_finite_vibration_relaxation_reuses_the_generic_signed_gap(direction: in
         channel_scope="energy_relation",
         energy_properties={
             "delta_e_eV": Property(
-                0.25, "eV", tier="reviewed", definition="products_minus_reactants"
+                0.25,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                review_scope=("delta_e_eV",),
             )
         },
     )
-    evaluation = evaluate(
-        state_set,
-        EvidenceCatalog(reaction_records=(spectrum,)),
-        Conditions(collision_energy_eV=0.5, collision_energy_frame="com"),
-    )
+    evidence = EvidenceCatalog(reaction_records=(spectrum,))
+    conditions = Conditions(collision_energy_eV=0.5, collision_energy_frame="com")
+    evaluation = evaluate(state_set, evidence, conditions)
     expected = "pass" if direction < 0 else "fail"
     assert evaluation.reaction_assessments[named.id]["consistency"].verdict == expected
     assert evaluation.reaction_assessments[generic.id]["consistency"].verdict == "pass"
@@ -203,6 +289,19 @@ def test_finite_vibration_relaxation_reuses_the_generic_signed_gap(direction: in
         calculated = evaluation.thermochemical_calculations[reaction.id]
         assert calculated["level_gap_1_eV"].value == direction * 0.25
         assert evaluation.reaction_assessments[reaction.id]["energy"].verdict == "pass"
+
+    without_budget = evaluate(state_set, evidence, conditions, layers=())
+    claims = without_budget.reaction_assessments[named.id]
+    assert claims["consistency"] == evaluation.reaction_assessments[named.id]["consistency"]
+    assert set(claims) == {"consistency", "conservation"}
+    gap = without_budget.thermochemical_calculations[named.id]["level_gap_1_eV"]
+    assert gap.value == direction * 0.25
+    assert gap.dependencies == (DataRequest(named.id, "state_energy_difference_eV"),)
+    assert set(without_budget.thermochemical_calculations[named.id]) == {
+        "level_gap_1_eV",
+        "state_energy_difference_eV",
+    }
+    assert not without_budget.thermochemical_calculations[generic.id]
 
 
 def combination_channel(

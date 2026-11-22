@@ -40,19 +40,19 @@ def test_mutating_exposed_reaction_and_datasets_does_not_change_the_snapshot() -
         "elastic",
         1,
     )
-    dataset = NumericDataset("table", "rate_coefficient", "constant", params={"value": 2})
+    dataset = NumericDataset("table", "rate_coefficient", "constant", parameters={"value": 2})
     record = ReactionRecord("elastic", reaction.equation_key, "electron", "elastic", (target,))
     offered = {reaction.id: (dataset,)}
     catalog = EvidenceCatalog(reaction_records=(record,), overlay_datasets=offered)
     offered.clear()
-    dataset.params["value"] = 9
+    dataset.parameters["value"] = 9
     catalog.reaction_records[0].states[0].composition.clear()
     catalog.overlay_datasets.clear()
     first = catalog.reaction(reaction)
-    first.overlay_datasets[0].params["value"] = 11
+    first.overlay_datasets[0].parameters["value"] = 11
     first.records[0].states[0].composition.clear()
     second = catalog.reaction(reaction)
-    assert second.overlay_datasets[0].params["value"] == 2
+    assert second.overlay_datasets[0].parameters["value"] == 2
     assert second.records[0].states[0].composition == {"Ar": 1}
 
 

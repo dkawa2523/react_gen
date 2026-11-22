@@ -13,8 +13,9 @@ from PIL import Image
 
 from reactgen.case import Case, Conditions, Limits, RequestedReaction
 from reactgen.chemistry import candidate_state
+from reactgen.cli import main
 from reactgen.evidence import EvidenceCatalog
-from reactgen.export import csv_views, document, validate
+from reactgen.export import csv_views, document, validate, write
 from reactgen.model import ReactionCandidate, Term
 from reactgen.pathway import (
     LATER_PRODUCER_CONTEXT,
@@ -25,12 +26,12 @@ from reactgen.pathway import (
     reaction_reachability,
     saved_pathway,
     saved_reachability,
-    validate_saved_pathway_graph,
 )
 from reactgen.pathway_view import _pathway_layout, pathway_png
 from reactgen.pipeline import analyze
 from reactgen.records import Property, ReactionRecord, StateRecord
 from reactgen.views import view
+from reactgen.yamlio import load
 
 
 def _state(state_id: str, *, feed: bool = False) -> dict:
@@ -75,6 +76,69 @@ def _reaction(
             )
         },
     }
+
+
+def test_targeted_needs_filters_after_building_paths(tmp_path, capsys):
+    precursor = RequestedReaction("e + Ar -> Ar+ + 2 e", "ionization")
+    terminal = RequestedReaction("e + Ar+ -> Ar^2+ + 2 e", "ionization")
+    unrelated = RequestedReaction("e + Ne -> Ne+ + 2 e", "ionization")
+    ar = candidate_state({"Ar": 1}, 0)
+    record = StateRecord(
+        ar.id,
+        ar,
+        properties={
+            "ionization_energy_eV": Property(
+                15.76, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)
+            )
+        },
+    )
+    input_yaml = tmp_path / "case.yaml"
+    input_yaml.write_text(
+        """gases: [Ar, Ne]
+supplies: [e]
+conditions:
+  collision_pairs:
+    - {projectile_state: e, target_state: Ar, collision_energy_eV: 20, collision_energy_frame: com}
+    - {projectile_state: e, target_state: Ar+, collision_energy_eV: 30, collision_energy_frame: com}
+    - {projectile_state: e, target_state: Ne, collision_energy_eV: 25, collision_energy_frame: com}
+limits: {max_atoms: 1, max_depth: 2}
+screening: {processes: ['electron:ionization']}
+reactions:
+    - {equation: 'e + Ar -> Ar+ + 2 e', process: ionization}
+    - {equation: 'e + Ar+ -> Ar^2+ + 2 e', process: ionization}
+    - {equation: 'e + Ne -> Ne+ + 2 e', process: ionization}
+""",
+        encoding="utf-8",
+    )
+    directory = tmp_path / "result"
+    saved = write(directory, analyze(Case.load(input_yaml), EvidenceCatalog((record,))))
+    results = {reaction["id"]: reaction["assessments"]["energy"] for reaction in saved["reactions"]}
+    assert results[precursor.candidate.id]["verdict"] == "pass"
+    assert results[terminal.candidate.id]["verdict"] == "unknown"
+    assert results[unrelated.candidate.id]["verdict"] == "unknown"
+    assert (
+        main(
+            [
+                "needs",
+                str(directory),
+                "--target",
+                "Ar^2+@ground",
+                "--require",
+                "energy=unknown",
+                "--detail",
+            ]
+        )
+        == 0
+    )
+    scoped = load(capsys.readouterr().out)
+    assert scoped["selection_scope"]["target_pathway"] == {
+        "state": "Ar^2+@ground",
+        "reachable": True,
+        "minimum_support_reactions": 2,
+    }
+    assert scoped["selection_scope"]["reactions"] == 1
+    assert any(row["id"] == terminal.candidate.id for row in scoped["details"])
+    assert not any(row["id"] == unrelated.candidate.id for row in scoped["details"])
 
 
 def test_pathway_uses_all_reactants_and_minimum_steps_not_generation_depth() -> None:
@@ -247,67 +311,6 @@ def test_pathway_does_not_assume_electron_supply() -> None:
     assert terminal_electron[0].count == 1
 
 
-def test_pathway_applies_only_named_rejections_before_minimum_depth() -> None:
-    states = [_state("A", feed=True), _state("B"), _state("C")]
-    direct = _reaction("direct", ("A",), ("C",), depth=0)
-    first = _reaction("first", ("A",), ("B",), depth=0)
-    second = _reaction("second", ("B",), ("C",), depth=0)
-    direct["assessments"]["energy"] = {
-        "verdict": "fail",
-        "proposition": "collision_energy_necessary_condition",
-        "scope": "the saved state and collision-energy model",
-    }
-    # Unrelated verdicts and undecided checks do not reject a candidate edge.
-    first["assessments"]["thermochemistry"]["verdict"] = "fail"
-    first["assessments"]["consistency"].update(
-        verdict="unknown", proposition="equation_consistency"
-    )
-    second["assessments"]["kinetics"]["verdict"] = "fail"
-    second["assessments"]["energy"] = {
-        "verdict": "unknown",
-        "proposition": "collision_energy_necessary_condition",
-    }
-    reactions = [second, direct, first]
-    analysis = analyze_pathways(states, reactions)
-    raw = saved_pathway(reactions, analysis, target="C", mode="candidate")
-    conditioned = saved_pathway(reactions, analysis, target="C")
-    assert raw.reaction_ids == ("direct",)
-    assert raw.related_reactions == {"second": LATER_PRODUCER_CONTEXT}
-    assert conditioned.reaction_ids == ("first", "second")
-    assert analysis["conditioned"]["state_layers"]["C"] == 2
-    assert analysis["conditioned"]["excluded"]["direct"] == [
-        {"assessment": "energy", "proposition": "collision_energy_necessary_condition"}
-    ]
-    assert "second" in analysis["conditioned"]["unresolved"]
-    assert {"assessment": "consistency", "proposition": "equation_consistency"} in analysis[
-        "conditioned"
-    ]["unresolved"]["first"]
-    second["assessments"]["energy"]["verdict"] = "not_applicable"
-    outside_pair = analyze_pathways(states, reactions)
-    assert saved_pathway(reactions, outside_pair, target="C").reaction_ids == (
-        "first",
-        "second",
-    )
-    assert {
-        "assessment": "energy",
-        "proposition": "collision_energy_necessary_condition",
-        "condition": "energy_condition_not_applied",
-    } in outside_pair["conditioned"]["unresolved"]["second"]
-
-    first["assessments"]["consistency"]["verdict"] = "fail"
-    current = analyze_pathways(states, reactions)
-    historical = analyze_pathways(states, reactions, format_version=7)
-    assert "first" in current["candidate"]["reaction_layers"]
-    assert "C" not in current["conditioned"]["state_layers"]
-    assert current["conditioned"]["excluded"]["first"] == [
-        {"assessment": "consistency", "proposition": "equation_consistency"}
-    ]
-    assert historical["conditioned"]["state_layers"]["C"] == 2
-    validate_saved_pathway_graph(states, reactions, historical, format_version=7)
-    with pytest.raises(ValueError, match="edge set and supply: conditioned"):
-        validate_saved_pathway_graph(states, reactions, historical)
-
-
 def test_minimum_producer_alternative_is_distinct_from_target_feedback() -> None:
     states = [_state("A", feed=True), _state("B", feed=True), _state("X"), _state("Y"), _state("T")]
     reactions = [
@@ -415,22 +418,30 @@ def test_png_surfaces_coproduct_state_claim_separately_from_edge_checks() -> Non
         reaction["assessments"][name] = {"verdict": "pass", "proposition": proposition}
     reactions = [reaction]
     result = analyze_pathways(states, reactions)
-    assert saved_pathway(reactions, result, target="T").state_ids == ("A", "T")
+    refuted_coproduct = {
+        "state": "Y",
+        "assessment": "state",
+        "proposition": "state_existence_support",
+    }
+    assert result["conditioned"]["excluded"]["direct"] == [refuted_coproduct]
+    assert not saved_pathway(reactions, result, target="T").state_ids
+    assert saved_pathway(reactions, result, target="T", mode="candidate").state_ids == ("A", "T")
     rendered = pathway_png(
         case_name="test",
-        view_label="conditioned",
+        view_label="candidate",
         states=states,
         state_names={state["id"]: state["id"] for state in states},
         reactions=reactions,
         pathways=result,
         target="T",
+        mode="candidate",
     )
     with Image.open(BytesIO(rendered)) as image:
         query = json.loads(image.info["reactgen.pathway_query"])
     assert not query["unresolved"]
     assert query["unconfirmed_states"] == {"Y": ["composition_hypothesis_not_identified_state"]}
     assert query["state_claims"] == {
-        "fail": [{"state": "Y", "assessment": "state", "proposition": "state_existence_support"}],
+        "fail": [refuted_coproduct],
         "unknown": [
             {
                 "state": "Y",
@@ -557,31 +568,6 @@ def test_checked_query_finds_longer_support_than_an_unchecked_shortcut() -> None
     assert path.reaction_ids == ("step_one", "step_two")
 
 
-def test_checked_supply_requires_evidence_for_an_opaque_structure() -> None:
-    collider = candidate_state({"C": 1, "F": 4}, 0, structure="local:unknown")
-    case = Case("opaque", ("Ar",), supplies=(collider.id,), limits=Limits(max_depth=1))
-    proof = StateRecord(
-        "reviewed exact identity",
-        collider,
-        existence="confirmed",
-        existence_source="fixture",
-        tier="reviewed",
-        review_scope=("state_existence",),
-    )
-    for records in ((), (proof,)):
-        saved = document(analyze(case, EvidenceCatalog(state_records=records)))
-        validate(saved)
-        pathways = saved["pathways"]
-        checked = checked_pathway_query(saved["states"], saved["reactions"], pathways)["checked"]
-        assert (collider.id in checked["state_layers"]) == bool(records)
-        assert pathways["unconfirmed_states"].get(collider.id) == (
-            None if records else ["structure_unverified"]
-        )
-        if not records:
-            old = analyze_pathways(saved["states"], saved["reactions"], format_version=8)
-            validate_saved_pathway_graph(saved["states"], saved["reactions"], old, format_version=8)
-
-
 @pytest.mark.parametrize(
     "refutation", [None, "state_existence_support", "ground_anion_electron_binding"]
 )
@@ -610,7 +596,13 @@ def test_checked_query_uses_saved_claims_for_an_unchanged_collider(
         (parent, fragment),
         channel_scope="energy_relation",
         energy_properties={
-            "delta_e_eV": Property(2, "eV", tier="reviewed", definition="products_minus_reactants")
+            "delta_e_eV": Property(
+                2,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                review_scope=("delta_e_eV",),
+            )
         },
     )
     records = []
@@ -631,7 +623,13 @@ def test_checked_query_uses_saved_claims_for_an_unchanged_collider(
                 "synthetic independent binding claim",
                 candidate_state({"Ar": 1}, 0),
                 properties={
-                    "electron_affinity_eV": Property(-1, "eV", tier="reviewed", definition="atomic")
+                    "electron_affinity_eV": Property(
+                        -1,
+                        "eV",
+                        tier="reviewed",
+                        definition="atomic",
+                        review_scope=("electron_affinity_eV",),
+                    )
                 },
             )
         )
@@ -654,8 +652,8 @@ def test_checked_query_uses_saved_claims_for_an_unchanged_collider(
     reaction_id = reaction["id"]
     assert reaction["assessments"]["conservation"]["verdict"] == "pass"
     assert reaction["assessments"]["energy"]["verdict"] == "pass"
-    for mode in ("candidate", "conditioned"):
-        assert reaction_id in saved["pathways"][mode]["producer_ids"][fragment.id]
+    assert reaction_id in saved["pathways"]["candidate"]["producer_ids"][fragment.id]
+    conditioned = saved["pathways"]["conditioned"]
     checked = checked_pathway_query(saved["states"], saved["reactions"], saved["pathways"])[
         "checked"
     ]
@@ -666,6 +664,7 @@ def test_checked_query_uses_saved_claims_for_an_unchanged_collider(
     assert "checked" not in saved["pathways"]
     assert fragment.id in checked["state_layers"]  # The unaffected F2 collider branch remains.
     if refutation is None:
+        assert reaction_id in conditioned["producer_ids"][fragment.id]
         assert claim["verdict"] == "unknown"
         assert reaction_id in checked["producer_ids"][fragment.id]
         assert ref in checked["unresolved"][reaction_id]
@@ -673,6 +672,9 @@ def test_checked_query_uses_saved_claims_for_an_unchanged_collider(
     else:
         assert claim["proposition"] == refutation
         assert claim["verdict"] == "fail"
+        assert reaction_id not in conditioned["producer_ids"][fragment.id]
+        assert conditioned["excluded"][reaction_id] == [ref]
+        assert conditioned["excluded_seeds"][collider.id] == [ref]
         assert reaction_id not in checked["producer_ids"][fragment.id]
         assert checked["excluded"][reaction_id] == [ref]
         assert collider.id not in checked["state_layers"]
@@ -846,7 +848,8 @@ def test_pathway_views_surface_all_limits_and_unexpanded_requested_branch(tmp_pa
     target = "Ar^2+@ground"
     image_path = view(saved, tmp_path, "pathway", target=target)
     with Image.open(image_path) as image:
-        assert "max_reactions=2, max_depth=1" in image.info["reactgen.exploration_status"]
+        assert "max_reactions=2" in image.info["reactgen.exploration_status"]
+        assert generation["limits"]["max_depth"] == 1
         query = json.loads(image.info["reactgen.pathway_query"])
         assert requested in query["reaction_ids"]
         assert query["skipped_requested_expansions"] == {requested: skipped}
@@ -872,3 +875,88 @@ def test_view_options_must_reference_existing_states_and_affect_the_view(tmp_pat
         view(saved, tmp_path, "pathway", via="missing")
     with pytest.raises(ValueError, match="unknown saved producer reaction"):
         view(saved, tmp_path, "network", target="Ar@ground", via="missing")
+
+
+def test_pathway_applies_only_named_rejections_before_minimum_depth() -> None:
+    states = [_state("A", feed=True), _state("B"), _state("C")]
+    direct = _reaction("direct", ("A",), ("C",), depth=0)
+    first = _reaction("first", ("A",), ("B",), depth=0)
+    second = _reaction("second", ("B",), ("C",), depth=0)
+    direct["assessments"]["energy"] = {
+        "verdict": "fail",
+        "proposition": "collision_energy_necessary_condition",
+        "scope": "the saved state and collision-energy model",
+    }
+    # Unrelated verdicts and undecided checks do not reject a candidate edge.
+    first["assessments"]["thermochemistry"]["verdict"] = "fail"
+    first["assessments"]["consistency"].update(
+        verdict="unknown", proposition="equation_consistency"
+    )
+    second["assessments"]["kinetics"]["verdict"] = "fail"
+    second["assessments"]["energy"] = {
+        "verdict": "unknown",
+        "proposition": "collision_energy_necessary_condition",
+    }
+    reactions = [second, direct, first]
+    analysis = analyze_pathways(states, reactions)
+    raw = saved_pathway(reactions, analysis, target="C", mode="candidate")
+    conditioned = saved_pathway(reactions, analysis, target="C")
+    assert raw.reaction_ids == ("direct",)
+    assert raw.related_reactions == {"second": LATER_PRODUCER_CONTEXT}
+    assert conditioned.reaction_ids == ("first", "second")
+    assert analysis["conditioned"]["state_layers"]["C"] == 2
+    assert analysis["conditioned"]["excluded"]["direct"] == [
+        {"assessment": "energy", "proposition": "collision_energy_necessary_condition"}
+    ]
+    assert "second" in analysis["conditioned"]["unresolved"]
+    assert {"assessment": "consistency", "proposition": "equation_consistency"} in analysis[
+        "conditioned"
+    ]["unresolved"]["first"]
+    second["assessments"]["energy"]["verdict"] = "not_applicable"
+    outside_pair = analyze_pathways(states, reactions)
+    assert saved_pathway(reactions, outside_pair, target="C").reaction_ids == (
+        "first",
+        "second",
+    )
+    assert {
+        "assessment": "energy",
+        "proposition": "collision_energy_necessary_condition",
+        "condition": "energy_condition_not_applied",
+    } in outside_pair["conditioned"]["unresolved"]["second"]
+
+    first["assessments"]["consistency"]["verdict"] = "fail"
+    current = analyze_pathways(states, reactions)
+    assert "first" in current["candidate"]["reaction_layers"]
+    assert "C" not in current["conditioned"]["state_layers"]
+    assert current["conditioned"]["excluded"]["first"] == [
+        {"assessment": "consistency", "proposition": "equation_consistency"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("structure", "can_identify"),
+    [("local:unknown", False), ("source:fixture:CF4", True)],
+)
+def test_checked_supply_requires_evidence_for_an_opaque_structure(
+    structure: str, can_identify: bool
+) -> None:
+    collider = candidate_state({"C": 1, "F": 4}, 0, structure=structure)
+    case = Case("opaque", ("Ar",), supplies=(collider.id,), limits=Limits(max_depth=1))
+    proof = StateRecord(
+        "reviewed exact identity",
+        collider,
+        existence="confirmed",
+        existence_source="fixture",
+        tier="reviewed",
+        review_scope=("state_existence",),
+    )
+    for records in ((), (proof,)):
+        saved = document(analyze(case, EvidenceCatalog(state_records=records)))
+        validate(saved)
+        pathways = saved["pathways"]
+        checked = checked_pathway_query(saved["states"], saved["reactions"], pathways)["checked"]
+        identified = bool(records) and can_identify
+        assert (collider.id in checked["state_layers"]) is identified
+        assert pathways["unconfirmed_states"].get(collider.id) == (
+            None if identified else ["structure_unverified"]
+        )

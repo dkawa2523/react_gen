@@ -1,4 +1,4 @@
-"""Malformed scope input must not obtain unscoped legacy qualification."""
+"""Malformed or absent review scope cannot qualify a scientific claim."""
 
 import pytest
 
@@ -8,7 +8,6 @@ from reactgen.records import (
     NumericDataset,
     Property,
     ReactionRecord,
-    RegistryState,
     StateRecord,
     Thermo,
     normalized_dataset,
@@ -25,6 +24,7 @@ FIT = {
     "t_mid": 1000,
     "t_max": 2000,
     "tier": "reviewed",
+    "review_scope": ["thermochemical_model"],
 }
 
 
@@ -42,7 +42,6 @@ def _direct_constructors(raw):
             tier="reviewed",
             review_scope=raw,
         ),
-        lambda: RegistryState(review_scope=raw),
         lambda: StateRecord("state", state, tier="reviewed", review_scope=raw),
         lambda: NumericDataset(
             "number", "rate_coefficient", "constant", tier="reviewed", review_scope=raw
@@ -86,20 +85,24 @@ def test_direct_record_construction_cannot_bypass_scope_validation(raw) -> None:
 
 
 @pytest.mark.parametrize("raw", [None, [], ()])
-def test_empty_scope_preserves_the_explicit_legacy_qualification_boundary(raw) -> None:
+def test_empty_scope_does_not_qualify_a_scientific_claim(raw) -> None:
     assert review_scope({}) == ()
     assert review_scope({"review_scope": raw}) == ()
     for construct in _direct_constructors(raw):
         assert construct().review_scope == ()
+    prop, thermo, state, _, reaction = [construct() for construct in _direct_constructors(raw)]
+    assert not prop.reviewed_for("ionization_energy_eV")
+    assert not thermo.reviewed_for("thermochemical_model")
+    assert not state.reviewed
+    assert not reaction.reviewed_for("channel_assertion")
 
 
 def test_unknown_scope_names_are_retained_without_qualifying_existing_claims() -> None:
     scopes = ["future_quantity", "future_quantity"]
     records = [construct() for construct in _direct_constructors(scopes)]
     assert all(record.review_scope == ("future_quantity",) for record in records)
-    prop, thermo, _, state, numeric, reaction = records
+    prop, thermo, state, _, reaction = records
     assert not prop.reviewed_for("ionization_energy_eV")
     assert not thermo.reviewed_for("thermochemical_model")
     assert not state.reviewed
-    assert not numeric.reviewed
     assert not reaction.reviewed_for("channel_assertion")

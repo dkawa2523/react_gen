@@ -37,3 +37,6 @@ Thumbs.db
 /cases/*/outputs/**
 /cases/*/work/**
 /work/
+
+# Default configured run output
+/workflow_result/

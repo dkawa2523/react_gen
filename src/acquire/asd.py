@@ -25,15 +25,16 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from urllib.error import HTTPError, URLError
+from pathlib import Path
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 
-from reactgen.chemistry import state_id
-from reactgen.naming import ELEMENTS
+from acquire import http, snapshot, targets
+from acquire.results import Acquired, http_originals, source_issue
+from reactgen.chemistry import parse_state_id, state_id
+from reactgen.data_requests import DataRequest
+from reactgen.elements import ATOMIC_NUMBERS
 
 ENDPOINT = "https://physics.nist.gov/cgi-bin/ASD/energy1.pl"
-USER_AGENT = "reactgen/acquire"
 TIMEOUT_S = 40
 NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
@@ -52,6 +53,8 @@ class Levels:
     raw_response: str = ""
     query_url: str = ""
     notes: tuple[str, ...] = ()
+    attempt_status: str | None = None
+    response: http.Response | None = field(default=None, repr=False)
 
     @property
     def known(self) -> bool:
@@ -70,6 +73,7 @@ class Level:
     source_row: int | None = None
     source_record: dict[str, str] = field(default_factory=dict)
     autoionization_marked: bool = False
+    level_id: str | None = None
 
     @property
     def odd(self) -> bool:
@@ -85,15 +89,33 @@ def fetch(symbols: list[str]) -> list[Levels]:
 
 def _one(symbol: str) -> Levels:
     url = _query_url(symbol)
+    response = http.get(url, timeout_s=TIMEOUT_S)
+    if response.body is None:
+        return Levels(
+            symbol,
+            error=response.error or "no response body",
+            query_url=url,
+            attempt_status="not_found" if response.failure_kind == "not_found" else "failed",
+            response=response,
+        )
     try:
-        text = _request(symbol)
-    except (HTTPError, URLError, OSError, UnicodeError) as error:
-        return Levels(symbol, error=f"{type(error).__name__}: {str(error)[:120]}", query_url=url)
+        text = response.body.decode("utf-8")
+    except UnicodeError as error:
+        return Levels(
+            symbol, error=str(error), query_url=url, attempt_status="failed", response=response
+        )
     try:
         levels = _parse(text)
     except (ValueError, csv.Error) as error:
-        return Levels(symbol, error=str(error), raw_response=text, query_url=url)
-    return _summaries(symbol, levels, text, url)
+        return Levels(
+            symbol,
+            error=str(error),
+            raw_response=text,
+            query_url=url,
+            attempt_status="failed",
+            response=response,
+        )
+    return replace(_summaries(symbol, levels, text, url), response=response)
 
 
 def _summaries(symbol: str, levels: list[Level], text: str, url: str) -> Levels:
@@ -106,15 +128,27 @@ def _summaries(symbol: str, levels: list[Level], text: str, url: str) -> Levels:
     ]
     if reasons:
         # Removing an uncertain row does not prove the next row is the minimum.
-        return replace(original, error="absolute threshold summary withheld: " + "; ".join(reasons))
+        return replace(
+            original,
+            error="absolute threshold summary withheld: " + "; ".join(reasons),
+            attempt_status="identity_unresolved",
+        )
     if not represented or represented[0].energy_eV != 0.0:
-        return replace(original, error="no definite zero-energy ground level returned")
+        return replace(
+            original,
+            error="no definite zero-energy ground level returned",
+            attempt_status="identity_unresolved",
+        )
     ground = represented[0]
     if any(level.energy_eV == 0 and not level.same_term_as(ground) for level in represented):
-        return replace(original, error="ambiguous zero-energy ground term returned")
+        return replace(
+            original,
+            error="ambiguous zero-energy ground term returned",
+            attempt_status="identity_unresolved",
+        )
     excited = [level for level in represented[1:] if not level.same_term_as(ground)]
     if not excited:
-        return replace(original, error="ground term only")
+        return replace(original, error="ground term only", attempt_status="not_found")
     if any(level.j is None for level in represented):
         return replace(
             original,
@@ -149,6 +183,7 @@ def _query_url(symbol: str) -> str:
         "unc_out": "1",
         "j_out": "on",
         "biblio": "on",
+        "ids_out": "1",
         "temp": "",
         "submit": "Retrieve Data",
     }
@@ -181,12 +216,6 @@ def _roman_stage(stage: int) -> str:
     return "".join(parts)
 
 
-def _request(symbol: str) -> str:
-    request = Request(_query_url(symbol), headers={"User-Agent": USER_AGENT})  # noqa: S310 - fixed HTTPS endpoint
-    with urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310 - fixed HTTPS endpoint
-        return response.read().decode("utf-8")
-
-
 def _cell(value: str) -> str:
     """Read ASD's optional spreadsheet text wrapper without evaluating it."""
     value = value.strip()
@@ -210,7 +239,9 @@ def _columns(header: list[str]) -> dict[str, int]:
         raise ValueError(
             "unsupported ASD header: configuration, term, J and Level (eV) are required"
         )
-    required.update({name: names.index(name) for name in ("prefix", "suffix") if name in names})
+    required.update(
+        {name: names.index(name) for name in ("prefix", "suffix", "levelid") if name in names}
+    )
     return required
 
 
@@ -285,6 +316,7 @@ def _level(
         row_number,
         dict(zip(header, cells, strict=True)),
         energy_text.rstrip().endswith("a"),
+        (cells[columns["levelid"]] or None) if "levelid" in columns else None,
     )
 
 
@@ -412,6 +444,7 @@ PROPERTY = {
 def _source_level(level: Level) -> dict:
     return {
         "row": level.source_row,
+        "level_id": level.level_id,
         "declared": level.source_record,
         "configuration": level.configuration,
         "term": level.term,
@@ -427,18 +460,12 @@ def _source_level(level: Level) -> dict:
     }
 
 
-def resolved_records(item: Levels, citation: str, maximum_eV: float) -> list[dict]:
-    """Stage specific gaps with an explicit ground zero and a unique ASD level name.
-
-    An unavailable row can prevent an assertion about the lowest level without
-    invalidating an independently identified absolute gap elsewhere in the table.
-    Only levels below the first reported ionization limit enter this bounded set.
-    """
+def _bound_reference(item: Levels) -> tuple[Level, Level] | None:
     element, charge = _spectrum(item.symbol)
     # The ASD default hydrogen query is explicitly 1H. It cannot define a
     # level of the engine's isotope-unspecified H state.
-    if element == "H" or element not in ELEMENTS:
-        return []
+    if element == "H" or element not in ATOMIC_NUMBERS:
+        return None
     levels = [level for level in item.levels if level.term.casefold() != "limit"]
     zero = [level for level in levels if level.energy_eV == 0]
     if (
@@ -447,67 +474,154 @@ def resolved_records(item: Levels, citation: str, maximum_eV: float) -> list[dic
         or zero[0].j is None
         or zero[0].autoionization_marked
     ):
-        return []
+        return None
     limits = _ordered([level for level in item.levels if level.term.casefold() == "limit"])
     if not limits:
-        return []
+        return None
     limit = limits[0]
     limit_eV = limit.energy_eV
     if limit.withheld_reason or limit_eV is None:
-        return []
+        return None
     # The TSV has no separate spectrum column. Its principal limit names
     # the next spectrum, independently of the requested URL.
     if limit.configuration.split()[:2] != [element, _roman_stage(charge + 2)]:
-        return []
-    labels = [f"ASD {level.configuration} | {level.term} | J={level.j}" for level in levels]
-    counts = Counter(labels)
-    ground = state_id({element: 1}, charge)
+        return None
+    return zero[0], limit
+
+
+def _absolute_bound_level(level: Level, limit: Level) -> bool:
+    return (
+        level.term.casefold() != "limit"
+        and level.energy_eV is not None
+        and limit.energy_eV is not None
+        and 0 < level.energy_eV < limit.energy_eV
+        and level.j is not None
+        and not level.withheld_reason
+        and not level.autoionization_marked
+    )
+
+
+def _level_context(item: Levels, citation: str, reference: tuple[Level, Level]) -> dict:
+    element, charge = _spectrum(item.symbol)
+    ground, limit = reference
     source = {
         "provider": "nist_asd",
         "collection": "SRD78",
         "citation": citation,
         "url": item.query_url,
     }
-    digest = hashlib.sha256(item.raw_response.encode("utf-8")).hexdigest()
+    return {
+        "phase": "gas",
+        "property": "excitation_energy_eV",
+        "unit": "eV",
+        "definition": "level_energy_above_ground",
+        "related_state": state_id({element: 1}, charge),
+        "status": "imported",
+        "source": source,
+        "source_declaration": {
+            "spectrum": item.symbol,
+            "ground": _source_level(ground),
+            "ionization_limit": _source_level(limit),
+            "response_sha256": hashlib.sha256(item.raw_response.encode("utf-8")).hexdigest(),
+        },
+    }
+
+
+def _level_record(level: Level, target: str, context: dict) -> dict:
+    record = context | {
+        "species": target,
+        "value": level.energy_eV,
+        "configuration": level.configuration,
+        "term": level.term,
+        "J": str(level.j),
+        "source_declaration": context["source_declaration"] | {"level": _source_level(level)},
+    }
+    if level.uncertainty_eV is not None:
+        record["uncertainty"] = {"absolute": level.uncertainty_eV, "unit": "eV"}
+    if level.energy_origin == "calculated":
+        record["method"] = "calculated"
+    return record
+
+
+def resolved_records(item: Levels, citation: str, maximum_eV: float) -> list[dict]:
+    """Stage bound gaps with unique generated configuration, term and J names."""
+    reference = _bound_reference(item)
+    if reference is None:
+        return []
+    element, charge = _spectrum(item.symbol)
+    context = _level_context(item, citation, reference)
+    named = [
+        (level, f"ASD {level.configuration} | {level.term} | J={level.j}")
+        for level in item.levels
+        if level.term.casefold() != "limit"
+    ]
+    counts = Counter(label for _, label in named)
+    return [
+        _level_record(
+            level,
+            state_id({element: 1}, charge, "electronic", label, resolution="resolved"),
+            context,
+        )
+        for level, label in named
+        if _absolute_bound_level(level, reference[1])
+        and level.energy_eV is not None
+        and level.energy_eV <= maximum_eV
+        and counts[label] == 1
+    ]
+
+
+def assigned_records(
+    found: list[Levels], assignments: list[list[str]], citation: str
+) -> tuple[list[dict], dict[str, tuple[str, str]]]:
+    """Bind declared levels and retain acquisition failures per assigned target."""
+    spectra = {_spectrum(item.symbol): item for item in found}
+    targets: set[str] = set()
+    selected: set[tuple[str, str]] = set()
     out = []
-    for level, label in zip(levels, labels, strict=True):
-        energy = level.energy_eV
+    failures = {}
+    for written, native_id in assignments:
+        target = parse_state_id(written)
         if (
-            energy is None
-            or not 0 < energy <= maximum_eV
-            or energy >= limit_eV
-            or level.j is None
-            or level.withheld_reason
-            or level.autoionization_marked
-            or counts[label] != 1
+            target is None
+            or target.phase != "gas"
+            or target.structure is not None
+            or sum(target.composition.values()) != 1
+            or target.state.resolution != "resolved"
+            or target.state.manifold != "electronic"
+            or target.state.kind == "resonant"
+            or not target.state.label
         ):
+            raise ValueError(f"{written!r}: select an exact resolved gas atomic electronic state")
+        item = spectra.get((next(iter(target.composition)), target.charge))
+        if item is None:
+            raise ValueError(f"{written!r}: no requested ASD spectrum matches the target")
+        key = item.symbol, native_id
+        if target.id in targets or key in selected:
+            raise ValueError(f"{written!r}: target and ASD row may each be assigned once")
+        targets.add(target.id)
+        selected.add(key)
+        if not item.levels and item.error:
+            failures[target.id] = (item.attempt_status or "failed", item.error)
             continue
-        record = {
-            "species": state_id({element: 1}, charge, "electronic", label, resolution="resolved"),
-            "phase": "gas",
-            "property": "excitation_energy_eV",
-            "value": energy,
-            "unit": "eV",
-            "related_state": ground,
-            "configuration": level.configuration,
-            "term": level.term,
-            "J": str(level.j),
-            "status": "imported",
-            "source": source,
-            "source_declaration": {
-                "spectrum": item.symbol,
-                "level": _source_level(level),
-                "ground": _source_level(zero[0]),
-                "ionization_limit": _source_level(limit),
-                "response_sha256": digest,
-            },
-        }
-        if level.uncertainty_eV is not None:
-            record["uncertainty"] = {"absolute": level.uncertainty_eV, "unit": "eV"}
-        if level.energy_origin == "calculated":
-            record["method"] = "calculated"
+        rows = [level for level in item.levels if level.level_id == native_id]
+        if len(rows) != 1:
+            raise ValueError(
+                f"{item.symbol} ASD level ID {native_id!r} did not match exactly one row"
+            )
+        reference = _bound_reference(item)
+        if reference is None:
+            raise ValueError(f"{item.symbol}: no definite same-spectrum ground and principal limit")
+        level = rows[0]
+        if not _absolute_bound_level(level, reference[1]):
+            raise ValueError(
+                f"{item.symbol} ASD level ID {native_id!r} is not a definite bound level"
+            )
+        record = _level_record(level, target.id, _level_context(item, citation, reference))
+        record["candidate_scope"] = "reference_only"
+        record["review_scope"] = ["excitation_energy_eV"]
+        record["source_declaration"]["assigned_state"] = target.id
         out.append(record)
-    return out
+    return out, failures
 
 
 def records(found: list[Levels], citation: str) -> list[dict]:
@@ -557,3 +671,57 @@ def records(found: list[Levels], citation: str) -> list[dict]:
             records_for_atom[0]["review_notes"] = list(item.notes)
         out.extend(records_for_atom)
     return out
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    symbols, data = targets.atomic_inputs("asd", inputs, requests)
+    citation = inputs.get("citation", "NIST Atomic Spectra Database, energy levels")
+    data.source = {"provider": "nist_asd", "source_type": "nist_asd", "citation": citation}
+    maximum = inputs.get("resolved_below")
+    if maximum is not None and inputs.get("assign"):
+        raise ValueError("ASD assign and resolved_below are mutually exclusive")
+    if maximum is not None and (
+        isinstance(maximum, bool)
+        or not isinstance(maximum, int | float)
+        or not math.isfinite(maximum)
+        or maximum <= 0
+    ):
+        raise ValueError("ASD resolved level upper bound must be finite and positive")
+    found_levels = fetch(symbols)
+    if inputs.get("assign"):
+        data.records, failures = assigned_records(found_levels, inputs["assign"], citation)
+        data.failures.update(((target, None), issue) for target, issue in failures.items())
+        spectra = {r["source_declaration"]["spectrum"] for r in data.records}
+        pages = {
+            item.symbol: snapshot.raw_input(f"{item.symbol}.tsv", item.raw_response.encode())
+            for item in found_levels
+            if item.symbol in spectra
+        }
+        for record in data.records:
+            declaration = record["source_declaration"]
+            declaration["response_path"] = pages[declaration["spectrum"]][1]["raw_path"]
+        data.pages = tuple(pages.values())
+        data.targets = [r["species"] for r in data.records] + list(failures)
+    else:
+        data.records = records(found_levels, citation)
+        for item in found_levels:
+            if maximum is not None:
+                data.records.extend(resolved_records(item, citation, maximum))
+            if item.error:
+                data.failures[item.symbol, None] = source_issue(item)
+            data.messages.append(
+                f"{item.symbol}: ground E1 candidate {item.ground_e1_candidate_eV}"
+            )
+        data.messages.append(
+            "E1 candidates use returned parity/J constraints; no transition strength or lifetime"
+        )
+    responses = tuple(item.response for item in found_levels if item.response is not None)
+    originals, attempts = http_originals(responses, "nist_asd")
+    data.pages = (*data.pages, *originals)
+    if attempts:
+        data.source["acquisition"] = {"http_attempts": attempts}
+    return data
+
+
+INPUT_FIELDS = frozenset(["assign", "citation", "queries", "resolved_below", "species", "symbols"])
+FILE_FIELDS = frozenset(["species"])

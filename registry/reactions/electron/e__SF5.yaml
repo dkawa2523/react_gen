@@ -14,8 +14,25 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 5.0
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R6
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 5.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -32,8 +49,25 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 15.0
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R20
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 15.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -48,14 +82,19 @@ channels:
   - species: SF5+
     n: 1
   status: literature_supported
-  threshold_eV: 9.6
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Ali, Irikura, and Kim, IJMS 201 (2000); NIST SF5 ionization energy
-      status: needs_import
-      note: Import the calculated/evaluated SF5 ionization curve before rate calculation.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: literature_supported
+      unit: eV
+      value: 9.6
+      evidence_tier: curated
+  notes:
+  - 'SF5 ionization reference: Ali, Irikura, and Kim, IJMS 201 (2000); NIST SF5 ionization
+    energy.'
 - id: e_SF5_dissociative_attachment_Fm_SF4
   type: dissociative_attachment
   products:
@@ -64,12 +103,10 @@ channels:
   - species: SF4
     n: 1
   status: literature_supported
-  threshold_eV: 0.0
   data:
     datasets:
     - id: ds_e_SF5_dissociative_attachment_rate_300K
       kind: rate_coefficient
-      representation: constant
       independent_variable: electron_temperature
       dependent_variable: rate_coefficient
       unit: m3/s
@@ -82,24 +119,37 @@ channels:
         minimum: 300.0
         maximum: 300.0
         unit: K
-        conditions:
+        unresolved_conditions:
           electron_regime: thermal
-          derivation: secondary-reaction kinetic analysis
       source:
         source_type: literature
         source_id: doi:10.1063/1.3520150
         citation: N. S. Shuman et al., Journal of Chemical Physics 133, 234304 (2010).
         url: https://doi.org/10.1063/1.3520150
       status: literature_supported
-      preferred: true
       notes:
       - Product-resolved dissociative attachment derived from the measured secondary
         kinetics.
       - Use only for thermal electrons near 300 K; this point rate does not replace
         an energy-dependent cross section.
+      form: constant
+      review_scope:
+      - rate_coefficient
+      source_declaration:
+        derivation: secondary-reaction kinetic analysis
   notes:
   - 'Classification corrected from attachment: electron capture produces dissociation
     fragments; parent-anion binding is not this channel''s condition.'
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
 metadata:
   status: literature_supported
   notes:

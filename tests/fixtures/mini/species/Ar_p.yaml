@@ -1,6 +1,29 @@
 phase: gas
 id: Ar+
-composition: {Ar: 1}
+composition:
+  Ar: 1
 charge: 1
-classes: [positive_ion, atom]
-metadata: {status: curated}
+classes:
+- positive_ion
+- atom
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties: {}
+  provenance:
+    source_id: registry:Ar+
+  review_scope: []
+  source:
+    source_id: registry:Ar+
+  source_declaration: {}
+  species: Ar+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: curated
+  record_id: local-state:009e850e81a04e8e5f6a
+state: {}

@@ -15,16 +15,23 @@ from math import isfinite
 from pathlib import Path
 from typing import cast
 
+from reactgen.balance import mass_declaration_matches, mass_inventory
+from reactgen.chemistry import parse_state_id
 from reactgen.evidence import registry_state_candidate
+from reactgen.model import StateCandidate
 from reactgen.records import (
     Property,
     Species,
     energy_declarations_agree,
+    excitation_endpoint_issue,
     normalized_dataset,
     property_has_point_qualifier,
     relocated_asset_payload,
+    scientific_record_id,
 )
 from reactgen.registry import Registry
+from reactgen.structure import physical_state_id
+from reactgen.thermo import complete_formation_reference
 from reactgen.units import energy_eV as energy_in_eV
 
 ELECTRON_MASS_AMU = 0.000548579909
@@ -35,7 +42,10 @@ def _atomic_mass_inputs(registry: Registry) -> dict[str, list[tuple[str, Propert
     for species in registry.species.values():
         if species.charge or len(species.composition) != 1:
             continue
-        ((element, count),) = species.composition.items()
+        inventory = mass_inventory(species)
+        if not inventory or len(inventory) != 1:
+            continue
+        ((element, count),) = inventory.items()
         if count == 1 and species.state.kind == "ground":
             offered.setdefault(element, []).extend(
                 (species.id, prop) for prop in _mass_properties(species)
@@ -69,7 +79,7 @@ def mass_of(composition: dict[str, int], charge: int, elements: dict[str, float]
         raise ValueError("mass calculation requires finite positive atomic point masses")
     total = sum(count * elements[element] for element, count in composition.items())
     mass = total - charge * ELECTRON_MASS_AMU
-    return round(mass, 6) if isfinite(mass) and mass > 0 else None
+    return mass if isfinite(mass) and mass > 0 else None
 
 
 def carried_from(parent: Species, excitation: Property | None) -> dict[str, Property]:
@@ -102,7 +112,7 @@ def carried_from(parent: Species, excitation: Property | None) -> dict[str, Prop
             },
         )
     formation = _zero_k_formation_properties(parent)
-    energy_eV = _excitation_value(excitation)
+    energy_eV = _excitation_value(excitation, registry_state_candidate(parent).id)
     if formation and excitation is not None and energy_eV is not None:
         prop = formation[0]
         enthalpy = cast(float, energy_in_eV(cast(float, prop.value), prop.unit))
@@ -110,7 +120,7 @@ def carried_from(parent: Species, excitation: Property | None) -> dict[str, Prop
         if not isfinite(value):
             return out
         out["enthalpy_formation_eV"] = Property(
-            value=round(value, 6),
+            value=value,
             unit="eV",
             source=f"{parent.id} 0 K enthalpy plus the reviewed {energy_eV:.4g} eV level energy",
             tier="derived",
@@ -121,6 +131,7 @@ def carried_from(parent: Species, excitation: Property | None) -> dict[str, Prop
             source_declaration={
                 "operation": "resolved_level_formation_offset",
                 "parent_species": parent.id,
+                "parent_state": registry_state_candidate(parent).id,
                 "parent_formation_enthalpy": asdict(prop),
                 "parent_formation_properties": [asdict(item) for item in formation],
                 "level_energy_eV": energy_eV,
@@ -134,13 +145,8 @@ def carried_from(parent: Species, excitation: Property | None) -> dict[str, Prop
 
 def _point_properties(species: Species, quantity: str) -> tuple[Property, ...]:
     """Select independent active declarations without upgrading their review."""
-    offered = []
-    if (species.state.status or species.status) not in {"rejected", "conflicting"} and (
-        prop := species.properties.get(quantity)
-    ):
-        offered.append(prop)
     target = registry_state_candidate(species).key
-    offered.extend(
+    offered = tuple(
         record.properties[quantity]
         for record in species.records
         if record.candidate.key == target
@@ -167,7 +173,10 @@ def _mass_properties(species: Species) -> tuple[Property, ...]:
     return tuple(
         prop
         for prop in _point_properties(species, "mass_amu")
-        if prop.unit == "amu" and prop.value is not None and prop.value > 0
+        if prop.unit in {"amu", "Da", "u"}
+        and prop.value is not None
+        and prop.value > 0
+        and mass_declaration_matches(species, prop.source_declaration)
     )
 
 
@@ -178,8 +187,10 @@ def _zero_k_formation_properties(species: Species) -> tuple[Property, ...]:
         if prop.value is not None
         and energy_in_eV(prop.value, prop.unit) is not None
         and prop.formation_reference is not None
-        and prop.formation_reference.complete
         and prop.formation_reference.temperature_K == 0
+        and complete_formation_reference(
+            prop.formation_reference, species.charge, all_gas=species.phase == "gas"
+        )
     )
     pressures = {
         prop.formation_reference.standard_pressure_Pa
@@ -189,15 +200,22 @@ def _zero_k_formation_properties(species: Species) -> tuple[Property, ...]:
     return offered if len(pressures) == 1 and energy_declarations_agree(offered) else ()
 
 
-def _excitation_value(prop: Property | None) -> float | None:
+def _excitation_value(
+    prop: Property | None, ground_id: str, target: StateCandidate | None = None
+) -> float | None:
     if (
         prop is None
         or prop.value is None
         or not prop.reviewed_for("excitation_energy_eV")
         or not property_has_point_qualifier(prop)
         or not prop.known
+        or excitation_endpoint_issue(prop, target) is not None
     ):
         return None
+    if prop.related_state is not None:
+        related = parse_state_id(prop.related_state)
+        if related is None or physical_state_id(related.id) != physical_state_id(ground_id):
+            return None
     value = energy_in_eV(prop.value, prop.unit)
     return value if value is not None and isfinite(value) and value >= 0 else None
 
@@ -257,16 +275,20 @@ def overlay(registry: Registry) -> dict:
     for species in registry.species.values():
         if _declares_value(species, "mass_amu"):
             continue
-        mass = mass_of(species.composition, species.charge, elements)
+        inventory = mass_inventory(species)
+        if inventory is None:
+            continue
+        mass = mass_of(inventory, species.charge, elements)
         if mass is not None:
             prop = _derived_property(
                 "mass_amu",
                 mass,
                 "amu",
-                "sum of qualified nominal atomic masses, less the electron mass",
+                "sum of qualified atomic masses for the declared inventory, adjusted for charge",
                 {
                     "operation": "composition_mass_approximation",
                     "composition": dict(species.composition),
+                    "mass_inventory": inventory,
                     "charge": species.charge,
                     "electron_mass_amu": ELECTRON_MASS_AMU,
                     "atomic_mass_inputs": {
@@ -274,7 +296,7 @@ def overlay(registry: Registry) -> dict:
                             {"species": species_id, "property": asdict(point)}
                             for species_id, point in atomic_inputs[element]
                         ]
-                        for element in sorted(species.composition)
+                        for element in sorted(inventory)
                     },
                     "approximation": "chemical binding and excitation mass defects are neglected",
                     "uncertainty_propagation": "not evaluated; original declarations are retained",
@@ -285,48 +307,77 @@ def overlay(registry: Registry) -> dict:
             )
     for state_id, parent_id in parents(registry).items():
         state, parent = registry.species[state_id], registry.species[parent_id]
-        excitation = _resolved_excitation(state)
+        excitation = _resolved_excitation(state, registry_state_candidate(parent).id)
         for name, prop in carried_from(parent, excitation).items():
             if not _declares_value(state, name):
                 properties.setdefault(registry_state_candidate(state).id, {})[name] = asdict(prop)
-    return {"properties": properties}
+    records = {
+        target: [_derived_record(target, quantity, point) for quantity, point in values.items()]
+        for target, values in properties.items()
+    }
+    return {"state_records": records}
+
+
+def _derived_record(target: str, quantity: str, point: dict) -> dict:
+    state = parse_state_id(target)
+    if state is None:
+        raise ValueError(f"derived quantity has an invalid target: {target}")
+    declaration = {
+        "phase": state.phase,
+        "properties": {quantity: point},
+        "status": "derived",
+        "method": "calculated",
+        "candidate_scope": "reference_only",
+    }
+    declaration["record_id"] = scientific_record_id(
+        {"species": target, **declaration}, "derived-state"
+    )
+    return declaration
 
 
 def _declares_value(species: Species, quantity: str) -> bool:
     target = registry_state_candidate(species).key
-    return species.value(quantity) is not None or any(
-        record.properties[quantity].value is not None
-        for record in species.records
-        if record.candidate.key == target and quantity in record.properties
+    declarations = (
+        record.properties for record in species.records if record.candidate.key == target
+    )
+    return any(
+        prop.value is not None
+        and (quantity != "mass_amu" or mass_declaration_matches(species, prop.source_declaration))
+        for properties in declarations
+        if (prop := properties.get(quantity)) is not None
     )
 
 
-def _resolved_excitation(species: Species) -> Property | None:
+def _resolved_excitation(species: Species, ground_id: str) -> Property | None:
     if species.state.resolution != "resolved" or species.phase == "unknown":
         return None
+    target = registry_state_candidate(species)
     offered = tuple(
         prop
         for prop in _point_properties(species, "excitation_energy_eV")
-        if _excitation_value(prop) is not None
+        if _excitation_value(prop, ground_id, target) is not None
     )
     return offered[0] if offered and energy_declarations_agree(offered) else None
 
 
 def merged(acquired: dict, filled: dict) -> dict:
-    """Fill missing property entries in the acquired overlay."""
-    declarations = acquired.get("properties", {})
+    """Append derived quantities absent from the acquired independent records."""
+    declarations = acquired.get("state_records", {})
     if not isinstance(declarations, dict):
-        raise ValueError("overlay.properties must be a mapping")
+        raise ValueError("overlay.state_records must be a mapping")
     combined = {}
-    for state_id, properties in declarations.items():
-        if not isinstance(properties, dict):
-            raise ValueError(f"overlay.properties.{state_id} must be a mapping")
-        combined[state_id] = dict(properties)
-    for state_id, properties in filled["properties"].items():
-        existing = combined.setdefault(state_id, {})
-        for name, value in properties.items():
-            existing.setdefault(name, value)
-    return acquired | {"properties": combined}
+    for state_id, entries in declarations.items():
+        if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
+            raise ValueError(f"overlay.state_records.{state_id} must be a list of records")
+        combined[state_id] = list(entries)
+    for state_id, entries in filled["state_records"].items():
+        existing = combined.setdefault(state_id, [])
+        quantities = {quantity for entry in existing for quantity in entry.get("properties", {})}
+        for entry in entries:
+            if not quantities.intersection(entry["properties"]):
+                existing.append(entry)
+                quantities.update(entry["properties"])
+    return acquired | {"state_records": combined}
 
 
 def relocated_assets(acquired: dict, source_base: Path, destination_base: Path) -> dict:

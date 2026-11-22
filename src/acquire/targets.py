@@ -5,10 +5,16 @@ from __future__ import annotations
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
+from acquire.results import Acquired, canonical, source_issue
+from reactgen import yamlio
 from reactgen.chemistry import declared_state_target, parse_state_id, state_id
+from reactgen.data_requests import DataRequest
 from reactgen.model import StateCandidate
 from reactgen.naming import parse_formula
+from reactgen.structure import bind_structure
 
 
 @dataclass(frozen=True)
@@ -98,10 +104,17 @@ def source_structure(identity: dict, request: GroundRequest | StateCandidate) ->
     if composition != target.composition:
         raise ValueError("source composition differs from the requested target")
     declared = target.structure
-    if declared is not None and not _structure_matches(declared, identity):
-        raise ValueError(
-            "source structure differs from or does not identify the requested structure"
-        )
+    if declared is not None:
+        if not _target_structure_matches(target, declared, identity):
+            raise ValueError(
+                "source structure differs from or does not identify the requested structure"
+            )
+        # A full graph can keep its matched physical spelling. Names,
+        # connectivity and opaque identifiers can hide source nuclides/stereo.
+        if declared.startswith(("smiles:", "SMILES=")) and not smiles_omits_source_nuclides(
+            identity.get("inChI"), declared[7:]
+        ):
+            return declared
     inchi = identity.get("inChI")
     smiles = identity.get("smiles")
     # OpenSMILES bracket_atom ::= '[' isotope? symbol ... ']'. Keep a
@@ -124,6 +137,18 @@ def source_structure(identity: dict, request: GroundRequest | StateCandidate) ->
     return native
 
 
+def smiles_omits_source_nuclides(inchi: str | None, smiles: str | None) -> bool:
+    """Preserve a known InChI isotope declaration when its SMILES omits labels.
+
+    This is only an information-loss guard, not equivalence or isotope matching.
+    """
+    return (
+        isinstance(inchi, str)
+        and "/i" in inchi
+        and (not isinstance(smiles, str) or re.search(r"\[[0-9]+", smiles) is None)
+    )
+
+
 def _structure_matches(declared: str, identity: dict) -> bool:
     """Names are case-insensitive; machine structure identifiers are not."""
     identifiers = [identity.get(key) for key in ("inChI", "inchikey", "smiles", "cas")]
@@ -132,14 +157,29 @@ def _structure_matches(declared: str, identity: dict) -> bool:
             identifiers.append(prefix + identity[key])
     if identity.get("connectivity_smiles"):
         identifiers.append("ConnectivitySMILES=" + identity["connectivity_smiles"])
+    if identity.get("smiles"):
+        identifiers.append("smiles:" + identity["smiles"])
     if declared.strip() in identifiers:
         return True
-    if declared.startswith(("InChI=", "InChIKey=", "SMILES=", "ConnectivitySMILES=", "CAS=")):
+    if declared.startswith(
+        ("InChI=", "InChIKey=", "SMILES=", "smiles:", "ConnectivitySMILES=", "CAS=")
+    ):
         return False
     names = [identity.get("name"), *(identity.get("other_names") or [])]
     return any(
         isinstance(name, str) and declared.strip().casefold() == name.strip().casefold()
         for name in names
+    )
+
+
+def _target_structure_matches(target: StateCandidate, declared: str, identity: dict) -> bool:
+    if _structure_matches(declared, identity):
+        return True
+    if not declared.startswith(("smiles:", "SMILES=")) or not identity.get("smiles"):
+        return False
+    return (
+        bind_structure(target, declared[7:]).structure
+        == bind_structure(target, identity["smiles"]).structure
     )
 
 
@@ -152,9 +192,10 @@ def records_for(
     the user's query. A formula-only request may yield a structure-specific
     source record; it is not relabelled as a measurement of every isomer.
     """
+    matched_structure = source_structure(identity, request) if identity is not None else None
     out = []
     for record in records:
-        source = identity or record.get("source_identity")
+        source = identity if identity is not None else record.get("source_identity")
         if source is None:
             source = {
                 "composition": record.get("composition"),
@@ -165,7 +206,7 @@ def records_for(
             if named is not None:
                 source["composition"] = source["composition"] or named.composition
                 source["name"] = source["name"] or named.structure
-        structure = source_structure(source, request)
+        structure = matched_structure if identity is not None else source_structure(source, request)
         if record.get("structure") is not None and not _structure_matches(
             record["structure"], source
         ):
@@ -211,3 +252,137 @@ def _request_declaration(mapped: dict, original: dict, request: GroundRequest) -
         raise ValueError("source acquisition request conflicts with the current lookup")
     declaration["acquisition"] = acquisition | {"request": offered}
     return declaration
+
+
+def listed(document) -> list:
+    """The states of an analysis result, or an explicit species list."""
+
+    if isinstance(document, dict):
+        document = document.get("states")
+    if not isinstance(document, list):
+        raise ValueError("species input must be a list or a result with a states list")
+    return document
+
+
+def items(inputs: dict, requests: tuple[DataRequest, ...]) -> list:
+    value = inputs.get("species")
+    if value is None:
+        value = [{"id": r.target} for r in requests if parse_state_id(r.target) is not None]
+    if isinstance(value, str | Path):
+        value = yamlio.load(Path(value).read_text(encoding="utf-8"))
+    items = listed(value)
+    queries = inputs.get("queries", {})
+    if not isinstance(queries, dict) or any(
+        not isinstance(key, str) or not key or not isinstance(value, str) or not value
+        for key, value in queries.items()
+    ):
+        raise ValueError("queries must map target IDs to nonempty source query strings")
+    normalized_queries: dict[str, str] = {}
+    for key, value in queries.items():
+        target = canonical(key)
+        if target in normalized_queries and normalized_queries[target] != value:
+            raise ValueError(f"conflicting acquisition queries for {target}")
+        normalized_queries[target] = value
+    result = []
+    for item in items:
+        entry = item if isinstance(item, dict) else {"id": item}
+        query = normalized_queries.get(canonical(entry.get("id", "")))
+        result.append(entry | {"query": query} if query is not None else entry)
+    return result
+
+
+def ground_inputs(
+    inputs: dict, wanted: tuple[DataRequest, ...], data: Acquired
+) -> list[GroundRequest]:
+    requested, excluded = requests(items(inputs, wanted))
+    data.targets.extend(request.target.id for request in requested)
+    for target, reason in excluded:
+        data.targets.append(target)
+        data.failures[target, None] = (
+            "not_supported" if "this source provides" in reason else "identity_unresolved",
+            reason,
+        )
+    if "symbols" in inputs and "species" in inputs:
+        raise ValueError("provide atomic symbols or species, not both")
+    return requested
+
+
+def atomic_scope(entry: dict, adapter: str) -> str | None:
+    state = declared_state_target(str(entry["id"]), entry, default_phase="gas")
+    if state is None or sum(state.composition.values()) != 1 or state.phase != "gas":
+        return "this adapter requires an identified gas-phase atom"
+    if state.charge < 0 or (adapter == "atoms" and (state.charge or state.state.kind != "ground")):
+        return (
+            "atomic property lookup supplies neutral ground states; "
+            "ASD supplies neutral/cation spectra"
+        )
+    return None
+
+
+def atomic_symbols(items: list[dict]) -> list[str]:
+    symbols = []
+    for entry in items:
+        state = declared_state_target(str(entry["id"]), entry, default_phase="gas")
+        if state is None or sum(state.composition.values()) != 1:
+            raise ValueError("atomic acquisition requires an identified atomic target")
+        element = next(iter(state.composition))
+        symbol = element + (
+            "+" + (str(state.charge) if state.charge > 1 else "") if state.charge else ""
+        )
+        symbols.append(entry.get("query", symbol))
+    return list(dict.fromkeys(symbols))
+
+
+def ground_lookup(module: Any, requested: list[GroundRequest]) -> dict[str, Any]:
+    compositions: dict[str, dict[str, int]] = {}
+    for request in requested:
+        if (
+            request.query in compositions
+            and compositions[request.query] != request.target.composition
+        ):
+            raise ValueError("the same source query is assigned to different compositions")
+        compositions[request.query] = request.target.composition
+    return {item.species: item for item in module.fetch(list(compositions), compositions)}
+
+
+def atomic_inputs(
+    adapter: str, inputs: dict, requests: tuple[DataRequest, ...]
+) -> tuple[list[str], Acquired]:
+    supplied = inputs.get("symbols")
+    if supplied is not None and (
+        not isinstance(supplied, list) or any(not isinstance(s, str) or not s for s in supplied)
+    ):
+        raise ValueError("atomic symbols must be a list of nonempty strings")
+    entries = (
+        [{"id": symbol} for symbol in supplied] if supplied is not None else items(inputs, requests)
+    )
+    data = Acquired(targets=[str(item["id"]) for item in entries])
+    applicable = []
+    for item in entries:
+        if problem := atomic_scope(item, adapter):
+            data.failures[str(item["id"]), None] = ("not_supported", problem)
+        else:
+            applicable.append(item)
+    symbols = atomic_symbols(applicable)
+    return symbols, data
+
+
+def acquire_ground(
+    inputs: dict,
+    wanted: tuple[DataRequest, ...],
+    module: Any,
+    *,
+    citation: str,
+    provider: str,
+    source_type: str,
+) -> Acquired:
+    data = Acquired(source={"provider": provider, "source_type": source_type, "citation": citation})
+    requested = ground_inputs(inputs, wanted, data)
+    by_query = ground_lookup(module, requested)
+    for request in requested:
+        found = [by_query[request.query]]
+        for item in found:
+            if item.error:
+                data.failures[request.target.id, None] = source_issue(item)
+        data.add(records_for(request, module.records(found, citation)), request.target.id)
+    return data

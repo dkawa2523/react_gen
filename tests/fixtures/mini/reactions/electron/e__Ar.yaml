@@ -1,13 +1,42 @@
 schema_version: 1
-pair: {family: electron, projectile: e, target: Ar}
+pair:
+  family: electron
+  projectile: e
+  target: Ar
 channels:
 - id: e_Ar_elastic
   type: elastic
-  products: [{species: e, n: 1}, {species: Ar, n: 1}]
-  threshold_eV: 0.0
+  products:
+  - species: e
+    n: 1
+  - species: Ar
+    n: 1
   status: curated
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
 - id: e_Ar_ionization
   type: ionization
-  products: [{species: e, n: 2}, {species: 'Ar+', n: 1}]
-  threshold_eV: 15.76
+  products:
+  - species: e
+    n: 2
+  - species: Ar+
+    n: 1
   status: curated
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 15.76
+      evidence_tier: curated

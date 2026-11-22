@@ -46,7 +46,7 @@ def declaration(record_id: str, provider: str, value: float) -> dict:
                 "source": "original table",
                 "method": "evaluated",
                 "tier": "imported",
-                "reference_temperature_K": 298.15,
+                "formation_reference": {"temperature_K": 298.15},
             }
         },
         "thermo": {
@@ -162,9 +162,9 @@ def test_reaction_numeric_method_and_original_claims_survive_all_routes(tmp_path
         "unit": "m3/s",
         "parameters": {"value": 1e-16},
         "reaction_order": 2,
-        "threshold_eV": 0.0,
+        "energy_properties": {"threshold_eV": {"value": 0.0, "unit": "eV"}},
         "notes": "original process qualification",
-        "review_scope": ["coefficient"],
+        "review_scope": ["rate_coefficient"],
         "source": {
             "provider": "original",
             "collection": "rates",
@@ -177,7 +177,7 @@ def test_reaction_numeric_method_and_original_claims_survive_all_routes(tmp_path
         tmp_path / "source.yaml",
         {
             "snapshot_version": 1,
-            "kind": None,
+            "kind": "rate_coefficient",
             "source": {"release": "v1"},
             "records": [acquired],
         },
@@ -195,8 +195,8 @@ def test_reaction_numeric_method_and_original_claims_survive_all_routes(tmp_path
     assert placed == direct
     assert placed.method == "measured"
     assert placed.tier == "imported"
-    assert placed.review_scope == ("coefficient",)
-    assert placed.source_declaration["threshold_eV"] == 0.0
+    assert placed.review_scope == ("rate_coefficient",)
+    assert placed.source_declaration["energy_properties"]["threshold_eV"]["value"] == 0.0
     assert placed.source_declaration["notes"] == acquired["notes"]
     # The independent reaction declaration and numerical record are both persisted.
     assert adopt.adopt(overlay, root).values == 2
@@ -209,12 +209,15 @@ def test_state_record_id_conflict_queues_the_entire_incoming_declaration(tmp_pat
     root = registry(tmp_path)
     export.write(tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load(root)))
     initial = declaration("same-native-row", "one", 1)
-    source = write(tmp_path / "source.yaml", {"records": [initial]})
+    source = write(
+        tmp_path / "source.yaml",
+        {"snapshot_version": 1, "kind": "state_property", "records": [initial]},
+    )
     overlay = tmp_path / "overlay.yaml"
     assert ingest.ingest(source, tmp_path / "bundle", overlay).accepted == 1
     before = overlay.read_bytes()
     replacement = declaration("same-native-row", "one", 2)
-    write(source, {"records": [replacement]})
+    write(source, {"snapshot_version": 1, "kind": "state_property", "records": [replacement]})
     report = ingest.ingest(source, tmp_path / "bundle", overlay)
     assert report.accepted == 0
     assert report.review[0]["original_record"] == replacement
@@ -237,7 +240,10 @@ def test_native_state_ids_in_different_provider_namespaces_both_survive(tmp_path
 
 def test_record_state_kind_cannot_override_its_target_at_direct_or_array_inputs(tmp_path) -> None:
     contradicted = declaration("row", "one", 1) | {"state": {"kind": "electronic"}}
-    snapshot = write(tmp_path / "source.yaml", {"records": [contradicted]})
+    snapshot = write(
+        tmp_path / "source.yaml",
+        {"snapshot_version": 1, "kind": "state_property", "records": [contradicted]},
+    )
     overlay = write(tmp_path / "overlay.yaml", {"state_records": {"Ar@ground": [contradicted]}})
     for load in (
         lambda: EvidenceCatalog.load(None, known=(snapshot,)),
@@ -247,7 +253,7 @@ def test_record_state_kind_cannot_override_its_target_at_direct_or_array_inputs(
             load()
 
 
-def test_source_reference_never_infers_provider_or_review_from_legacy_text() -> None:
+def test_source_citation_text_does_not_infer_provider_or_review() -> None:
     value = normalized_property({"value": 1, "unit": "eV", "source": "famous database"})
     assert value.source == value.provenance.citation == "famous database"
     assert value.provenance.provider is None
@@ -310,7 +316,10 @@ def test_explicit_raw_source_is_not_reinterpreted_as_approval(kind) -> None:
     ],
 )
 def test_malformed_snapshot_context_fails_before_any_ingest_write(tmp_path, field, value) -> None:
-    source = write(tmp_path / "source.yaml", {field: value, "records": []})
+    source = write(
+        tmp_path / "source.yaml",
+        {"snapshot_version": 1, "kind": "state_property", "records": [], field: value},
+    )
     with pytest.raises(ValueError, match=field):
         EvidenceCatalog.load(None, known=(source,))
     with pytest.raises(ValueError, match=field):

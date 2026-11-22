@@ -31,7 +31,12 @@ def _record(kind: str, *, native: bool) -> dict:
         return common | {"species": "Ar@ground", "phase": "gas", "existence": "confirmed"}
     common |= {"reaction": "Ar + Ar -> Ar + Ar", "type": "elastic"}
     if kind == "numeric":
-        common |= {"form": "constant", "unit": "m3/s", "parameters": {"value": 1e-15}}
+        common |= {
+            "kind": "rate_coefficient",
+            "form": "constant",
+            "unit": "m3/s",
+            "parameters": {"value": 1e-15},
+        }
     return common
 
 
@@ -105,8 +110,14 @@ def test_scope_order_reacquisition_preserves_both_original_declarations(tmp_path
     changed["review_scope"] = list(reversed(SCOPES))
     changed["source_declaration"]["review_scope"] = list(reversed(SCOPES))
     paths = (
-        _write(tmp_path / "first.yaml", {"records": [original]}),
-        _write(tmp_path / "second.yaml", {"records": [changed]}),
+        _write(
+            tmp_path / "first.yaml",
+            {"snapshot_version": 1, "kind": "scientific_record", "records": [original]},
+        ),
+        _write(
+            tmp_path / "second.yaml",
+            {"snapshot_version": 1, "kind": "scientific_record", "records": [changed]},
+        ),
     )
     overlay = tmp_path / "overlay.yaml"
     for path in (*paths, paths[1]):

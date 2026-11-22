@@ -1,39 +1,137 @@
 schema_version: 1
 id: NF-
-display_name: NF-
 phase: gas
-composition: {N: 1, F: 1}
+composition:
+  N: 1
+  F: 1
 charge: -1
-classes: [ion, anion, molecule]
+classes:
+- ion
+- anion
+- molecule
 state:
   kind: ground
 records:
-- record_id: ATcT_1.228:33088-90-3*0
-  species: NF-
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
+  properties: {}
+  provenance:
+    source_id: registry:NF-
+  review_scope: []
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 33088-90-3*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical Network v1.228, Argonne National Laboratory.
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=3177
-  status: imported
-  tier: imported
+    source_id: registry:NF-
+  source_declaration:
+    kind: ground
+  species: NF-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: draft
+  record_id: local-state:66cced62cc85020f47fe
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 211.3
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory.
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 33088-90-3*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=3177
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
       source_declaration:
         atct_formula: '[NF]- (g)'
         published_uncertainty:
           absolute: 2.8
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
-        scope: Evaluated ground anion endpoint with predominantly calculated input affinities. No measured lifetime or channel assertion.
+          unit: kJ/mol
+        scope: Evaluated ground anion endpoint with predominantly calculated input
+          affinities. No measured lifetime or channel assertion.
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory.
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 33088-90-3*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=3177
+      status: reviewed
+      unit: kJ/mol
+      value: 211.3
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 33088-90-3*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=3177
+  record_id: ATcT_1.228:33088-90-3*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 33088-90-3*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=3177
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: '[NF]- (g)'
+          published_uncertainty:
+            absolute: 2.8
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+          scope: Evaluated ground anion endpoint with predominantly calculated input
+            affinities. No measured lifetime or channel assertion.
+        status: reviewed
+        unit: kJ/mol
+        value: 211.3
+    record_id: ATcT_1.228:33088-90-3*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 33088-90-3*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=3177
+    species: NF-
+    status: imported
+    tier: imported
+  species: NF-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

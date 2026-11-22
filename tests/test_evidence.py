@@ -23,15 +23,15 @@ from reactgen.records import (
     NumericDataset,
     Property,
     ReactionRecord,
-    RegistryState,
     StateRecord,
     Validity,
     dataset_payload,
     normalized_dataset,
     normalized_property,
     normalized_thermo,
+    state_record_content,
 )
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_state_candidate
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mini"
 
@@ -45,10 +45,20 @@ def test_reviewed_property_does_not_attest_state_existence(tmp_path):
     overlay = write_yaml(
         tmp_path / "overlay.yaml",
         {
-            "properties": {
-                "CF4-@ground": {
-                    "mass_amu": {"value": 88.0, "unit": "amu", "evidence_tier": "reviewed"}
-                }
+            "state_records": {
+                "CF4-@ground": [
+                    {
+                        "properties": {
+                            "mass_amu": {
+                                "value": 88.0,
+                                "unit": "amu",
+                                "evidence_tier": "reviewed",
+                                "review_scope": ["mass_amu"],
+                            }
+                        },
+                        "phase": "gas",
+                    }
+                ]
             }
         },
     )
@@ -64,13 +74,16 @@ def test_only_explicit_existence_assertion_has_its_own_source(tmp_path):
     overlay = write_yaml(
         tmp_path / "overlay.yaml",
         {
-            "states": {
-                "F-@ground": {
-                    "existence": "confirmed",
-                    "existence_source": "anion spectroscopy",
-                    "status": "reviewed",
-                    "phase": "gas",
-                }
+            "state_records": {
+                "F-@ground": [
+                    {
+                        "existence": "confirmed",
+                        "existence_source": "anion spectroscopy",
+                        "status": "reviewed",
+                        "phase": "gas",
+                        "review_scope": ["state_existence"],
+                    }
+                ]
             }
         },
     )
@@ -87,6 +100,8 @@ def test_reviewed_reaction_does_not_confirm_every_participant(tmp_path):
     snapshot = write_yaml(
         tmp_path / "snapshot.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
             "records": [
                 {
                     "reaction": "e + CF4 -> F- + CF3",
@@ -94,7 +109,7 @@ def test_reviewed_reaction_does_not_confirm_every_participant(tmp_path):
                     "status": "reviewed",
                     "source": {"citation": "product spectrum"},
                 }
-            ]
+            ],
         },
     )
     catalog = EvidenceCatalog.load_paths((snapshot,))
@@ -106,6 +121,8 @@ def test_same_equation_with_another_stabilization_is_related_evidence(tmp_path):
     snapshot = write_yaml(
         tmp_path / "snapshot.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
             "records": [
                 {
                     "reaction": "e + F -> F-",
@@ -113,7 +130,7 @@ def test_same_equation_with_another_stabilization_is_related_evidence(tmp_path):
                     "stabilization": "radiative",
                     "status": "reviewed",
                 }
-            ]
+            ],
         },
     )
     mechanical = candidates(("F",))
@@ -148,24 +165,45 @@ def test_overlay_retains_independent_values_without_rewriting_registry_null_or_n
             "id": "F",
             "phase": "gas",
             "composition": {"F": 1},
-            "properties": {
-                "mass_amu": {"value": None},
-                "electron_affinity_eV": {
-                    "value": None,
-                    "qualifier": "unbound",
-                    "evidence_tier": "reviewed",
-                },
-            },
+            "records": [
+                {
+                    "status": "draft",
+                    "phase": "gas",
+                    "properties": {
+                        "mass_amu": {"value": None, "review_scope": ["mass_amu"]},
+                        "electron_affinity_eV": {
+                            "value": None,
+                            "qualifier": "unbound",
+                            "evidence_tier": "reviewed",
+                            "review_scope": ["electron_affinity_eV"],
+                        },
+                    },
+                    "source": {"source_id": "registry:F"},
+                }
+            ],
         },
     )
     overlay = write_yaml(
         tmp_path / "overlay.yaml",
         {
-            "properties": {
-                "F@ground": {
-                    "mass_amu": {"value": 18.998, "unit": "amu"},
-                    "electron_affinity_eV": {"value": 3.4, "unit": "eV"},
-                }
+            "state_records": {
+                "F@ground": [
+                    {
+                        "properties": {
+                            "mass_amu": {
+                                "value": 18.998,
+                                "unit": "amu",
+                                "review_scope": ["mass_amu"],
+                            },
+                            "electron_affinity_eV": {
+                                "value": 3.4,
+                                "unit": "eV",
+                                "review_scope": ["electron_affinity_eV"],
+                            },
+                        },
+                        "phase": "gas",
+                    }
+                ]
             }
         },
     )
@@ -270,9 +308,11 @@ def test_total_process_records_do_not_add_product_channels(tmp_path):
     snapshot = write_yaml(
         tmp_path / "snapshot.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
             "records": [
                 {"reaction": "e + Ar -> e + Ar", "type": "excitation", "channel_scope": "total"}
-            ]
+            ],
         },
     )
     mechanical = candidates(("Ar",))
@@ -292,9 +332,20 @@ def test_nasa_boundary_does_not_invent_or_accept_bad_temperature_ranges():
 def test_excitation_only_carries_mass_not_electronic_transport_response():
     registry = Registry.load(FIXTURE)
     parent = replace(
-        registry.species["Ar"], properties={"mass_amu": Property(40, "amu", tier="reviewed")}
+        registry.species["Ar"],
+        records=(
+            StateRecord(
+                "mass",
+                parse_state_id("Ar"),
+                properties={
+                    "mass_amu": Property(40, "amu", tier="reviewed", review_scope=("mass_amu",))
+                },
+            ),
+        ),
     )
-    properties = derive.carried_from(parent, Property(11.6, "eV", tier="reviewed"))
+    properties = derive.carried_from(
+        parent, Property(11.6, "eV", tier="reviewed", review_scope=("excitation_energy_eV",))
+    )
     assert "mass_amu" in properties
     assert "polarizability_A3" not in properties
     assert "collision_radius_A" not in properties
@@ -305,21 +356,36 @@ def test_formation_offset_converts_units_and_requires_reviewed_parent_value():
     parent = Registry.load(FIXTURE).species["Ar"]
     parent = replace(
         parent,
-        properties={
-            "enthalpy_formation_eV": Property(
-                value=96.4853321233,
-                unit="kJ/mol",
-                tier="reviewed",
-                formation_reference=FormationReference(0, "standard_elements", 100000),
-            )
-        },
+        records=(
+            StateRecord(
+                "formation",
+                registry_state_candidate(parent),
+                properties={
+                    "enthalpy_formation_eV": Property(
+                        value=96.4853321233,
+                        unit="kJ/mol",
+                        tier="reviewed",
+                        review_scope=("enthalpy_formation_eV",),
+                        formation_reference=FormationReference(0, "standard_elements", 100000),
+                    )
+                },
+            ),
+        ),
     )
     level = Property(2, "eV", tier="reviewed", review_scope=("excitation_energy_eV",))
     properties = derive.carried_from(parent, level)
     assert properties["enthalpy_formation_eV"].value == pytest.approx(3.0)
     parent = replace(
         parent,
-        properties={"enthalpy_formation_eV": Property(value=1.0, unit="eV", tier="imported")},
+        records=(
+            StateRecord(
+                "unreviewed formation",
+                registry_state_candidate(parent),
+                properties={
+                    "enthalpy_formation_eV": Property(value=1.0, unit="eV", tier="imported")
+                },
+            ),
+        ),
     )
     assert "enthalpy_formation_eV" not in derive.carried_from(parent, level)
 
@@ -328,10 +394,20 @@ def test_conflicting_reviewed_and_curated_existence_does_not_change_identity():
     state = parse_state_id("F-@ground")
     assert state is not None
     positive = StateRecord(
-        "positive", state, existence="confirmed", existence_source="spectroscopy", tier="curated"
+        "positive",
+        state,
+        existence="confirmed",
+        existence_source="spectroscopy",
+        tier="curated",
+        review_scope=("state_existence",),
     )
     negative = StateRecord(
-        "negative", state, existence="unbound", existence_source="measurement", tier="reviewed"
+        "negative",
+        state,
+        existence="unbound",
+        existence_source="measurement",
+        tier="reviewed",
+        review_scope=("state_existence",),
     )
     evidence = EvidenceCatalog(state_records=(positive, negative)).state(state)
     assert evidence.match == "exact"
@@ -342,9 +418,9 @@ def test_conflicting_reviewed_and_curated_existence_does_not_change_identity():
 
 def test_invalid_existence_and_nonfinite_property_are_not_known():
     with pytest.raises(ValueError, match="existence"):
-        RegistryState(existence="invalid")
+        StateRecord("invalid", parse_state_id("Ar"), existence="invalid")
     with pytest.raises(ValueError, match="existence_source"):
-        RegistryState(existence="confirmed", existence_source="")
+        StateRecord("invalid", parse_state_id("Ar"), existence="confirmed", existence_source="")
     assert not Property(float("nan"), "eV").known
     assert not Property(float("inf"), "eV").known
 
@@ -354,24 +430,35 @@ def test_adoption_does_not_upgrade_state_quality_or_erase_qualified_negative(tmp
     shutil.copytree(FIXTURE, root)
     path = root / "species" / "F.yaml"
     original = yaml.safe_load(path.read_text(encoding="utf-8"))
-    original["metadata"] = {"status": "reviewed"}
-    original["properties"]["electron_affinity_eV"] = {
+    original["records"][0]["status"] = "reviewed"
+    original["records"][0].setdefault("properties", {})["electron_affinity_eV"] = {
         "value": None,
         "qualifier": "unbound",
         "evidence_tier": "reviewed",
+        "review_scope": ["electron_affinity_eV"],
     }
     write_yaml(path, original)
     overlay = write_yaml(
         tmp_path / "overlay.yaml",
         {
-            "states": {
-                "F@ground": {
-                    "existence": "confirmed",
-                    "existence_source": "unreviewed import",
-                    "status": "imported",
-                }
-            },
-            "properties": {"F@ground": {"electron_affinity_eV": {"value": 3.4, "unit": "eV"}}},
+            "state_records": {
+                "F@ground": [
+                    {
+                        "existence": "confirmed",
+                        "existence_source": "unreviewed import",
+                        "status": "imported",
+                        "properties": {
+                            "electron_affinity_eV": {
+                                "value": 3.4,
+                                "unit": "eV",
+                                "review_scope": ["electron_affinity_eV"],
+                            }
+                        },
+                        "phase": "gas",
+                        "review_scope": ["state_existence"],
+                    }
+                ]
+            }
         },
     )
     adopt.adopt(overlay, root)
@@ -390,7 +477,10 @@ def test_adoption_does_not_upgrade_state_quality_or_erase_qualified_negative(tmp
 
 
 def saved_analysis(tmp_path, gas, records=()):
-    path = write_yaml(tmp_path / "known.yaml", {"records": list(records)})
+    path = write_yaml(
+        tmp_path / "known.yaml",
+        {"snapshot_version": 1, "kind": "rate_coefficient", "records": list(records)},
+    )
     # These round trips need the feed and its first collision channels, not closure.
     result = analyze(
         Case("boundary", (gas,), limits=Limits(max_depth=1)),
@@ -424,7 +514,10 @@ def test_ingest_matches_stabilization_at_both_entry_points(tmp_path, use_id, dec
         record["reaction"] = "e + F -> F-"
     if declared is not None:
         record["stabilization"] = declared
-    path = write_yaml(tmp_path / "snapshot.yaml", {"records": [record]})
+    path = write_yaml(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "rate_coefficient", "records": [record]},
+    )
     overlay = tmp_path / "overlay.yaml"
     report = ingest.ingest(path, out, overlay)
     expected = (declared == "radiative") if use_id else (declared != "third_body")
@@ -488,7 +581,10 @@ def test_unknown_source_phase_stays_unmatched_in_ingest(tmp_path, phase):
     }
     if phase is not None:
         record["phase"] = phase
-    path = write_yaml(tmp_path / "source.yaml", {"records": [record]})
+    path = write_yaml(
+        tmp_path / "source.yaml",
+        {"snapshot_version": 1, "kind": "rate_coefficient", "records": [record]},
+    )
     report = ingest.ingest(path, out, tmp_path / "overlay.yaml")
     assert report.accepted == 0
     assert len(report.review) == 1
@@ -524,13 +620,34 @@ def prepared_adoption(tmp_path, missing_asset=False):
     overlay = write_yaml(
         tmp_path / "overlay.yaml",
         {
-            "properties": {
-                "F@ground": {
-                    "polarizability_A3": {"value": 0.6, "unit": "A3", "evidence_tier": "estimated"}
-                },
-                "F2@ground": {"mass_amu": {"value": 37.996, "unit": "amu"}},
-            },
             "datasets": datasets,
+            "state_records": {
+                "F@ground": [
+                    {
+                        "properties": {
+                            "polarizability_A3": {
+                                "value": 0.6,
+                                "unit": "A3",
+                                "evidence_tier": "estimated",
+                                "review_scope": ["polarizability_A3"],
+                            }
+                        },
+                        "phase": "gas",
+                    }
+                ],
+                "F2@ground": [
+                    {
+                        "properties": {
+                            "mass_amu": {
+                                "value": 37.996,
+                                "unit": "amu",
+                                "review_scope": ["mass_amu"],
+                            }
+                        },
+                        "phase": "gas",
+                    }
+                ],
+            },
         },
     )
     return root, overlay
@@ -553,8 +670,10 @@ def test_missing_asset_preflight_keeps_registry_unchanged(tmp_path, dry_run):
 def test_invalid_state_declaration_is_rejected_before_adoption(tmp_path):
     root, overlay = prepared_adoption(tmp_path)
     document = yaml.safe_load(overlay.read_text(encoding="utf-8"))
-    document["states"] = {
-        "F@ground": {"existence": "invalid", "existence_source": "unreviewed declaration"}
+    document["state_records"] = {
+        "F@ground": [
+            {"existence": "invalid", "existence_source": "unreviewed declaration", "phase": "gas"}
+        ]
     }
     write_yaml(overlay, document)
     before = registry_bytes(root)
@@ -567,12 +686,25 @@ def test_reviewed_null_is_a_gap_rather_than_a_negative_property_assertion(tmp_pa
     root, overlay = prepared_adoption(tmp_path)
     path = root / "species" / "F.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    document["properties"]["polarizability_A3"] = {"value": None, "status": "reviewed"}
+    document["records"][0].setdefault("properties", {})["polarizability_A3"] = {
+        "value": None,
+        "status": "reviewed",
+        "review_scope": ["polarizability_A3"],
+    }
     write_yaml(path, document)
     adopt.adopt(overlay, root)
     species = Registry.load(root).species["F"]
-    assert species.properties["polarizability_A3"].value is None
-    prop = species.records[0].properties["polarizability_A3"]
+    assert any(
+        record.properties["polarizability_A3"].value is None
+        for record in species.records
+        if "polarizability_A3" in record.properties
+    )
+    prop = next(
+        record.properties["polarizability_A3"]
+        for record in species.records
+        if record.properties.get("polarizability_A3") is not None
+        and record.properties["polarizability_A3"].value == 0.6
+    )
     assert prop.value == 0.6
     assert prop.tier == "estimated"
     assert prop.qualifier is None
@@ -671,19 +803,32 @@ def energy_registry(tmp_path, tier="imported"):
             "id": "Ar",
             "composition": {"Ar": 1},
             "phase": "gas",
-            "properties": {
-                "ionization_energy_eV": {"value": 15.0, "unit": "eV", "quality": "reviewed"},
-                "enthalpy_formation_eV": {
-                    "value": 0.0,
-                    "unit": "eV",
-                    "quality": "reviewed",
-                    "formation_reference": {
-                        "temperature_K": 0,
-                        "basis": "standard_elements",
-                        "standard_pressure_Pa": 100000,
+            "records": [
+                {
+                    "status": "draft",
+                    "phase": "gas",
+                    "properties": {
+                        "ionization_energy_eV": {
+                            "value": 15.0,
+                            "unit": "eV",
+                            "quality": "reviewed",
+                            "review_scope": ["ionization_energy_eV"],
+                        },
+                        "enthalpy_formation_eV": {
+                            "value": 0.0,
+                            "unit": "eV",
+                            "quality": "reviewed",
+                            "formation_reference": {
+                                "temperature_K": 0,
+                                "basis": "standard_elements",
+                                "standard_pressure_Pa": 100000,
+                            },
+                            "review_scope": ["enthalpy_formation_eV"],
+                        },
                     },
-                },
-            },
+                    "source": {"source_id": "registry:Ar"},
+                }
+            ],
         },
     )
     write_yaml(
@@ -692,38 +837,50 @@ def energy_registry(tmp_path, tier="imported"):
             "id": "Ar_level",
             "composition": {"Ar": 1},
             "phase": "gas",
-            "metadata": {"status": tier},
-            "state": {
-                "kind": "resolved",
-                "label": "auditlevel",
-                "resolution": "resolved",
-                "excitation_energy_eV": 20.0,
-            },
+            "state": {"kind": "resolved", "label": "auditlevel", "resolution": "resolved"},
+            "records": [
+                {
+                    "status": tier,
+                    "phase": "gas",
+                    "source": {"source_id": "registry:Ar_level"},
+                    "properties": {
+                        "excitation_energy_eV": {
+                            "value": 20.0,
+                            "unit": "eV",
+                            "evidence_tier": tier,
+                            "source": "registry:Ar_level",
+                            "review_scope": ["excitation_energy_eV"],
+                        }
+                    },
+                }
+            ],
         },
     )
     overlay = write_yaml(
         tmp_path / "existence.yaml",
         {
-            "states": {
-                "Ar@auditlevel": {
-                    "existence": "confirmed",
-                    "existence_source": "synthetic identity assertion only",
-                    "status": "reviewed",
-                    "phase": "gas",
-                }
+            "state_records": {
+                "Ar@auditlevel": [
+                    {
+                        "existence": "confirmed",
+                        "existence_source": "synthetic identity assertion only",
+                        "status": "reviewed",
+                        "phase": "gas",
+                        "review_scope": ["state_existence"],
+                    }
+                ]
             }
         },
     )
     channels = write_yaml(
         tmp_path / "channels.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
             "records": [
                 {"reaction": "e + Ar -> e + Ar@auditlevel", "type": "excitation"},
-                {
-                    "reaction": "Ar@auditlevel + Ar -> Ar + Ar+ + e",
-                    "type": "penning_ionization",
-                },
-            ]
+                {"reaction": "Ar@auditlevel + Ar -> Ar + Ar+ + e", "type": "penning_ionization"},
+            ],
         },
     )
     return root, overlay, channels
@@ -758,10 +915,10 @@ def test_existence_only_overlay_and_adoption_preserve_energy_qualification(tmp_p
         for reaction in result.candidates.reactions.values()
         if reaction.process == "penning_ionization" and state.id in reaction.equation
     )
-    available = result.evaluation.thermochemistry.get(penning.id, {}).get(
-        "penning_available_energy_eV"
-    )
-    assert available == (5.0 if tier == "reviewed" else None)
+    endpoint = result.evaluation.thermochemical_calculations[penning.id][
+        "state_energy_difference_eV"
+    ]
+    assert endpoint.value == (-5.0 if tier == "reviewed" else None)
     export.write(tmp_path / "result", result)
     saved = export.read(tmp_path / "result", verify_views=True)
     saved_state = next(item for item in saved["states"] if item["id"] == state.id)
@@ -773,22 +930,27 @@ def test_existence_only_overlay_and_adoption_preserve_energy_qualification(tmp_p
     assert all(prop["tier"] == tier and prop["unit"] == "eV" for prop in energies)
     adopt.adopt(overlay, root)
     after = Registry.load(root)
-    energy = after.species["Ar_level"].properties["excitation_energy_eV"]
+    energy = next(
+        record.properties["excitation_energy_eV"]
+        for record in after.species["Ar_level"].records
+        if "excitation_energy_eV" in record.properties
+    )
     assert energy.tier == tier
     assert energy.source == "registry:Ar_level"
     assert derive.overlay(after) == before_derived
-    assert ("enthalpy_formation_eV" in before_derived["properties"].get(state.id, {})) == (
-        tier == "reviewed"
-    )
+    assert any(
+        "enthalpy_formation_eV" in record["properties"]
+        for record in before_derived["state_records"].get(state.id, [])
+    ) == (tier == "reviewed")
     after_result = analyze(
         Case("energy assertion boundary", ("Ar",), limits=Limits(max_depth=2)),
         EvidenceCatalog.load_paths((root, channels)),
     )
     assert (
-        after_result.evaluation.thermochemistry.get(penning.id, {}).get(
-            "penning_available_energy_eV"
-        )
-        == available
+        after_result.evaluation.thermochemical_calculations[penning.id][
+            "state_energy_difference_eV"
+        ].value
+        == endpoint.value
     )
 
 
@@ -800,67 +962,27 @@ def test_explicit_excitation_property_without_scalar_rejects_invalid_energy(valu
         StateRecord("energy", state, properties={"excitation_energy_eV": Property(value, "eV")})
 
 
-def test_existence_only_adoption_handles_an_absent_property_mapping(tmp_path):
-    root, overlay, _ = energy_registry(tmp_path)
-    path = root / "species" / "Ar_level.yaml"
-    declaration = yaml.safe_load(path.read_text(encoding="utf-8"))
-    declaration["properties"] = None
-    write_yaml(path, declaration)
-    adopt.adopt(overlay, root)
-    energy = Registry.load(root).species["Ar_level"].properties["excitation_energy_eV"]
-    assert energy.tier == "imported"
-    assert energy.value == 20.0
-
-
-def test_excitation_duplicate_declaration_converts_units_and_rejects_disagreement():
-    state = parse_state_id("Ar@level")
-    assert state is not None
-    prop = Property(96.4853321233, "kJ/mol", "energy source", tier="estimated")
-    record = StateRecord("energy", state, energy_eV=1.0, properties={"excitation_energy_eV": prop})
-    assert record.properties["excitation_energy_eV"] == prop
-    assert replace(record, tier="reviewed").properties["excitation_energy_eV"].tier == "estimated"
-    with pytest.raises(ValueError, match="disagree"):
-        replace(record, energy_eV=2.0)
-
-
-def test_scalar_snapshot_energy_preserves_independent_quality(tmp_path):
-    source = write_yaml(
-        tmp_path / "scalar.yaml",
-        {
-            "records": [
-                {
-                    "species": "Ar@level",
-                    "phase": "gas",
-                    "excitation_energy_eV": 1.0,
-                    "quality": "estimated",
-                    "status": "reviewed",
-                    "source": {"citation": "computed energy"},
-                }
-            ]
-        },
-    )
-    energy = (
-        EvidenceCatalog.load_paths((source,)).state_records[0].properties["excitation_energy_eV"]
-    )
-    assert energy.tier == "estimated"
-    assert energy.source == "computed energy"
-
-
 @pytest.mark.parametrize("value", [20.0, 21.0])
 def test_energy_conflict_uses_energy_quality_and_is_independent_of_overlay_order(tmp_path, value):
     root, _, _ = energy_registry(tmp_path, "reviewed")
     energy = write_yaml(
         tmp_path / "energy.yaml",
         {
-            "properties": {
-                "Ar@auditlevel": {
-                    "excitation_energy_eV": {
-                        "value": value * 96.4853321233,
-                        "unit": "kJ/mol",
-                        "quality": "reviewed",
-                        "source": "another energy determination",
+            "state_records": {
+                "Ar@auditlevel": [
+                    {
+                        "properties": {
+                            "excitation_energy_eV": {
+                                "value": value * 96.4853321233,
+                                "unit": "kJ/mol",
+                                "quality": "reviewed",
+                                "source": "another energy determination",
+                                "review_scope": ["excitation_energy_eV"],
+                            }
+                        },
+                        "phase": "gas",
                     }
-                }
+                ]
             }
         },
     )
@@ -888,9 +1010,13 @@ def test_unknown_excitation_unit_does_not_produce_an_energy_calculation(tmp_path
     root, _, channels = energy_registry(tmp_path)
     path = root / "species" / "Ar_level.yaml"
     document = yaml.safe_load(path.read_text(encoding="utf-8"))
-    del document["state"]["excitation_energy_eV"]
-    document["properties"] = {
-        "excitation_energy_eV": {"value": 20.0, "unit": "unrecognized", "quality": "reviewed"}
+    document["records"][0]["properties"] = {
+        "excitation_energy_eV": {
+            "value": 20.0,
+            "unit": "unrecognized",
+            "tier": "reviewed",
+            "review_scope": ["excitation_energy_eV"],
+        }
     }
     write_yaml(path, document)
     result = analyze(
@@ -898,19 +1024,27 @@ def test_unknown_excitation_unit_does_not_produce_an_energy_calculation(tmp_path
         EvidenceCatalog.load_paths((root, channels)),
     )
     assert all(
-        "penning_available_energy_eV" not in values
-        for values in result.evaluation.thermochemistry.values()
+        calculation.value is None
+        for reaction in result.candidates.reactions.values()
+        if reaction.process == "penning_ionization"
+        for quantity, calculation in result.evaluation.thermochemical_calculations[
+            reaction.id
+        ].items()
+        if quantity == "state_energy_difference_eV"
     )
-    assert "enthalpy_formation_eV" not in derive.overlay(Registry.load(root))["properties"].get(
-        "Ar@auditlevel", {}
+    assert all(
+        "enthalpy_formation_eV" not in record["properties"]
+        for record in derive.overlay(Registry.load(root))["state_records"].get("Ar@auditlevel", [])
     )
 
 
-def test_reviewed_energy_remains_usable_alongside_an_unreviewed_legacy_scalar(tmp_path):
+def test_reviewed_energy_remains_usable_alongside_an_unreviewed_record(tmp_path):
     root, existence, channels = energy_registry(tmp_path)
     observation = write_yaml(
         tmp_path / "energy_observation.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
             "records": [
                 {
                     "species": "Ar@auditlevel",
@@ -919,9 +1053,10 @@ def test_reviewed_energy_remains_usable_alongside_an_unreviewed_legacy_scalar(tm
                     "value": 21.0,
                     "unit": "eV",
                     "status": "reviewed",
+                    "review_scope": ["excitation_energy_eV"],
                     "source": {"citation": "independent energy determination"},
                 }
-            ]
+            ],
         },
     )
     for catalog in (
@@ -934,7 +1069,12 @@ def test_reviewed_energy_remains_usable_alongside_an_unreviewed_legacy_scalar(tm
             for reaction in result.candidates.reactions.values()
             if reaction.process == "penning_ionization" and "Ar@auditlevel" in reaction.equation
         )
-        assert result.evaluation.thermochemistry[penning.id]["penning_available_energy_eV"] == 6.0
+        assert (
+            result.evaluation.thermochemical_calculations[penning.id][
+                "state_energy_difference_eV"
+            ].value
+            == -6.0
+        )
 
 
 def test_absolute_energy_uncertainty_uses_parent_unit_without_mutating_source():
@@ -1006,15 +1146,25 @@ def test_adoption_uses_normalized_physical_identity_for_existence_and_values(
     path = write_yaml(
         tmp_path / "overlay.yaml",
         {
-            "states": {
-                "F@ground": {
-                    **identity,
-                    "existence": "confirmed",
-                    "existence_source": "evidence for another physical target",
-                    "status": "reviewed",
-                }
-            },
-            "properties": {"F@ground": {"polarizability_A3": {"value": 1, "unit": "A3"}}},
+            "state_records": {
+                "F@ground": [
+                    {
+                        "existence": "confirmed",
+                        "existence_source": "evidence for another physical target",
+                        "status": "reviewed",
+                        "properties": {
+                            "polarizability_A3": {
+                                "value": 1,
+                                "unit": "A3",
+                                "review_scope": ["polarizability_A3"],
+                            }
+                        },
+                        "phase": "gas",
+                        "review_scope": ["state_existence"],
+                        **identity,
+                    }
+                ]
+            }
         },
     )
     normalized = EvidenceCatalog.load(None, overlay=path).state_records[0]
@@ -1022,9 +1172,28 @@ def test_adoption_uses_normalized_physical_identity_for_existence_and_values(
     assert normalized.candidate.key != gas.key
     before = registry_bytes(root)
     report = adopt.adopt(path, root, dry_run=dry_run)
-    assert report.unplaced == ["F@ground"]
-    assert report.written == {}
-    assert registry_bytes(root) == before
+    assert report.unplaced == []
+    assert report.values == 1
+    after = registry_bytes(root)
+    assert {name: after[name] for name in before} == before
+    if dry_run:
+        assert after == before
+        return
+    registry = Registry.load(root)
+    containers = [
+        species
+        for species in registry.species.values()
+        if registry_state_candidate(species).key == normalized.candidate.key
+    ]
+    assert len(containers) == 1
+    container = containers[0]
+    assert container.candidate_scope == "reference_only"
+    stored = container.records[0]
+    assert state_record_content(stored) == state_record_content(normalized)
+    assert stored.existence == "confirmed"
+    assert stored.existence_source == "evidence for another physical target"
+    assert stored.status == "reviewed"
+    assert len(after) == len(before) + 1
 
 
 @pytest.mark.parametrize("section", ["properties", "thermo"])
@@ -1049,11 +1218,33 @@ def test_adoption_without_existence_payload_still_requires_the_complete_identity
             "phase": "gas",
         }
     )
-    path = write_yaml(tmp_path / "overlay.yaml", {section: {target: value}})
+    path = write_yaml(
+        tmp_path / "overlay.yaml",
+        {"state_records": {target: [{section: value, "phase": parse_state_id(target).phase}]}},
+    )
+    incoming = EvidenceCatalog.load_paths((path,)).state_records[0]
     before = registry_bytes(root)
     report = adopt.adopt(path, root)
-    assert report.unplaced == [target]
-    assert registry_bytes(root) == before
+    assert report.unplaced == []
+    assert report.values == 1
+    after = registry_bytes(root)
+    assert {name: after[name] for name in before} == before
+    assert len(after) == len(before) + 1
+    registry = Registry.load(root)
+    containers = [
+        species
+        for species in registry.species.values()
+        if registry_state_candidate(species).key == incoming.candidate.key
+    ]
+    assert len(containers) == 1
+    container = containers[0]
+    assert container.candidate_scope == "reference_only"
+    stored = container.records[0]
+    assert state_record_content(stored) == state_record_content(incoming)
+    assert stored.existence == "unknown"
+    assert stored.status == "imported"
+    evidence = EvidenceCatalog.load(root).state(incoming.candidate)
+    assert assess_state(incoming.candidate, evidence, CandidateSet()).verdict == "unknown"
 
 
 def test_adoption_cannot_choose_one_registry_alias_for_an_ambiguous_physical_identity(tmp_path):
@@ -1064,7 +1255,22 @@ def test_adoption_cannot_choose_one_registry_alias_for_an_ambiguous_physical_ide
     write_yaml(root / "species" / "alternative.yaml", duplicate)
     path = write_yaml(
         tmp_path / "overlay.yaml",
-        {"properties": {"F@ground": {"polarizability_A3": {"value": 1, "unit": "A3"}}}},
+        {
+            "state_records": {
+                "F@ground": [
+                    {
+                        "properties": {
+                            "polarizability_A3": {
+                                "value": 1,
+                                "unit": "A3",
+                                "review_scope": ["polarizability_A3"],
+                            }
+                        },
+                        "phase": "gas",
+                    }
+                ]
+            }
+        },
     )
     before = registry_bytes(root)
     report = adopt.adopt(path, root)
@@ -1078,11 +1284,16 @@ def test_ground_formula_alias_and_canonical_target_have_the_same_adoption(tmp_pa
     shutil.copytree(FIXTURE, root)
     value = {"value": 0.7, "unit": "A3", "evidence_tier": "estimated", "source": "test"}
     path = write_yaml(
-        tmp_path / "overlay.yaml", {"properties": {target: {"polarizability_A3": value}}}
+        tmp_path / "overlay.yaml",
+        {"state_records": {target: [{"properties": {"polarizability_A3": value}, "phase": "gas"}]}},
     )
     report = adopt.adopt(path, root)
     assert report.unplaced == []
-    record = Registry.load(root).species["F"].records[0].properties["polarizability_A3"]
+    record = next(
+        record.properties["polarizability_A3"]
+        for record in Registry.load(root).species["F"].records
+        if "polarizability_A3" in record.properties
+    )
     assert record.value == 0.7
     assert record.tier == "estimated"
 
@@ -1093,8 +1304,6 @@ def test_ground_formula_alias_and_canonical_target_have_the_same_adoption(tmp_pa
         {"reaction_order": "nonnumeric"},
         {"reaction_order": True},
         {"reference_temperature_K": "room temperature"},
-        {"preferred": "false"},
-        {"preferred": 1},
         {"parameters": {"value": "nonnumeric"}},
         {"parameters": {"value": True}},
         {"parameters": []},
@@ -1118,10 +1327,9 @@ def test_numeric_text_is_normalized_only_at_the_external_boundary_and_source_uni
             "reaction_order": "2",
             "reference_temperature_K": "300",
             "validity": {"minimum": "200", "maximum": None},
-            "preferred": False,
         }
     )
-    assert dataset.params == {"value": 1.5e-9}
+    assert dataset.parameters == {"value": 1.5e-9}
     assert dataset.reaction_order == 2
     assert dataset.reference_temperature_K == 300
     assert dataset.validity.minimum == 200
@@ -1133,10 +1341,9 @@ def test_numeric_text_is_normalized_only_at_the_external_boundary_and_source_uni
 @pytest.mark.parametrize(
     "constructor",
     [
-        lambda: NumericDataset("test", "rate_coefficient", "constant", preferred="false"),
         lambda: NumericDataset("test", "rate_coefficient", "constant", reaction_order="2"),
-        lambda: NumericDataset("test", "rate_coefficient", "constant", params={"value": True}),
-        lambda: NumericDataset("test", "rate_coefficient", "constant", params={"value": "1"}),
+        lambda: NumericDataset("test", "rate_coefficient", "constant", parameters={"value": True}),
+        lambda: NumericDataset("test", "rate_coefficient", "constant", parameters={"value": "1"}),
         lambda: Validity("gas_temperature", minimum="300"),
         lambda: Validity("gas_temperature", minimum=True),
         lambda: Property(True, "eV"),
@@ -1150,7 +1357,7 @@ def test_internal_numeric_records_do_not_accept_unvalidated_types(constructor):
 def test_adoption_preserves_state_attributes_without_requalifying_an_existing_energy(tmp_path):
     root, existence, _channels = energy_registry(tmp_path)
     document = yaml.safe_load(existence.read_text())
-    identity = document["states"]["Ar@auditlevel"]
+    identity = document["state_records"]["Ar@auditlevel"][0]
     identity.update(
         configuration="synthetic configuration",
         term="synthetic term",
@@ -1159,14 +1366,15 @@ def test_adoption_preserves_state_attributes_without_requalifying_an_existing_en
         degeneracy=5,
         lifetime_s=10,
         members=["specified component"],
-        excitation_energy_eV=20,
         source={"source_id": "individual level declaration"},
     )
     write_yaml(existence, document)
     report = adopt.adopt(existence, root)
     assert report.unplaced == []
     saved = Registry.load(root).species["Ar_level"]
-    incoming = saved.records[0]
+    incoming = next(
+        record for record in saved.records if record.configuration == "synthetic configuration"
+    )
     assert incoming.configuration == "synthetic configuration"
     assert incoming.term == "synthetic term"
     assert incoming.j == "2"
@@ -1175,7 +1383,11 @@ def test_adoption_preserves_state_attributes_without_requalifying_an_existing_en
     assert incoming.lifetime_s == 10
     assert incoming.members == ("specified component",)
     assert incoming.source["source_id"] == "individual level declaration"
-    assert saved.properties["excitation_energy_eV"].tier == "imported"
+    assert any(
+        record.properties["excitation_energy_eV"].tier == "imported"
+        for record in saved.records
+        if "excitation_energy_eV" in record.properties
+    )
     records = EvidenceCatalog.load(root).state(parse_state_id("Ar@auditlevel")).records
     assert any(record.configuration == incoming.configuration for record in records)
     assert any(
@@ -1191,7 +1403,7 @@ def test_invalid_numerical_values_remain_declared_values_without_becoming_gaps()
             "validity": {"minimum": 500, "maximum": 300},
         }
     )
-    assert dataset.params["value"] != dataset.params["value"]
+    assert dataset.parameters["value"] != dataset.parameters["value"]
     assert dataset.reaction_order == float("inf")
     assert dataset.validity.minimum == 500
     assert dataset.validity.maximum == 300

@@ -8,8 +8,10 @@ import pytest
 from reactgen import export
 from reactgen.case import Case, Limits
 from reactgen.chemistry import candidate_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
+from reactgen.quantities import assess
 from reactgen.records import (
     FormationReference,
     Property,
@@ -34,6 +36,7 @@ def records():
                     tier="reviewed",
                     formation_reference=reference,
                     provenance=SourceRef(provider=provider),
+                    review_scope=("enthalpy_formation_eV",),
                 )
             },
             provenance=SourceRef(provider=provider),
@@ -46,13 +49,21 @@ def records():
     )
 
 
-def selected_delta_h(result):
+def selected_delta_h(result, catalog):
     reaction = next(
         reaction
         for reaction in result.candidates.reactions.values()
         if reaction.process == "dissociation"
         and any(term.species == "F2@ground" for term in reaction.reactants)
         and any(term.species == "F@ground" and term.n == 2 for term in reaction.products)
+    )
+    assess(
+        DataRequest(reaction.id, "delta_h_eV"),
+        candidates=result.candidates,
+        evaluation=result.evaluation,
+        catalog=catalog,
+        conditions=result.evaluation.conditions,
+        selection=result.evaluation.data_selection,
     )
     return result.evaluation.thermochemical_calculations[reaction.id]["delta_h_eV"]
 
@@ -72,7 +83,7 @@ def test_anonymous_id_from_result_is_selectable_without_mutating_the_input_catal
         {"targets": {ground["id"]: {"enthalpy_formation_eV": {"record": chosen["record_id"]}}}}
     )
     selected = analyze(replace(base, data_selection=request), catalog)
-    assert selected_delta_h(selected).value == -3
+    assert selected_delta_h(selected, catalog).value == -3
     assert all(record.record_id is None for record in catalog.state_records)
     export.write(tmp_path, selected)
     saved = export.read(tmp_path, verify_views=True)
@@ -86,7 +97,7 @@ def test_anonymous_id_from_result_is_selectable_without_mutating_the_input_catal
         )
     )
     reloaded = analyze(replace(base, data_selection=request), reloaded_catalog)
-    assert selected_delta_h(reloaded).value == -3
+    assert selected_delta_h(reloaded, reloaded_catalog).value == -3
 
 
 def test_a_target_selector_does_not_remove_another_species_value_or_change_its_state_claim():
@@ -106,14 +117,19 @@ def test_a_target_selector_does_not_remove_another_species_value_or_change_its_s
         data_selection=request,
         limits=Limits(max_atoms=2, max_depth=1),
     )
-    first = analyze(case, EvidenceCatalog(state_records=initial))
+    first_catalog = EvidenceCatalog(state_records=initial)
+    first = analyze(case, first_catalog)
     enriched_atom = replace(
-        initial[0], properties=initial[0].properties | {"mass_amu": Property(19, "amu")}
+        initial[0],
+        properties=initial[0].properties
+        | {"mass_amu": Property(19, "amu", review_scope=("mass_amu",))},
     )
-    second = analyze(case, EvidenceCatalog(state_records=(enriched_atom, *initial[1:])))
+    second_catalog = EvidenceCatalog(state_records=(enriched_atom, *initial[1:]))
+    second = analyze(case, second_catalog)
     # The augmented source declaration has a different content ID. Its new
     # provenance reference must change, while the chemical calculation does not.
-    first_delta, second_delta = selected_delta_h(first), selected_delta_h(second)
+    first_delta = selected_delta_h(first, first_catalog)
+    second_delta = selected_delta_h(second, second_catalog)
     assert first_delta.value == second_delta.value == -3
     assert replace(first_delta, inputs=()) == replace(second_delta, inputs=())
     for state_id in ("F@ground", "F2@ground"):
@@ -134,7 +150,7 @@ def test_rejected_record_with_the_same_value_cannot_supply_formation_enthalpy():
             {"targets": {"F2@ground": {"enthalpy_formation_eV": {"record": record_id}}}}
         )
         result = analyze(replace(case, data_selection=selection), catalog)
-        delta = selected_delta_h(result)
+        delta = selected_delta_h(result, catalog)
         if record_id == "good":
             assert delta.value == -1
             assert [
@@ -147,12 +163,12 @@ def test_rejected_record_with_the_same_value_cannot_supply_formation_enthalpy():
 
 
 def test_existing_canonical_record_ids_are_preserved():
-    original = replace(records()[0], record_id="saved-legacy-id")
-    assert selectable_state_record_id(original) == "saved-legacy-id"
-    assert selectable_state_record_id(replace(original, properties={})) == "saved-legacy-id"
+    original = replace(records()[0], record_id="local-scientific-record")
+    assert selectable_state_record_id(original) == "local-scientific-record"
+    assert selectable_state_record_id(replace(original, properties={})) == "local-scientific-record"
 
 
-def test_native_source_identity_cannot_change_target_when_legacy_record_id_is_absent():
+def test_native_source_identity_cannot_change_target_without_a_local_record_id():
     first, second = (candidate_state({gas: 1}, 0) for gas in ("Ar", "Ne"))
     source = SourceRef(provider="local", collection="table", record_id="row1")
     declarations = tuple(
@@ -163,9 +179,9 @@ def test_native_source_identity_cannot_change_target_when_legacy_record_id_is_ab
         EvidenceCatalog(state_records=declarations)
 
 
-def test_anonymous_legacy_declarations_without_native_ids_stay_separate_by_target():
+def test_anonymous_declarations_without_source_ids_stay_separate_by_target():
     first, second = (candidate_state({gas: 1}, 0) for gas in ("Ar", "Ne"))
-    declarations = tuple(StateRecord("legacy container", state) for state in (first, second))
+    declarations = tuple(StateRecord("shared container", state) for state in (first, second))
     catalog = EvidenceCatalog(state_records=declarations)
     identifiers = {selectable_state_record_id(record) for record in catalog.state_records}
     assert len(identifiers) == 2

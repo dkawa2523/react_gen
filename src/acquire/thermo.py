@@ -8,8 +8,12 @@ conditions. Values remain imported until their own domain review.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from acquire import targets, thermo
+from acquire.results import Acquired
 from acquire.targets import chemical_identity, ground_problem
+from reactgen.data_requests import DataRequest
 from reactgen.naming import parse_formula
 
 JOULE_PER_EV = 96485.33212  # J/mol per eV/molecule
@@ -27,6 +31,7 @@ class Thermo:
     entropy_method: str | None = None
     package_version: str | None = None
     identity: dict = field(default_factory=dict)
+    attempt_status: str | None = None
 
     @property
     def known(self) -> bool:
@@ -51,14 +56,17 @@ def fetch(names: list[str], composition: dict[str, dict[str, int]] | None = None
     """
 
     if not available():
-        return [Thermo(name, error="chemicals is not installed") for name in names]
+        return [
+            Thermo(name, error="chemicals is not installed", attempt_status="failed")
+            for name in names
+        ]
     wanted = composition or {}
     return [_one(name, wanted.get(name)) for name in names]
 
 
 def _one(name: str, wanted: dict[str, int] | None) -> Thermo:
     if problem := ground_problem(name):
-        return Thermo(name, error=problem)
+        return Thermo(name, error=problem, attempt_status="not_supported")
     import chemicals
     from chemicals import CAS_from_any, Hfg, Hfg_methods, S0g, S0g_methods, search_chemical
 
@@ -67,11 +75,19 @@ def _one(name: str, wanted: dict[str, int] | None) -> Thermo:
         metadata = search_chemical(cas)
         formula = metadata.formula
     except (ValueError, LookupError) as error:
-        return Thermo(name, error=f"{type(error).__name__}: {str(error)[:60]}")
+        return Thermo(
+            name, error=f"{type(error).__name__}: {str(error)[:60]}", attempt_status="not_found"
+        )
 
     target = wanted or parse_formula(name)
     if target and parse_formula(formula) != target:
-        return Thermo(name, cas, formula, error=f"resolves to {formula}, a different compound")
+        return Thermo(
+            name,
+            cas,
+            formula,
+            error=f"resolves to {formula}, a different compound",
+            attempt_status="identity_unresolved",
+        )
 
     # Pin the selected upstream table, rather than saving a value with only a
     # package-level citation. Explicit method bypasses a separate constants
@@ -135,3 +151,18 @@ def _record(item: Thermo, name: str, value: float, unit: str, citation: str) -> 
         },
         **reference,
     }
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    return targets.acquire_ground(
+        inputs,
+        requests,
+        thermo,
+        citation=inputs.get("citation", "chemicals package, bundled thermodynamic tables"),
+        provider="chemicals",
+        source_type="thermo",
+    )
+
+
+INPUT_FIELDS = frozenset(["citation", "queries", "species"])
+FILE_FIELDS = frozenset(["species"])

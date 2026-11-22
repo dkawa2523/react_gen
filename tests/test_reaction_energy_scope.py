@@ -3,15 +3,16 @@
 The synthetic energies test logical dependencies, not empirical gas values.
 """
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
 
 from reactgen import yamlio
-from reactgen.assessment import assess_reaction_evidence, assess_thermochemistry
+from reactgen.assessment import assess_reaction_evidence, assess_thermochemistry, evaluate
 from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state, electron_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import (
     EvidenceCatalog,
     ReactionEvidence,
@@ -19,6 +20,8 @@ from reactgen.evidence import (
     reaction_record_candidate,
 )
 from reactgen.model import CandidateSet, ReactionCandidate, StateCandidate, Term
+from reactgen.process import checked_balance, conservation_assessment, equation_assessment
+from reactgen.quantities import assess
 from reactgen.records import (
     FormationReference,
     Property,
@@ -44,6 +47,7 @@ def _state_record(state: StateCandidate, **energies: float) -> StateRecord:
                 formation_reference=FormationReference(0, "standard_elements", 100000)
                 if name == "enthalpy_formation_eV"
                 else None,
+                review_scope=(name,),
             )
             for name, value in energies.items()
         },
@@ -112,8 +116,10 @@ def _case(process: str):
         process,
         states,
         energy_properties={
-            "threshold_eV": Property(threshold, "eV", tier="reviewed"),
-            "delta_e_eV": Property(delta, "eV", tier="reviewed"),
+            "threshold_eV": Property(
+                threshold, "eV", tier="reviewed", review_scope=("threshold_eV",)
+            ),
+            "delta_e_eV": Property(delta, "eV", tier="reviewed", review_scope=("delta_e_eV",)),
         },
         tier="reviewed",
         review_scope=("channel_assertion", "threshold_eV", "delta_e_eV"),
@@ -143,8 +149,16 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
     same_id: bool,
 ) -> None:
     reaction, candidates, states, record = _case(process)
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     original, original_values = assess_thermochemistry(
-        reaction, candidates, states, ReactionEvidence((record,)), Conditions()
+        reaction,
+        candidates,
+        states,
+        ReactionEvidence((record,)),
+        Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert original.verdict == baseline
     another = replace(
@@ -160,8 +174,16 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
     results = []
     for ordered in ((record, another), (another, record)):
         evidence = ReactionEvidence(ordered)
+        reaction_balance = checked_balance(reaction, candidates.states)
+        _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
         result, values = assess_thermochemistry(
-            reaction, candidates, states, evidence, Conditions()
+            reaction,
+            candidates,
+            states,
+            evidence,
+            Conditions(),
+            conservation=conservation_assessment(reaction, reaction_balance),
+            process=matched_process,
         )
         assert result.verdict == (
             threshold_verdict if quantity == "threshold_eV" else delta_verdict
@@ -173,6 +195,43 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
         assert assess_reaction_evidence(reaction, evidence).verdict == "pass"
         results.append((result, values))
     assert results[0] == results[1]
+
+
+def test_charge_defect_compares_only_endpoint_references() -> None:
+    reaction, candidates, states, record = _case("charge_exchange")
+    zero = replace(
+        record.energy_properties["delta_e_eV"],
+        definition="products_minus_reactants",
+        formation_reference=FormationReference(0, "standard_elements", 100000),
+    )
+    reference = replace(record, energy_properties={"delta_e_eV": zero})
+    thermal = replace(
+        reference,
+        energy_properties={
+            "delta_e_eV": replace(zero, value=-4.0, formation_reference=FormationReference(298.15))
+        },
+    )
+
+    def compare(*records):
+        reaction_balance = checked_balance(reaction, candidates.states)
+        _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
+        return assess_thermochemistry(
+            reaction,
+            candidates,
+            states,
+            ReactionEvidence(records),
+            Conditions(),
+            conservation=conservation_assessment(reaction, reaction_balance),
+            process=matched_process,
+        )
+
+    assert compare(reference)[0].verdict == "pass"
+    assert compare(reference, thermal) == compare(thermal, reference) == compare(reference)
+    pending, values = compare(thermal)
+    assert pending.verdict == "unknown"
+    assert values["charge_transfer_energy_defect_eV"] == -3
+    assert "source_delta_e_eV" not in values
+    assert pending.requirements[0].quantity == "delta_e_eV.formation_reference.temperature_K"
 
 
 @pytest.mark.parametrize("quantity", ["threshold_eV", "delta_e_eV"])
@@ -202,15 +261,23 @@ def test_lifecycle_and_claim_scope_remain_independent_of_other_quantities(
             scope: replace(record.energy_properties[scope], value=20.0, status=status)
         },
     )
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     result, values = assess_thermochemistry(
-        reaction, candidates, states, ReactionEvidence((record, another)), Conditions()
+        reaction,
+        candidates,
+        states,
+        ReactionEvidence((record, another)),
+        Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     expected = "unknown" if status == "conflicting" and scope == "threshold_eV" else "pass"
     assert result.verdict == expected
     assert ("threshold_eV" in values) == (expected == "pass")
 
 
-@pytest.mark.parametrize("quantity", ["threshold_eV", "deltaE_products_minus_reactants_eV"])
+@pytest.mark.parametrize("quantity", ["threshold_eV", "delta_e_eV"])
 def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: Path, quantity):
     reaction, candidates, states, record = _case("ionization")
     entry = {
@@ -219,18 +286,28 @@ def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: 
         "type": "ionization",
         "status": "reviewed",
         "source": {"citation": "laboratory first declaration"},
-        "review_scope": ["channel_assertion", "threshold_eV", "delta_e_eV"],
-        "threshold_eV": record.threshold_eV,
-        "deltaE_products_minus_reactants_eV": record.delta_e_eV,
+        "review_scope": ["channel_assertion"],
+        "energy_properties": {
+            name: asdict(prop) for name, prop in record.energy_properties.items()
+        },
     }
     other = {
         **entry,
         "id": "independent-declaration",
         "source": {"citation": "laboratory second declaration"},
-        quantity: entry[quantity] + 1,
+        "energy_properties": entry["energy_properties"]
+        | {
+            quantity: entry["energy_properties"][quantity]
+            | {"value": entry["energy_properties"][quantity]["value"] + 1}
+        },
     }
     source = tmp_path / "snapshot.yaml"
-    source.write_text(yamlio.dump({"records": [entry, other]}), encoding="utf-8")
+    source.write_text(
+        yamlio.dump(
+            {"records": [entry, other], "snapshot_version": 1, "kind": "scientific_records"}
+        ),
+        encoding="utf-8",
+    )
     direct = EvidenceCatalog.load_paths((source,))
     target = reaction_record_candidate(direct.reaction_records[0])
     overlay = tmp_path / "overlay.yaml"
@@ -245,11 +322,27 @@ def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: 
         encoding="utf-8",
     )
     staged = EvidenceCatalog.load_paths((overlay,))
+    reaction_balance = checked_balance(target, candidates.states)
+    _, matched_process = equation_assessment(target, candidates.states, reaction_balance)
     before = assess_thermochemistry(
-        target, candidates, states, direct.reaction(target), Conditions()
+        target,
+        candidates,
+        states,
+        direct.reaction(target),
+        Conditions(),
+        conservation=conservation_assessment(target, reaction_balance),
+        process=matched_process,
     )
+    reaction_balance = checked_balance(target, candidates.states)
+    _, matched_process = equation_assessment(target, candidates.states, reaction_balance)
     after = assess_thermochemistry(
-        target, candidates, states, staged.reaction(target), Conditions()
+        target,
+        candidates,
+        states,
+        staged.reaction(target),
+        Conditions(),
+        conservation=conservation_assessment(target, reaction_balance),
+        process=matched_process,
     )
     assert before == after
     assert before[0].verdict == ("unknown" if quantity == "threshold_eV" else "pass")
@@ -267,7 +360,9 @@ def test_source_disagreement_preserves_independent_formation_and_gibbs_calculati
         "test",
         0,
     )
-    candidates = CandidateSet(states={state.id: state for state in (atom, molecule)})
+    candidates = CandidateSet(
+        states={state.id: state for state in (atom, molecule)}, reactions={reaction.id: reaction}
+    )
     coefficients = (2.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     thermo = Thermo(
         coefficients,
@@ -278,6 +373,7 @@ def test_source_disagreement_preserves_independent_formation_and_gibbs_calculati
         tier="reviewed",
         phase="gas",
         standard_pressure_Pa=100000,
+        review_scope=("thermochemical_model",),
     )
     states = {
         state.id: StateEvidence(
@@ -293,39 +389,54 @@ def test_source_disagreement_preserves_independent_formation_and_gibbs_calculati
         "association",
         (atom, molecule),
         energy_properties={
-            "threshold_eV": Property(1.0, "eV", tier="reviewed"),
-            "delta_e_eV": Property(1.0, "eV", tier="reviewed"),
+            "threshold_eV": Property(1.0, "eV", tier="reviewed", review_scope=("threshold_eV",)),
+            "delta_e_eV": Property(1.0, "eV", tier="reviewed", review_scope=("delta_e_eV",)),
         },
         tier="reviewed",
     )
     conditions = Conditions(gas_temperature_K=300)
-    _, original = assess_thermochemistry(
-        reaction, candidates, states, ReactionEvidence((record,)), conditions
-    )
-    _, disputed = assess_thermochemistry(
-        reaction,
-        candidates,
-        states,
-        ReactionEvidence(
-            (
-                record,
-                replace(
-                    record,
-                    id="another",
-                    energy_properties={
-                        "threshold_eV": Property(2.0, "eV", tier="reviewed"),
-                        "delta_e_eV": Property(2.0, "eV", tier="reviewed"),
-                    },
-                ),
+
+    def quantities(records):
+        catalog = EvidenceCatalog(
+            state_records=tuple(row for evidence in states.values() for row in evidence.records),
+            reaction_records=records,
+        )
+        evaluation = evaluate(candidates, catalog, conditions)
+        results = {
+            name: assess(
+                DataRequest(reaction.id, name),
+                candidates=candidates,
+                evaluation=evaluation,
+                catalog=catalog,
+                conditions=conditions,
             )
-        ),
-        conditions,
+            for name in (
+                "delta_h_eV",
+                "delta_g_eV",
+                "equilibrium_constant_number_density",
+            )
+        }
+        return results
+
+    original = quantities((record,))
+    disputed = quantities(
+        (
+            record,
+            replace(
+                record,
+                id="another",
+                energy_properties={
+                    "threshold_eV": Property(
+                        2.0, "eV", tier="reviewed", review_scope=("threshold_eV",)
+                    ),
+                    "delta_e_eV": Property(
+                        2.0, "eV", tier="reviewed", review_scope=("delta_e_eV",)
+                    ),
+                },
+            ),
+        )
     )
-    assert "delta_h_eV" in disputed
-    assert "delta_g_eV" in disputed
-    assert "equilibrium_constant_number_density" in disputed
-    assert disputed == {
-        name: value
-        for name, value in original.items()
-        if name not in {"threshold_eV", "source_delta_e_eV"}
-    }
+    for name in ("delta_h_eV", "delta_g_eV", "equilibrium_constant_number_density"):
+        assert original[name]["status"] == disputed[name]["status"] == "available"
+        assert original[name]["value"] == disputed[name]["value"]
+        assert original[name]["conditions"] == disputed[name]["conditions"]

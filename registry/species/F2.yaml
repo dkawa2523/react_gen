@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: F2
-display_name: F2
 molecular_identity:
   smiles: FF
   source:
@@ -19,231 +18,311 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
 metadata:
-  status: literature_supported
   notes:
   - Molecular fluorine formed by fluorine recombination.
-properties:
-  enthalpy_formation_eV:
-    value: 0.0
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula verified against the
-      registry
-  entropy_J_mol_K:
-    value: 202.8
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula verified against the
-      registry
-  vibrational_quantum_eV:
-    value: 0.0991
-    unit: eV
-    source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500 K
-  collision_radius_A:
-    source: chemicals package bundled molecular property tables, CAS 7782-41-4
-    unit: A
-    value: 1.6785
-  dipole_moment_D:
-    source: chemicals package bundled molecular property tables, CAS 7782-41-4
-    unit: D
-    value: 0.0
-  well_depth_K:
-    source: chemicals package bundled molecular property tables, CAS 7782-41-4
-    unit: K
-    value: 112.6
-  polarizability_A3:
-    source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp; Fluorine
-      diatomic listed as F2, 1998Gus/Rui:163
-    unit: A3
-    value: 1.16
-thermo:
-  low:
-  - 3.20832415
-  - 0.00125919179
-  - 3.89747979e-06
-  - -7.22184984e-09
-  - 3.31837862e-12
-  - -1034.25794
-  - 5.61903589
-  high:
-  - 3.86166219
-  - 0.000788367679
-  - -1.8198294e-07
-  - -9.1743656e-12
-  - 2.65193472e-15
-  - -1232.38655
-  - 2.04119855
-  t_min: 200.0
-  t_mid: 1000.0
-  t_max: 6000.0
-  phase: gas
-  standard_pressure_Pa: 100000.0
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: F2
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, F2, TPIS89
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  method: calculated
-  evidence_tier: reviewed
-  status: reviewed
-  review_scope:
-  - thermochemical_model
-  source_declaration:
-    source_entry:
-      name: F2
-      composition:
-        F: 2
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 3.20832415
-          - 0.00125919179
-          - 3.89747979e-06
-          - -7.22184984e-09
-          - 3.31837862e-12
-          - -1034.25794
-          - 5.61903589
-        - - 3.86166219
-          - 0.000788367679
-          - -1.8198294e-07
-          - -9.1743656e-12
-          - 2.65193472e-15
-          - -1232.38655
-          - 2.04119855
-        note: TPIS89
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-    previous_registry_declaration:
-      high:
-      - 3.86166219
-      - 0.000788367679
-      - -1.8198294e-07
-      - -9.1743656e-12
-      - 2.65193472e-15
-      - -1232.38655
-      - 2.04119855
-      low:
-      - 3.20832415
-      - 0.00125919179
-      - 3.89747979e-06
-      - -7.22184984e-09
-      - 3.31837862e-12
-      - -1034.25794
-      - 5.61903589
-      source: cantera bundled thermodynamic data, listed as F2 in nasa_gas.yaml
-      t_max: 6000.0
-      t_mid: 1000.0
-      t_min: 200.0
 records:
-- record_id: NASA_TM4513_Cantera_3.2.0:F2
-  species: F2
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
-  source: *id001
-  status: imported
-  tier: imported
-  source_declaration:
-    source_entry:
-      name: F2
-      composition:
-        F: 2
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 3.20832415
-          - 0.00125919179
-          - 3.89747979e-06
-          - -7.22184984e-09
-          - 3.31837862e-12
-          - -1034.25794
-          - 5.61903589
-        - - 3.86166219
-          - 0.000788367679
-          - -1.8198294e-07
-          - -9.1743656e-12
-          - 2.65193472e-15
-          - -1232.38655
-          - 2.04119855
-        note: TPIS89
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
   properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7782-41-4
+      review_scope:
+      - collision_radius_A
+      source: chemicals package bundled molecular property tables, CAS 7782-41-4
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7782-41-4
+        unit: A
+        value: 1.6785
+      status: imported
+      unit: A
+      value: 1.6785
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7782-41-4
+      review_scope:
+      - dipole_moment_D
+      source: chemicals package bundled molecular property tables, CAS 7782-41-4
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7782-41-4
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
     enthalpy_formation_eV:
-      value: -1.306531194852968e-10
-      unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
-        standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula
+          verified against the registry
       review_scope:
       - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula
+        verified against the registry
       source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
+        source: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula
+          verified against the registry
+        unit: eV
+        value: 0.0
+      status: imported
+      unit: eV
+      value: 0.0
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7782-41-4, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 202.8
+      status: imported
+      unit: J/mol/K
+      value: 202.8
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:F2
+      review_scope:
+      - excitation_energy_eV
+      source: registry:F2
+      source_declaration: registry:F2
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Fluorine diatomic listed as F2, 1998Gus/Rui:163
+      review_scope:
+      - polarizability_A3
+      source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+        Fluorine diatomic listed as F2, 1998Gus/Rui:163
+      source_declaration:
+        source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Fluorine diatomic listed as F2, 1998Gus/Rui:163
+        unit: A3
+        value: 1.16
+      status: imported
+      unit: A3
+      value: 1.16
+      evidence_tier: imported
+    vibrational_quantum_eV:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - vibrational_quantum_eV
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.0991
+      status: imported
+      unit: eV
+      value: 0.0991
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7782-41-4
+      review_scope:
+      - well_depth_K
+      source: chemicals package bundled molecular property tables, CAS 7782-41-4
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7782-41-4
+        unit: K
+        value: 112.6
+      status: imported
+      unit: K
+      value: 112.6
+      evidence_tier: imported
+  provenance:
+    source_id: registry:F2
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:F2
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: F2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 3.86166219
+    - 0.000788367679
+    - -1.8198294e-07
+    - -9.1743656e-12
+    - 2.65193472e-15
+    - -1232.38655
+    - 2.04119855
+    low:
+    - 3.20832415
+    - 0.00125919179
+    - 3.89747979e-06
+    - -7.22184984e-09
+    - 3.31837862e-12
+    - -1034.25794
+    - 5.61903589
+    method: calculated
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        F2, TPIS89
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: F2
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      F2, TPIS89
+    source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      previous_registry_declaration:
+        high:
+        - 3.86166219
+        - 0.000788367679
+        - -1.8198294e-07
+        - -9.1743656e-12
+        - 2.65193472e-15
+        - -1232.38655
+        - 2.04119855
+        low:
+        - 3.20832415
+        - 0.00125919179
+        - 3.89747979e-06
+        - -7.22184984e-09
+        - 3.31837862e-12
+        - -1034.25794
+        - 5.61903589
+        source: cantera bundled thermodynamic data, listed as F2 in nasa_gas.yaml
+        t_max: 6000.0
+        t_mid: 1000.0
+        t_min: 200.0
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      source_entry:
+        composition:
+          F: 2
+        name: F2
+        thermo:
+          data:
+          - - 3.20832415
+            - 0.00125919179
+            - 3.89747979e-06
+            - -7.22184984e-09
+            - 3.31837862e-12
+            - -1034.25794
+            - 5.61903589
+          - - 3.86166219
+            - 0.000788367679
+            - -1.8198294e-07
+            - -9.1743656e-12
+            - 2.65193472e-15
+            - -1232.38655
+            - 2.04119855
+          model: NASA7
+          note: TPIS89
+          temperature-ranges:
+          - 200.0
+          - 1000.0
+          - 6000.0
+      thermodynamic_reference:
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
+        element_basis: elements_standard_states
+        formation_temperature_K: 298.15
+        primary_report: https://ntrs.nasa.gov/citations/19940013151
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
+        software_default_reference_pressure_Pa: 101325.0
+        standard_pressure_Pa: 100000.0
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed
+  record_id: local-state:0b9bb64689f20d6f5d76
+  molecular_identity:
+    smiles: FF
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Fluorine (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782414
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782414
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
         temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          F2, TPIS89
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: F2
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        F2, TPIS89
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: TPIS89
         parent_thermo:
-          low:
-          - 3.20832415
-          - 0.00125919179
-          - 3.89747979e-06
-          - -7.22184984e-09
-          - 3.31837862e-12
-          - -1034.25794
-          - 5.61903589
           high:
           - 3.86166219
           - 0.000788367679
@@ -252,54 +331,226 @@ records:
           - 2.65193472e-15
           - -1232.38655
           - 2.04119855
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
+          low:
+          - 3.20832415
+          - 0.00125919179
+          - 3.89747979e-06
+          - -7.22184984e-09
+          - 3.31837862e-12
+          - -1034.25794
+          - 5.61903589
           phase: gas
-          standard_pressure_Pa: 100000.0
           source:
-            provider: NASA
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, F2, TPIS89
             collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
+            provider: NASA
             record_id: F2
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, F2,
-              TPIS89
+            release: Cantera-3.2.0
             url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: TPIS89
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-- record_id: ATcT_1.228:7782-41-4*0
-  species: F2
-  phase: gas
-  source: &atct_f2
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 7782-41-4*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
-  molecular_identity: {smiles: FF, source: *atct_f2}
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, F2, TPIS89
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: F2
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: -1.306531194852968e-10
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      F2, TPIS89
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: F2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:F2
+  review_scope: []
+  source:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      F2, TPIS89
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: F2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
+    source_entry:
+      composition:
+        F: 2
+      name: F2
+      thermo:
+        data:
+        - - 3.20832415
+          - 0.00125919179
+          - 3.89747979e-06
+          - -7.22184984e-09
+          - 3.31837862e-12
+          - -1034.25794
+          - 5.61903589
+        - - 3.86166219
+          - 0.000788367679
+          - -1.8198294e-07
+          - -9.1743656e-12
+          - 2.65193472e-15
+          - -1232.38655
+          - 2.04119855
+        model: NASA7
+        note: TPIS89
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
+    thermodynamic_reference:
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
+      element_basis: elements_standard_states
+      formation_temperature_K: 298.15
+      primary_report: https://ntrs.nasa.gov/citations/19940013151
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
+      software_default_reference_pressure_Pa: 101325.0
+      standard_pressure_Pa: 100000.0
+  species: F2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
   status: imported
-  tier: imported
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 0.0
-      unit: kJ/mol
       definition: standard_formation_enthalpy
       formation_reference:
-        temperature_K: 0.0
         basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 7782-41-4*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
       review_scope:
       - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
         atct_formula: F2 (g)
         published_uncertainty: exact elemental reference
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 7782-41-4*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
+      status: reviewed
+      unit: kJ/mol
+      value: 0.0
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 7782-41-4*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
+  record_id: ATcT_1.228:7782-41-4*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 7782-41-4*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
+  source_declaration:
+    molecular_identity:
+      smiles: FF
+      source:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 7782-41-4*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: F2 (g)
+          published_uncertainty: exact elemental reference
+        status: reviewed
+        unit: kJ/mol
+        value: 0.0
+    record_id: ATcT_1.228:7782-41-4*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 7782-41-4*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
+    species: F2
+    status: imported
+    tier: imported
+  species: F2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+  molecular_identity:
+    smiles: FF
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 7782-41-4*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7

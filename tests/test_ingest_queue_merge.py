@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
-from reactgen import export, ingest
+from reactgen import adopt, export, ingest
 from reactgen.case import Case, Limits
+from reactgen.chemistry import declared_state_target
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
+from reactgen.records import qualified_channel_energy, qualified_reaction_observable
+from reactgen.structure import physical_state_id
 
 REGISTRY = Path(__file__).parent / "fixtures" / "mini"
 
@@ -50,6 +55,274 @@ def source(path: Path, species: str, *, provider: str = "lab") -> Path:
 
 def read(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_reference_scope_survives_ingest_and_explicit_registry_adoption(tmp_path):
+    registry = tmp_path / "registry"
+    shutil.copytree(REGISTRY, registry)
+    original = EvidenceCatalog.load(registry)
+    case = Case("reference scope", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    result = tmp_path / "result"
+    analysis = analyze(case, original)
+    export.write(result, analysis)
+    unmarked = source(tmp_path / "unmarked.yaml", "Ar")
+    record = read(unmarked)["records"][0]
+    document = {
+        "snapshot_version": 1,
+        "kind": "state_property",
+        "source": {"provider": "lab"},
+        "records": [
+            record,
+            {
+                "id": "level-difference",
+                "reaction": "e + Ar -> Ar+ + 2 e",
+                "type": "ionization",
+                "channel_scope": "energy_relation",
+                "energy_properties": {
+                    "delta_e_eV": {
+                        "value": 15.76,
+                        "unit": "eV",
+                        "definition": "products_minus_reactants",
+                    }
+                },
+            },
+        ],
+    }
+    marked = write(tmp_path / "marked.yaml", document | {"candidate_scope": "reference_only"})
+    overlay = tmp_path / "overlay.yaml"
+    assert ingest.ingest(marked, result, overlay).accepted == 2
+    for catalog in (EvidenceCatalog.load_paths((marked,)), EvidenceCatalog.load_paths((overlay,))):
+        assert all(record.candidate_scope == "reference_only" for record in catalog.state_records)
+        assert catalog.reaction_records[0].candidate_scope == "reference_only"
+        assert (
+            catalog.state_records[0].record_id
+            == EvidenceCatalog.load_paths((unmarked,)).state_records[0].record_id
+        )
+
+    assert adopt.adopt(overlay, registry).values == 2
+    reloaded = EvidenceCatalog.load(registry)
+    assert any(record.candidate_scope == "reference_only" for record in reloaded.state_records)
+    assert any(record.candidate_scope == "reference_only" for record in reloaded.reaction_records)
+    observed = analyze(case, reloaded)
+    assert observed.candidates.reactions == analysis.candidates.reactions
+    assert observed.metadata["generation"] == analysis.metadata["generation"]
+    saved = export.document(observed)
+    argon = next(state for state in saved["states"] if state["id"] == "Ar@ground")
+    assert {record.get("candidate_scope") for record in argon["evidence"]["records"]} == {
+        None,
+        "reference_only",
+    }
+
+
+def test_structure_records_follow_exact_variants_without_assigning_existence(tmp_path):
+    pytest.importorskip("rdkit.Chem", exc_type=ImportError)
+    registry = tmp_path / "registry"
+    shutil.copytree(REGISTRY, registry)
+    write(
+        registry / "species" / "C2H6O.yaml",
+        {
+            "id": "C2H6O",
+            "phase": "gas",
+            "composition": {"C": 2, "H": 6, "O": 1},
+            "records": [{"properties": {"mass_amu": {"value": 46, "unit": "amu"}}}],
+        },
+    )
+    case = Case.from_document(
+        {
+            "gases": ["C2H6O2"],
+            "supplies": ["e"],
+            "limits": {"max_depth": 1, "max_atoms": 10},
+            "screening": {"processes": ["dissociation"]},
+        }
+    )
+    original = analyze(case, EvidenceCatalog.load(registry))
+    result = tmp_path / "result"
+    export.write(result, original)
+    declarations = [
+        {
+            "species": "C2H6O",
+            "phase": "gas",
+            "structure": f"smiles:{structure}",
+            "review_scope": ["structure_identity"],
+            "source": {"provider": "fixture", "record_id": name},
+        }
+        for name, structure in (
+            ("ethanol", "CCO"),
+            ("dimethyl ether", "COC"),
+            ("ethanol carbon isotope", "[13CH3]CO"),
+        )
+    ]
+    wrong_charge = declarations[0] | {
+        "structure": "smiles:C[O+]C",
+        "source": {"provider": "fixture", "record_id": "wrong charge"},
+    }
+    snapshot = write(
+        tmp_path / "structures.yaml",
+        {
+            "snapshot_version": 1,
+            "kind": "state_property",
+            "records": [*declarations, wrong_charge],
+        },
+    )
+    overlay = tmp_path / "overlay.yaml"
+    report = ingest.ingest(snapshot, result, overlay)
+    assert report.accepted == len(declarations)
+    assert report.review[0]["reason"] == "SMILES composition or charge contradicts its input state"
+    staged = EvidenceCatalog.load(registry, overlay)
+    assert analyze(case, staged).candidates.reactions == original.candidates.reactions
+
+    observed = []
+    for item in declarations:
+        state = declared_state_target(item["species"], item)
+        assert state is not None
+        (selected,) = [record for record in staged.state(state).records if record.asserts_structure]
+        assert not selected.properties
+        assert selected.provenance.record_id == item["source"]["record_id"]
+        observed.append(physical_state_id(state.id))
+
+    pending = read(overlay)
+    for item in (record for records in pending["state_records"].values() for record in records):
+        if item["provenance"]["record_id"] == "ethanol carbon isotope":
+            continue
+        item.update(candidate_scope="nominate", evidence_tier="reviewed", status="reviewed")
+    write(overlay, pending)
+    assert adopt.adopt(overlay, registry).values == len(declarations)
+    reread = EvidenceCatalog.load(registry)
+    nominated = {
+        physical_state_id(state.id) for state in reread.declared_states(nomination_only=True)
+    }
+    assert set(observed[:2]) <= nominated
+    assert observed[2] not in nominated
+    analysis = analyze(case, reread)
+    compared = export.write(tmp_path / "compared", analysis)
+    assert compared == export.read(tmp_path / "compared", verify_views=True)
+    assert all(state in analysis.candidates.states for state in observed[:2])
+    assert all(
+        analysis.evaluation.state_assessments[state]["state"].verdict == "unknown"
+        for state in observed[:2]
+    )
+    assert any(
+        state.state.kind == "composition" and state.composition == {"C": 2, "H": 6, "O": 1}
+        for state in analysis.candidates.states.values()
+    )
+
+
+def test_directional_reaction_properties_survive_ingest_and_adoption(tmp_path):
+    registry = tmp_path / "registry"
+    shutil.copytree(REGISTRY, registry)
+    case = Case(
+        "material ion reaction",
+        ("F2",),
+        supplies=("Ar+",),
+        limits=Limits(max_atoms=2, max_depth=1),
+    )
+    original = EvidenceCatalog.load(registry)
+    baseline = analyze(case, original)
+    result = tmp_path / "result"
+    export.write(result, baseline)
+    equation = "Ar+ + F2 -> Ar + F2+"
+    target = next(
+        reaction
+        for reaction in baseline.candidates.reactions.values()
+        if reaction.process == "charge_exchange" and "F2+@ground" in reaction.equation
+    )
+
+    def record(quantity, definition, conditions, value, tier):
+        return {
+            "reaction": equation,
+            "channel_scope": "energy_relation",
+            "review_scope": [quantity],
+            "energy_properties": {
+                quantity: {
+                    "definition": definition,
+                    "reaction_conditions": conditions,
+                    "value": value,
+                    "unit": "eV",
+                    "tier": tier,
+                    "review_scope": [quantity],
+                }
+            },
+        }
+
+    temperature = "delta_h_standard_eV"
+    barrier = "zero_point_corrected_barrier_eV"
+    records = [
+        record(
+            temperature,
+            "standard_reaction_enthalpy",
+            {"temperature_K": kelvin, "standard_pressure_Pa": 100000},
+            value,
+            tier,
+        )
+        for kelvin, value, tier in ((300, -0.2, "reviewed"), (500, -0.3, "imported"))
+    ] + [
+        record(
+            barrier,
+            "separated_reactants",
+            {"path_id": path, "direction": "forward"},
+            value,
+            "reviewed",
+        )
+        for path, value in (("path-a", 0.5), ("path-b", -0.1))
+    ]
+    source = write(
+        tmp_path / "calculation.yaml",
+        {
+            "snapshot_version": 1,
+            "kind": "reaction_energy",
+            "candidate_scope": "reference_only",
+            "source": {"provider": "test_calculation"},
+            "records": records,
+        },
+    )
+    overlay = tmp_path / "overlay.yaml"
+    assert ingest.ingest(source, result, overlay).accepted == len(records)
+    assert adopt.adopt(overlay, registry).values == len(records)
+
+    raw_catalog = EvidenceCatalog.load_paths((source,))
+    adopted_catalog = EvidenceCatalog.load(registry)
+    raw = raw_catalog.reaction(target)
+    adopted = adopted_catalog.reaction(target)
+    assert not raw.observable_records
+    assert not any(record.is_observable for record in adopted.related_records)
+    for found, process in (
+        (raw.related_records, "attested"),
+        (adopted.observable_records, target.process),
+    ):
+        assert len({record.id for record in found}) == len(records)
+        assert {record.process for record in found} == {process}
+        assert {record.provenance.provider for record in found} == {"test_calculation"}
+        assert {record.source_declaration["reaction"] for record in found} == {equation}
+        assert sorted(
+            record.energy_value(temperature)
+            for record in found
+            if temperature in record.energy_properties
+        ) == [-0.3, -0.2]
+        assert sorted(
+            record.energy_value(barrier) for record in found if barrier in record.energy_properties
+        ) == [-0.1, 0.5]
+        assert [
+            property_value.value
+            for record in found
+            if (property_value := qualified_reaction_observable(record, temperature)) is not None
+        ] == [-0.2]
+        assert all(not record.reviewed_for("channel_assertion") for record in found)
+        assert all(qualified_channel_energy(record, "delta_e_eV") is None for record in found)
+    reversed_target = replace(target, reactants=target.products, products=target.reactants)
+    for catalog in (raw_catalog, adopted_catalog):
+        reversed_evidence = catalog.reaction(reversed_target)
+        assert not reversed_evidence.observable_records
+        assert not any(record.is_observable for record in reversed_evidence.related_records)
+    assert not raw_catalog.state_records
+
+    observed = analyze(case, EvidenceCatalog.load_paths((registry, source)))
+    assert observed.candidates == baseline.candidates
+    assert observed.evaluation.reaction_assessments == baseline.evaluation.reaction_assessments
+
+    invalid = read(source)
+    invalid["records"][0]["reaction"] = "Ar+ + F2 -> Ar + F+"
+    with pytest.raises(ValueError, match="conserved material gas equation"):
+        EvidenceCatalog.load_paths((write(tmp_path / "unbalanced.yaml", invalid),))
 
 
 def test_different_source_ingest_does_not_erase_previous_unresolved_input(tmp_path):
@@ -115,34 +388,29 @@ def test_reordered_rows_do_not_duplicate_unresolved_work(tmp_path):
     document["records"].append(document["records"][0] | {"species": "Ne"})
     write(one, document)
     ingest.ingest(one, result, overlay)
-    write(one, document | {"records": list(reversed(document["records"]))})
+    write(
+        one,
+        document | {"records": list(reversed(document["records"]))},
+    )
     ingest.ingest(one, result, overlay)
     assert len(read(tmp_path / "review_queue.yaml")["review"]) == 2
 
 
-def test_legacy_queue_retains_source_context_and_can_resolve_same_input(tmp_path):
-    one = source(tmp_path / "source.yaml", "Xe")
-    document = read(one)
-    write(
-        tmp_path / "review_queue.yaml",
-        {
-            "snapshot": str(one.resolve()),
-            "source": document["source"],
-            "review": [{"original_record": document["records"][0], "reason": "no match"}],
-        },
-    )
-    result = bundle(tmp_path / "result", "Xe")
-    assert ingest.ingest(one, result, tmp_path / "overlay.yaml").accepted == 1
-    assert read(tmp_path / "review_queue.yaml")["review"] == []
-
-
-def test_corrupt_queue_does_not_get_overwritten_or_change_overlay(tmp_path):
+@pytest.mark.parametrize("field", ["original_record", "kind", "source", "snapshot"])
+def test_corrupt_queue_does_not_get_overwritten_or_change_overlay(tmp_path, field):
     result = bundle(tmp_path / "result", "Ar")
     overlay = tmp_path / "overlay.yaml"
     one = source(tmp_path / "source.yaml", "Ar")
-    queue = write(tmp_path / "review_queue.yaml", {"review": [{"original_record": None}]})
+    entry = {
+        "original_record": read(one)["records"][0],
+        "kind": "state_property",
+        "source": {"provider": "lab"},
+        "snapshot": str(one.resolve()),
+    }
+    entry[field] = None
+    queue = write(tmp_path / "review_queue.yaml", {"queue_version": 1, "review": [entry]})
     original = queue.read_bytes()
-    with pytest.raises(ValueError, match="original_record"):
+    with pytest.raises(ValueError, match=field):
         ingest.ingest(one, result, overlay)
     assert not overlay.exists()
     assert queue.read_bytes() == original

@@ -27,10 +27,12 @@ REACTION = ReactionCandidate(
 )
 
 
-def dataset(identifier: str = "native", **changes: object) -> NumericDataset:
+def dataset(
+    identifier: str = "native", *, kind: str = "rate_coefficient", **changes: object
+) -> NumericDataset:
     document = {
         "id": identifier,
-        "kind": "rate_coefficient",
+        "kind": kind,
         "form": "constant",
         "unit": "m3/s",
         "observable": "reaction_rate",
@@ -38,6 +40,7 @@ def dataset(identifier: str = "native", **changes: object) -> NumericDataset:
         "parameters": {"value": 1e-15},
         "status": "reviewed",
         "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 1000, "unit": "K"},
+        "review_scope": [kind],
     }
     document.update(changes)
     return normalized_dataset(document)
@@ -159,12 +162,13 @@ def test_native_curve_does_not_imply_a_point_query_or_distribution(energy) -> No
     assert native.requirements == ()
     assert "scalar point" in native.scope
     use = data_use(REACTION, evidence, conditions)
-    assert use.status == "needs_input"
+    assert use.status == "needs_transform"
     assert use.value is None
     assert use.datasets == (native,)
-    assert {item.responsibility for item in use.requirements} == {"external_models", "transforms"}
-    assert use.required_inputs == ("electron_energy_distribution",)
-    assert use.required_transforms == ("eedf_integration",)
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }
 
 
 @pytest.mark.parametrize(
@@ -192,6 +196,7 @@ def test_curve_threshold_comparison_requires_a_common_collision_coordinate(
                     "value": threshold,
                     "unit": "eV",
                     "evidence_tier": "reviewed",
+                    "review_scope": ["threshold_eV"],
                     "source_declaration": {"frame": frame},
                 }
             },
@@ -232,11 +237,11 @@ def test_native_probability_and_surface_rate_have_independent_requirements() -> 
     assert native.status == "valid"
     assert native.value == 0.4
     assert native.requirements == ()
-    assert use.status == "needs_input"
+    assert use.status == "needs_transform"
     assert use.value == native.value
-    assert {item.quantity for item in use.requirements} == {
-        "surface_incident_flux_model",
-        "surface_flux_conversion",
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "surface_incident_flux_model"),
+        ("transforms", "surface_flux_conversion"),
     }
 
 
@@ -268,7 +273,9 @@ def test_nonoverlapping_curve_domains_are_not_a_numerical_conflict() -> None:
         use = data_use(
             REACTION, ReactionEvidence(overlay_datasets=sources), Conditions(electron_energy_eV=3)
         )
-        assert use.status == "needs_input"
+        assert use.status == "needs_transform"
+        assert {item.status for item in use.datasets} == {"valid"}
+        assert not any(item.responsibility == "user_inputs" for item in use.requirements)
         assert use.disagreements == ()
         assert use.dataset_id == "high"
 
@@ -303,7 +310,11 @@ def test_curve_comparison_uses_only_common_numeric_and_source_domain(tmp_path) -
     )
     assert all(item.status == "valid" and item.value is None for item in use.datasets)
     assert use.disagreements == ()
-    assert use.status == "needs_input"
+    assert use.status == "needs_transform"
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }
 
 
 def test_coefficient_purpose_keeps_native_transport_curves_and_uses_collision_quantity() -> None:
@@ -311,10 +322,13 @@ def test_coefficient_purpose_keeps_native_transport_curves_and_uses_collision_qu
     momentum = replace(curve("momentum"), observable="momentum_transfer")
     evidence = ReactionEvidence(overlay_datasets=(momentum, elastic))
     use = data_use(REACTION, evidence, Conditions())
-    assert use.status == "needs_input"
+    assert use.status == "needs_transform"
     assert use.dataset_id == "elastic"
     assert use.disagreements == ()
-    assert use.required_inputs == ("electron_energy_distribution",)
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }
     assert all(item.status == "valid" for item in use.datasets)
     selected = data_use(
         REACTION,
@@ -329,8 +343,6 @@ def test_coefficient_purpose_keeps_native_transport_curves_and_uses_collision_qu
     assert selected.dataset_id is None
     assert selected.status == "unavailable"
     assert selected.datasets[1].observable == "momentum_transfer"
-    assert selected.required_inputs == ()
-    assert selected.required_transforms == ()
     assert [
         (item.responsibility, item.target, item.quantity) for item in selected.requirements
     ] == [
@@ -348,7 +360,10 @@ def test_source_preference_cannot_choose_a_different_observable_or_rate_law() ->
         DataSelection({"cross_section": QuantitySelection(methods=("measured",))}),
     )
     assert use.dataset_id == "elastic"
-    assert use.required_inputs == ("electron_energy_distribution",)
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }
     ordinary = dataset("ordinary")
     empirical = replace(dataset("empirical"), reaction_order=3, unit="m6/s", method="measured")
     use = data_use(
@@ -358,7 +373,10 @@ def test_source_preference_cannot_choose_a_different_observable_or_rate_law() ->
         DataSelection({"rate_coefficient": QuantitySelection(methods=("measured",))}),
     )
     assert use.dataset_id is None
-    assert use.required_inputs == ("rate_law_selection",)
+    assert use.status == "unavailable"
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("source_selection", "data_selection")
+    }
 
 
 @pytest.mark.parametrize("condition", [100, 1100])
@@ -381,7 +399,7 @@ def test_supplied_condition_outside_table_is_not_a_missing_input(tmp_path, condi
     assert use.datasets[0].status == "out_of_range"
     assert use.datasets[0].requirements == ()
     assert "table" in use.datasets[0].reason
-    assert use.required_inputs == ()
+    assert not any(item.responsibility == "user_inputs" for item in use.requirements)
 
 
 def test_source_applicability_can_be_broader_than_the_numeric_table(tmp_path) -> None:
@@ -439,7 +457,6 @@ def test_native_missing_conditions_record_the_actual_input_boundary_once() -> No
         "native",
         "conditions.gas_temperature_K",
     )
-    assert native.required_inputs == ("gas_temperature",)
 
 
 def test_applicability_source_gap_is_independent_of_user_condition() -> None:
@@ -447,7 +464,7 @@ def test_applicability_source_gap_is_independent_of_user_condition() -> None:
     use = data_use(
         REACTION, ReactionEvidence(overlay_datasets=(source,)), Conditions(gas_temperature_K=350)
     )
-    assert use.status == "needs_input"
+    assert use.status == "unavailable"
     assert [(item.responsibility, item.target, item.quantity) for item in use.requirements] == [
         ("source_information", "native", "dataset_applicability_conditions"),
     ]
@@ -462,13 +479,14 @@ def test_aggregate_requirements_keep_each_record_target() -> None:
         ("left", "conditions.gas_temperature_K"),
         ("right", "conditions.gas_temperature_K"),
     }
-    assert use.required_inputs == ("gas_temperature",)
+    assert {item.quantity for item in use.requirements if item.responsibility == "user_inputs"} == {
+        "conditions.gas_temperature_K"
+    }
 
 
 def test_no_matched_record_identifies_missing_quantity_within_supplied_evidence() -> None:
     use = data_use(REACTION, ReactionEvidence(), Conditions())
     assert use.status == "unavailable"
-    assert use.required_inputs == use.required_transforms == ()
     assert len(use.requirements) == 1
     missing = use.requirements[0]
     assert (missing.responsibility, missing.target, missing.quantity) == (
@@ -507,14 +525,14 @@ def test_arrhenius_uses_only_its_declared_formula_parameters(extra: float) -> No
         parameter_units={"Ea": "eV"},
         reference_temperature_K=300,
     )
-    changed = replace(base, params=base.params | {"unconsumed_source_column": extra})
+    changed = replace(base, parameters=base.parameters | {"unconsumed_source_column": extra})
     conditions = Conditions(gas_temperature_K=350)
     first = data_use(REACTION, ReactionEvidence(overlay_datasets=(base,)), conditions)
     second = data_use(REACTION, ReactionEvidence(overlay_datasets=(changed,)), conditions)
     assert second == first
     assert second.status == "coefficient"
     assert second.value == 1e-15
-    assert "unconsumed_source_column" in changed.params
+    assert "unconsumed_source_column" in changed.parameters
 
 
 @pytest.mark.parametrize("parameter", ["A", "b", "Ea"])
@@ -543,38 +561,5 @@ def test_unsupported_applicability_conditions_are_not_partially_accepted(conditi
                 "maximum": 500,
                 "unit": "K",
                 condition: "extra condition",
-            }
-        )
-
-
-def test_legacy_physical_conditions_stay_unresolved_instead_of_becoming_applicable() -> None:
-    source = dataset(
-        validity={
-            "quantity": "gas_temperature",
-            "minimum": 300,
-            "maximum": 500,
-            "unit": "K",
-            "conditions": {"electron_regime": "thermal"},
-        }
-    )
-    use = data_use(
-        REACTION, ReactionEvidence(overlay_datasets=(source,)), Conditions(gas_temperature_K=350)
-    )
-    assert use.status == "needs_input"
-    assert use.value == 1e-15
-    assert use.requirements[0].responsibility == "external_models"
-    assert use.requirements[0].quantity == "dataset_applicability.electron_regime"
-    assert use.required_inputs == ("dataset_applicability.electron_regime",)
-
-
-def test_legacy_conditions_must_be_a_mapping() -> None:
-    with pytest.raises(ValueError, match="validity.conditions must be a mapping"):
-        dataset(
-            validity={
-                "quantity": "gas_temperature",
-                "minimum": 300,
-                "maximum": 500,
-                "unit": "K",
-                "conditions": "unknown",
             }
         )

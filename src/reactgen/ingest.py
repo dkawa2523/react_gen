@@ -23,9 +23,10 @@ from reactgen.model import (
     ReactionCandidate,
     StateCandidate,
     Term,
-    bind_transformation_states,
 )
 from reactgen.records import (
+    REACTION_OBSERVABLE_DEFINITIONS,
+    STRUCTURE_IDENTITY,
     NumericDataset,
     ReactionRecord,
     bind_dataset_target,
@@ -37,6 +38,7 @@ from reactgen.records import (
     reaction_has_numeric_declaration,
     reaction_record_payload,
     relocated_asset_payload,
+    review_scope,
     scientific_datasets_equivalent,
     scientific_reaction_content,
     scientific_record_key,
@@ -47,7 +49,9 @@ from reactgen.records import (
     state_record_payload,
     validate_numerical_targets,
 )
-from reactgen.structure import physical_equation_key, physical_state_id
+from reactgen.scientific_assets import ScientificAssetCopy
+from reactgen.structure import physical_equation_key, physical_state_id, structure_key
+from reactgen.transformations import bind_transformation_states
 
 
 @dataclass
@@ -109,6 +113,25 @@ class BundleIndex:
         matched = self.state_spellings.get(physical_state_id(candidate.id), ())
         return matched[0] if len(matched) == 1 else None
 
+    def structure_target(self, state: StateCandidate) -> str | None:
+        """Keep a verified graph under its own ID when only its inventory was requested."""
+        if structure_key(state) is None:
+            raise ValueError("structure_identity requires an explicit SMILES graph")
+        if matched := self.state(state.id):
+            return matched
+        for identifier in self.states:
+            candidate = parse_state_id(identifier)
+            if (
+                candidate is not None
+                and candidate.structure is None
+                and candidate.phase == state.phase
+                and candidate.composition == state.composition
+                and candidate.charge == state.charge
+                and (candidate.state == state.state or candidate.state.kind == "composition")
+            ):
+                return state.id
+        return None
+
 
 def ingest(
     snapshot_path: Path,
@@ -124,11 +147,20 @@ def ingest(
         raise ValueError("overlay path must differ from its reserved review_queue.yaml")
     prior_queue = _read_queue(queue_path)
     accepted = []
+    accepted_assets = []
+    asset_copy = ScientificAssetCopy(snapshot_path.parent, overlay_path.parent)
 
-    for index, record in enumerate(records):
+    for index, original in enumerate(records):
+        try:
+            record = asset_copy.portable(original)
+            context = asset_copy.portable({"source_declaration": source})["source_declaration"]
+        except ValueError as error:
+            target = "state" if original.get("species") else "reaction"
+            report.review.append(_queued(original, index, (), target, str(error)))
+            continue
         prior_accepted = report.accepted
         if record.get("species"):
-            _state_record(record, index, bundle, overlay, source, report)
+            _state_record(record, index, bundle, overlay, context, report)
         else:
             _reaction_record(
                 record,
@@ -136,20 +168,28 @@ def ingest(
                 kind,
                 bundle,
                 overlay,
-                source,
+                context,
                 snapshot_path,
                 overlay_path,
                 report,
             )
         if report.accepted > prior_accepted:
-            accepted.append(_queue_input(record, kind, source, snapshot_path))
+            accepted.append(_queue_input(original, kind, source, snapshot_path))
+            accepted_assets.append(
+                record | {"source_declaration": source_information(record, context)[1]}
+            )
+        elif original is not record:
+            report.review[-1]["original_record"] = deepcopy(original)
 
     current_queue = [
         entry | _queue_input(entry["original_record"], kind, source, snapshot_path)
         for entry in report.review
     ]
     remaining = _merge_queue(prior_queue, current_queue, accepted)
-    _write_outputs({overlay_path: overlay, queue_path: {"queue_version": 1, "review": remaining}})
+    _write_outputs(
+        {overlay_path: overlay, queue_path: {"queue_version": 1, "review": remaining}},
+        asset_copy.files_for(accepted_assets),
+    )
     report.pending_total = len(remaining)
     return report
 
@@ -183,7 +223,15 @@ def _state_record(
             )
         )
         return
-    target = bundle.state(declared.id)
+    try:
+        target = (
+            bundle.structure_target(declared)
+            if STRUCTURE_IDENTITY in review_scope(record)
+            else bundle.state(declared.id)
+        )
+    except ValueError as error:
+        report.review.append(_queued(record, index, (), "state", str(error)))
+        return
     if target is None:
         related = bundle.state(written)
         report.review.append(
@@ -207,7 +255,7 @@ def _state_record(
                 index,
                 (target,),
                 "state",
-                "no property, thermo or explicit existence payload",
+                "no property, thermo, structure identity or explicit existence payload",
             )
         )
         return
@@ -234,6 +282,7 @@ def _state_payload(record: dict, source: dict, target: StateCandidate) -> dict:
     if (
         not normalized.properties
         and normalized.thermo is None
+        and not normalized.asserts_structure
         and not any(
             name in record
             for name in (
@@ -378,7 +427,7 @@ def _matched_reaction_claim(
 ) -> ReactionRecord:
     quantities = (dataset,) if dataset is not None else ()
     claim = snapshot_reaction(record, source, datasets=quantities)
-    if claim is not None and claim.equation_key == target.equation_key:
+    if claim is not None and not claim.is_observable and claim.equation_key == target.equation_key:
         return claim
     # The explicit bundle ID is a physical target reference. Keep the original
     # declaration separately from the physical context supplied by that reference.
@@ -390,6 +439,15 @@ def _matched_reaction_claim(
     if any(state is None for state in states):
         raise ValueError(f"bundle reaction has an invalid state target: {target.id}")
     bound = tuple(state for state in states if state is not None)
+    if claim is not None and claim.is_observable:
+        return replace(
+            claim,
+            equation_key=equation,
+            states=bound,
+            family=target.family,
+            process=target.process,
+            stabilization=target.stabilization,
+        )
     if claim is not None:
         by_physical_id = {physical_state_id(state.id): state.id for state in bound}
         aliases = {state.id: by_physical_id[physical_state_id(state.id)] for state in claim.states}
@@ -502,6 +560,11 @@ def _matches_declared_channel(record: dict, *, target: str, bundle: BundleIndex)
         dataset_target_declaration(record), candidate, comparison=physical_equation_key
     ):
         return False
+    properties = record.get("energy_properties")
+    if isinstance(properties, dict) and properties.keys() & REACTION_OBSERVABLE_DEFINITIONS.keys():
+        # The exact directional equation carries the observable. Registry
+        # placement can additionally require selecting a process alias.
+        return parse_equation(str(record.get("reaction") or "")) is not None
     stabilization = record.get("stabilization")
     if stabilization is None and candidate.process in {"attachment", "recombination"}:
         stabilization = "unspecified"
@@ -552,63 +615,43 @@ def _queue_input(record: dict, kind: str, source: dict, path: Path) -> dict:
 
 
 def _read_queue(path: Path) -> list[dict]:
+    """Read queue v1 with explicit source context for each retained input."""
     if not path.is_file():
         return []
     document = yamlio.load(path.read_text(encoding="utf-8"))
     if not isinstance(document, dict) or not isinstance(document.get("review"), list):
         raise ValueError("review queue must contain a review list")
-    version = document.get("queue_version", 1)
+    yamlio.mapping(document, "review queue", {"queue_version", "review"})
+    version = document.get("queue_version")
     if type(version) is not int or version != 1:
         raise ValueError("unsupported review queue version")
     entries = []
     for item in document["review"]:
         if not isinstance(item, dict) or not isinstance(item.get("original_record"), dict):
             raise ValueError("review queue entries require original_record mappings")
-        entry = deepcopy(item)
-        for name in ("kind", "source", "snapshot"):
-            if name not in entry:
-                entry[name] = deepcopy(document.get(name))
-        if entry["source"] is None:
-            entry["source"] = {}
-        if not isinstance(entry["source"], dict):
+        if not isinstance(item.get("kind"), str) or not item["kind"].strip():
+            raise ValueError("review queue entries require a nonempty kind")
+        if not isinstance(item.get("source"), dict):
             raise ValueError("review queue source must be a mapping")
-        entries.append(entry)
+        if not isinstance(item.get("snapshot"), str) or not item["snapshot"].strip():
+            raise ValueError("review queue entries require a snapshot path")
+        entries.append(deepcopy(item))
     return entries
 
 
-def _queue_key(entry: dict, *, include_kind: bool = True) -> str:
-    context = {name: entry[name] for name in ("source", "original_record")}
-    if include_kind:
-        context["kind"] = entry["kind"]
+def _queue_key(entry: dict) -> str:
+    context = {name: entry[name] for name in ("kind", "source", "original_record")}
     return yamlio.dump(context, sort_keys=True, allow_unicode=True)
 
 
 def _merge_queue(prior: list[dict], current: list[dict], accepted: list[dict]) -> list[dict]:
     """Resolve only the same accepted input; keep other source declarations intact."""
     accepted_keys = {_queue_key(entry) for entry in accepted}
-    accepted_legacy = {
-        (entry["snapshot"], _queue_key(entry, include_kind=False)) for entry in accepted
-    }
-    remaining = [
-        entry
-        for entry in prior
-        if (
-            (entry["snapshot"], _queue_key(entry, include_kind=False)) not in accepted_legacy
-            if entry["kind"] is None
-            else _queue_key(entry) not in accepted_keys
-        )
-    ]
+    remaining = [entry for entry in prior if _queue_key(entry) not in accepted_keys]
     keyed = {_queue_key(entry): index for index, entry in enumerate(remaining)}
-    legacy = {
-        (entry["snapshot"], _queue_key(entry, include_kind=False)): index
-        for index, entry in enumerate(remaining)
-        if entry["kind"] is None
-    }
     for entry in current:
         key = _queue_key(entry)
-        existing = keyed.get(
-            key, legacy.get((entry["snapshot"], _queue_key(entry, include_kind=False)))
-        )
+        existing = keyed.get(key)
         if existing is None:
             keyed[key] = len(remaining)
             remaining.append(entry)
@@ -618,23 +661,27 @@ def _merge_queue(prior: list[dict], current: list[dict], accepted: list[dict]) -
     return remaining
 
 
-def _write_outputs(payloads: dict[Path, dict]) -> None:
+def _write_outputs(payloads: dict[Path, dict], assets: dict[Path, bytes] | None = None) -> None:
     """Commit overlay and its queue together, restoring both on ordinary IO failure."""
+    if assets and set(assets).intersection(path.resolve() for path in payloads):
+        raise ValueError("overlay outputs must not overwrite a calculation asset")
     token = uuid4().hex
     staged: list[tuple[Path, Path, Path | None]] = []
     committed: list[tuple[Path, Path, Path | None]] = []
     preserve_backup = False
     try:
-        for path, payload in payloads.items():
+        content = (assets or {}) | {
+            path: yamlio.dump(payload, sort_keys=False, allow_unicode=True).encode("utf-8")
+            for path, payload in payloads.items()
+        }
+        for path, data in content.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.exists() and not path.is_file():
                 raise ValueError(f"ingest output is not a file: {path}")
             temporary = path.with_name(f".{path.name}.{token}.tmp")
             backup = path.with_name(f".{path.name}.{token}.backup") if path.is_file() else None
             staged.append((path, temporary, backup))
-            temporary.write_text(
-                yamlio.dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8"
-            )
+            temporary.write_bytes(data)
             if backup is not None:
                 backup.write_bytes(path.read_bytes())
         try:

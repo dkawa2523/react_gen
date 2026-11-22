@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: C2H2
-display_name: C2H2
 composition:
   C: 2
   H: 2
@@ -13,62 +12,208 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
 metadata:
-  status: literature_supported
   notes:
   - Process feedstock identity; reaction acquisition remains explicit.
-properties:
-  enthalpy_formation_eV:
-    value: 2.36637
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula verified
-      against the registry
-  entropy_J_mol_K:
-    value: 200.9
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula verified
-      against the registry
-  vibrational_quantum_eV:
-    value: 0.1629
-    unit: eV
-    source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-      K
-  collision_radius_A:
-    source: chemicals package bundled molecular property tables, CAS 74-86-2
-    unit: A
-    value: 2.0165
-  dipole_moment_D:
-    source: chemicals package bundled molecular property tables, CAS 74-86-2
-    unit: D
-    value: 0.0
-  well_depth_K:
-    source: chemicals package bundled molecular property tables, CAS 74-86-2
-    unit: K
-    value: 231.8
-  polarizability_A3:
-    source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
-      Acetylene listed as C2H2, 1997Oln/Can:59
-    unit: A3
-    value: 3.487
-thermo:
-  high:
-  - 4.14756964
-  - 0.00596166664
-  - -2.37294852e-06
-  - 4.67412171e-10
-  - -3.61235213e-14
-  - 25935.9992
-  - -1.23028121
-  low:
-  - 0.808681094
-  - 0.0233615629
-  - -3.55171815e-05
-  - 2.80152437e-08
-  - -8.50072974e-12
-  - 26428.9807
-  - 13.9397051
-  source: cantera bundled thermodynamic data, listed as C2H2 in gri30.yaml
-  t_max: 3500.0
-  t_mid: 1000.0
-  t_min: 200.0
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 74-86-2
+      review_scope:
+      - collision_radius_A
+      source: chemicals package bundled molecular property tables, CAS 74-86-2
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 74-86-2
+        unit: A
+        value: 2.0165
+      status: imported
+      unit: A
+      value: 2.0165
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 74-86-2
+      review_scope:
+      - dipole_moment_D
+      source: chemicals package bundled molecular property tables, CAS 74-86-2
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 74-86-2
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula
+          verified against the registry
+      review_scope:
+      - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula
+          verified against the registry
+        unit: eV
+        value: 2.36637
+      status: imported
+      unit: eV
+      value: 2.36637
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 74-86-2, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 200.9
+      status: imported
+      unit: J/mol/K
+      value: 200.9
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:C2H2
+      review_scope:
+      - excitation_energy_eV
+      source: registry:C2H2
+      source_declaration: registry:C2H2
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Acetylene listed as C2H2, 1997Oln/Can:59
+      review_scope:
+      - polarizability_A3
+      source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+        Acetylene listed as C2H2, 1997Oln/Can:59
+      source_declaration:
+        source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Acetylene listed as C2H2, 1997Oln/Can:59
+        unit: A3
+        value: 3.487
+      status: imported
+      unit: A3
+      value: 3.487
+      evidence_tier: imported
+    vibrational_quantum_eV:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - vibrational_quantum_eV
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1629
+      status: imported
+      unit: eV
+      value: 0.1629
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 74-86-2
+      review_scope:
+      - well_depth_K
+      source: chemicals package bundled molecular property tables, CAS 74-86-2
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 74-86-2
+        unit: K
+        value: 231.8
+      status: imported
+      unit: K
+      value: 231.8
+      evidence_tier: imported
+  provenance:
+    source_id: registry:C2H2
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:C2H2
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: H2C2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 4.14756964
+    - 0.00596166664
+    - -2.37294852e-06
+    - 4.67412171e-10
+    - -3.61235213e-14
+    - 25935.9992
+    - -1.23028121
+    low:
+    - 0.808681094
+    - 0.0233615629
+    - -3.55171815e-05
+    - 2.80152437e-08
+    - -8.50072974e-12
+    - 26428.9807
+    - 13.9397051
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as C2H2 in gri30.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as C2H2 in gri30.yaml
+    source_declaration:
+      high:
+      - 4.14756964
+      - 0.00596166664
+      - -2.37294852e-06
+      - 4.67412171e-10
+      - -3.61235213e-14
+      - 25935.9992
+      - -1.23028121
+      low:
+      - 0.808681094
+      - 0.0233615629
+      - -3.55171815e-05
+      - 2.80152437e-08
+      - -8.50072974e-12
+      - 26428.9807
+      - 13.9397051
+      source: cantera bundled thermodynamic data, listed as C2H2 in gri30.yaml
+      t_max: 3500.0
+      t_mid: 1000.0
+      t_min: 200.0
+    status: imported
+    t_max: 3500.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:568fa246415d72a19598

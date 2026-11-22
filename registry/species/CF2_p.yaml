@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: CF2+
-display_name: CF2+
 composition:
   C: 1
   F: 2
@@ -12,92 +11,228 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 50.0069514
-    unit: amu
-    source: CF2 mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: null
-    unit: D
-    source: null
-  enthalpy_formation_eV:
-    value: 9.475702922560089
-    unit: eV
-    source: derived from CF2 ΔfH° and IE=11.362 eV
-    quality: estimated
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: estimated
   notes:
   - CF2+ appears in electron-impact dissociative ionization of CF4 and generated-pair
     ion reactions.
-thermo:
-  high:
-  - 5.155423
-  - 0.002052831
-  - -9.1173911e-07
-  - 1.8272761e-10
-  - -1.321364e-14
-  - 111431.22
-  - -0.778766841
-  low:
-  - 2.9783522
-  - 0.0060336602
-  - 6.5858785e-10
-  - -5.2129449e-09
-  - 2.6663021e-12
-  - 112126.75
-  - 10.9515563
-  source: cantera bundled thermodynamic data, listed as CF2+ in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
 records:
-- record_id: ATcT_1.228:54250-40-7*0
-  species: CF2+
+- evidence_tier: estimated
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
-  source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 54250-40-7*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
-  status: imported
-  tier: imported
   properties:
     enthalpy_formation_eV:
-      value: 908.38
-      unit: kJ/mol
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 0.0
-        basis: standard_elements
-      method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
+      method: unknown
+      provenance:
+        citation: derived from CF2 ΔfH° and IE=11.362 eV
       review_scope:
       - enthalpy_formation_eV
+      source: derived from CF2 ΔfH° and IE=11.362 eV
+      source_declaration:
+        quality: estimated
+        source: derived from CF2 ΔfH° and IE=11.362 eV
+        unit: eV
+        value: 9.475702922560089
+      status: imported
+      unit: eV
+      value: 9.475702922560089
+      evidence_tier: estimated
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:CF2+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:CF2+
+      source_declaration: registry:CF2+
+      status: estimated
+      unit: eV
+      value: 0.0
+      evidence_tier: estimated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: CF2 mass minus electron mass
+      review_scope:
+      - mass_amu
+      source: CF2 mass minus electron mass
+      source_declaration:
+        source: CF2 mass minus electron mass
+        unit: amu
+        value: 50.0069514
+      status: imported
+      unit: amu
+      value: 50.0069514
+      evidence_tier: imported
+  provenance:
+    source_id: registry:CF2+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:CF2+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: CF2+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: estimated
+  thermo:
+    high:
+    - 5.155423
+    - 0.002052831
+    - -9.1173911e-07
+    - 1.8272761e-10
+    - -1.321364e-14
+    - 111431.22
+    - -0.778766841
+    low:
+    - 2.9783522
+    - 0.0060336602
+    - 6.5858785e-10
+    - -5.2129449e-09
+    - 2.6663021e-12
+    - 112126.75
+    - 10.9515563
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as CF2+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as CF2+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 5.155423
+      - 0.002052831
+      - -9.1173911e-07
+      - 1.8272761e-10
+      - -1.321364e-14
+      - 111431.22
+      - -0.778766841
+      low:
+      - 2.9783522
+      - 0.0060336602
+      - 6.5858785e-10
+      - -5.2129449e-09
+      - 2.6663021e-12
+      - 112126.75
+      - 10.9515563
+      source: cantera bundled thermodynamic data, listed as CF2+ in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:aa83cbf6c80cbaf87542
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
+      method: evaluated
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 54250-40-7*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
         atct_formula: '[CF2]+ (g)'
+        ground_state_assignment:
+          source: https://doi.org/10.1002/chem.200801699
+          term: X 2A1
         published_uncertainty:
           absolute: 0.74
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
-        ground_state_assignment:
-          term: X 2A1
-          source: https://doi.org/10.1002/chem.200801699
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 54250-40-7*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
+      status: reviewed
+      unit: kJ/mol
+      value: 908.38
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 54250-40-7*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
+  record_id: ATcT_1.228:54250-40-7*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 54250-40-7*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: '[CF2]+ (g)'
+          ground_state_assignment:
+            source: https://doi.org/10.1002/chem.200801699
+            term: X 2A1
+          published_uncertainty:
+            absolute: 0.74
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 908.38
+    record_id: ATcT_1.228:54250-40-7*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 54250-40-7*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
+    species: CF2+
+    status: imported
+    tier: imported
+  species: CF2+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

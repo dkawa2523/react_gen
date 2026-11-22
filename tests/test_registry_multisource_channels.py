@@ -30,13 +30,13 @@ def _channel(identifier: str, value: float = 1e-16) -> dict:
         "id": identifier,
         "type": "elastic",
         "products": [{"species": "Ar"}, {"species": "O2"}],
-        "source_record": {"source_id": identifier, "citation": f"measurement {identifier}"},
+        "provenance": {"source_id": identifier, "citation": f"measurement {identifier}"},
         "data": {
             "datasets": [
                 {
                     "id": f"{identifier}-rate",
                     "kind": "rate_coefficient",
-                    "representation": "constant",
+                    "form": "constant",
                     "unit": "m3/s",
                     "parameters": {"value": value},
                     "validity": {
@@ -46,6 +46,7 @@ def _channel(identifier: str, value: float = 1e-16) -> dict:
                         "unit": "K",
                     },
                     "status": "reviewed",
+                    "review_scope": ["rate_coefficient"],
                 }
             ]
         },
@@ -187,7 +188,7 @@ def test_dataset_id_conflict_is_retained_for_numerical_assessment(tmp_path: Path
     candidate = registry_reaction_candidate(group[0], registry.species)
     assert candidate is not None
     evidence = EvidenceCatalog.load(root).reaction(candidate)
-    assert [dataset.params["value"] for dataset in evidence.datasets] == [1e-16, 2e-16]
+    assert [dataset.parameters["value"] for dataset in evidence.datasets] == [1e-16, 2e-16]
     use = data_use(candidate, evidence, Conditions(gas_temperature_K=350))
     assert use.status == "conflict"
     assert use.dataset_id is None

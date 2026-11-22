@@ -8,13 +8,19 @@ remain downstream. Added source states return through the same worklist.
 from __future__ import annotations
 
 from collections import ChainMap, Counter, deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from heapq import heappop, heappush
 from itertools import product
 
-from reactgen.balance import conservation, declares_nuclides, retained_nuclide_correspondence
-from reactgen.case import Case, Limits, RequestedReaction
+from reactgen.balance import (
+    conservation,
+    declares_nuclides,
+    mass_inventory,
+    nuclide_correspondence,
+    retained_nuclide_correspondence,
+)
+from reactgen.case import Case, Limits, RequestedReaction, screening_processes
 from reactgen.chemistry import (
     candidate_state,
     composition_groups,
@@ -33,18 +39,32 @@ from reactgen.model import (
     StateCandidate,
     StateKey,
     Term,
-    combine_transformations,
+    has_negative_electron_count,
     reaction_id,
+    reaction_scope_processes,
+)
+from reactgen.process import (
+    VERDICT_FAIL,
+    checked_balance,
+    classify_heavy_level_pair,
+    equation_assessment,
+    heavy_level_classification,
+    heavy_level_correspondence,
 )
 from reactgen.structure import (
+    PAIR_EDIT_PROCESSES,
     StructureUnavailable,
+    abstraction_transfer_roles,
+    bind_physical_state,
     charge_target_correspondence,
     fragment_edits,
     pair_edits,
     physical_state_key,
     resonant_charge_correspondence,
+    state_domains_overlap,
     structure_key,
 )
+from reactgen.transformations import combine_transformations, transformation_witnesses
 
 
 @dataclass(frozen=True)
@@ -64,6 +84,39 @@ class _LimitReached(RuntimeError):
 
 SourceChannel = tuple[ReactionCandidate, dict[str, StateCandidate]]
 
+_ELECTRON_CHARGE = {"attachment", "detachment", "ionization", "recombination"}
+_ELECTRON_LEVELS = {"excitation", "deexcitation", "level_transfer"}
+_ELECTRON_PARTITIONS = {
+    "dissociation",
+    "dissociative_attachment",
+    "dissociative_detachment",
+    "dissociative_ionization",
+    "dissociative_recombination",
+    "ion_pair_formation",
+}
+_ION_EXCHANGE = {"charge_exchange", "mutual_neutralization", "resonant_charge_exchange"}
+_HEAVY_TRANSFER = {"net_group_transfer", "net_group_exchange"}
+_HEAVY_ASSOCIATION = {"net_association", "net_association_loss"}
+_NEUTRAL_PARTITIONS = {"collision_induced_dissociation", "dissociation_with_level_transfer"}
+_ION_PARTITIONS = _NEUTRAL_PARTITIONS | {"dissociative_charge_transfer", "dissociative_detachment"}
+_ION_LEVELS = {"level_transfer", "ion_induced_excitation", "ion_induced_deexcitation"}
+_NEUTRAL_LEVELS = {"level_transfer", "quenching", "v_t_relaxation"}
+_HEAVY_SHARED = (
+    {"elastic", "collision_ionization"} | _HEAVY_TRANSFER | _HEAVY_ASSOCIATION | PAIR_EDIT_PROCESSES
+)
+_MECHANICAL_PROCESSES = {
+    "electron": {"elastic"} | _ELECTRON_CHARGE | _ELECTRON_LEVELS | _ELECTRON_PARTITIONS,
+    "ion": _HEAVY_SHARED
+    | _ION_EXCHANGE
+    | _ION_PARTITIONS
+    | _ION_LEVELS
+    | {"associative_detachment", "collisional_detachment"},
+    "neutral": _HEAVY_SHARED
+    | _NEUTRAL_LEVELS
+    | _NEUTRAL_PARTITIONS
+    | {"associative_ionization", "penning_ionization"},
+}
+
 
 def candidates(
     gases: tuple[str, ...],
@@ -73,6 +126,8 @@ def candidates(
     structures: dict[str, str] | None = None,
     known_states: tuple[StateCandidate, ...] = (),
     source_channels: tuple[SourceChannel, ...] = (),
+    families: tuple[str, ...] | None = None,
+    processes: tuple[str, ...] | None = None,
 ) -> CandidateSet:
     """Generate finite hypotheses; supplied particles alone are marked feed.
 
@@ -80,11 +135,21 @@ def candidates(
     them supplied or approving their properties.
     """
     case = Case(
-        "analysis", gases, limits=limits or Limits(), supplies=supplies, structures=structures or {}
+        "analysis",
+        gases,
+        limits=limits or Limits(),
+        supplies=supplies,
+        structures=dict(structures or {}),
     )
     supplied, gaps, _ = case.input_particles()
     return expand(
-        supplied, case.limits, gaps, known_states=known_states, source_channels=source_channels
+        supplied,
+        case.limits,
+        gaps,
+        known_states=known_states,
+        source_channels=source_channels,
+        families=families,
+        processes=processes,
     )
 
 
@@ -96,30 +161,44 @@ def expand(
     known_states: tuple[StateCandidate, ...] = (),
     source_channels: tuple[SourceChannel, ...] = (),
     requested: tuple[RequestedReaction, ...] = (),
+    families: tuple[str, ...] | None = None,
+    processes: tuple[str, ...] | None = None,
+    identify_graph_state: Callable[[StateCandidate], StateCandidate | None] | None = None,
+    state_aliases: Mapping[str, StateCandidate] | None = None,
 ) -> CandidateSet:
-    """Expand supplied particles and reactant-ready declared channels."""
+    """Expand supplied particles with only the selected reaction families and processes.
+
+    The same scope bounds the worklist and declared nominations. An explicit
+    equation outside the scope is an input conflict; other declarations can
+    still supply evidence to downstream evaluations.
+    """
+    groups = {state.id: state.members for state in (*known_states, *supplied) if state.members}
     nominations = tuple(
         (
             item.candidate,
             {
-                state.id: replace(state, origin="requested", introduced_by=("input.reactions",))
+                state.id: replace(
+                    state,
+                    origin="requested",
+                    introduced_by=("input.reactions",),
+                    members=groups.get(state.id, ()),
+                )
                 for state in item.states
             },
         )
         for item in requested
     )
-    return _Generator(limits, gaps, known_states, source_channels, nominations).run(supplied)
-
-
-def _can_extend_search(reaction: ReactionCandidate, states: Mapping[str, StateCandidate]) -> bool:
-    """A refuted gas inventory cannot introduce an exploration frontier."""
-    if reaction.surface is not None or any(
-        (state := states.get(term.species)) is None or state.phase != "gas"
-        for term in (*reaction.reactants, *reaction.products)
-    ):
-        return True
-    balance = conservation(reaction.reactants, reaction.products, states)
-    return balance.elements_conserved and balance.charge_conserved and not balance.isotope_conflicts
+    return _Generator(
+        limits,
+        gaps,
+        known_states,
+        source_channels,
+        nominations,
+        families,
+        processes,
+        identify_graph_state,
+        state_aliases or {},
+    ).run(supplied)
 
 
 class _Generator:
@@ -130,8 +209,25 @@ class _Generator:
         known_states: tuple[StateCandidate, ...],
         source_channels: tuple[SourceChannel, ...],
         nominations: tuple[SourceChannel, ...],
+        families: tuple[str, ...] | None,
+        processes: tuple[str, ...] | None,
+        identify_graph_state: Callable[[StateCandidate], StateCandidate | None] | None,
+        state_aliases: Mapping[str, StateCandidate],
     ) -> None:
         self.limits = limits
+        self._families = None if families is None else frozenset(families)
+        offered_families = _MECHANICAL_PROCESSES.keys() | {
+            reaction.family for reaction, _ in (*source_channels, *nominations)
+        }
+        self._processes = {
+            family: screening_processes(processes, family) for family in offered_families
+        }
+        self._mechanical_families = {
+            family
+            for family, names in _MECHANICAL_PROCESSES.items()
+            if (self._families is None or family in self._families)
+            and self._allows_any(family, names)
+        }
         self._max_atoms = limits.max_atoms or 2
         self.result = CandidateSet(
             limits=limits.document(),
@@ -149,16 +245,28 @@ class _Generator:
         self._scheduled: set[str] = set()
         self._known: dict[tuple, dict[str, StateCandidate]] = {}
         self._graph_keys: dict[str, str | None] = {}
+        self._identify_graph_state = identify_graph_state
+        self._state_aliases = state_aliases
+        self._verified_graph_ids = {state.id for state in state_aliases.values()}
+        self._identified_graph_states: dict[str, StateCandidate | None] = {}
+        self._abstraction_roles: dict[str, list[dict]] = {}
         for state in known_states:
             if state.phase == "gas" and state.id != ELECTRON:
                 self._known.setdefault(self._inventory_key(state), {})[state.id] = state
+        offered, self._declared_levels = self._scope_declarations(source_channels, nominations)
+        self._declared_ids = {reaction.id for reaction, _ in offered}
         self._declared_channels = tuple(
             sorted(
-                (*source_channels, *nominations),
+                offered,
                 key=lambda channel: (channel[0].origin == "requested", channel[0].id),
             )
         )
-        self._inspect_only = {reaction.id: (reaction, states) for reaction, states in nominations}
+        requested_ids = {reaction.id for reaction, _ in nominations}
+        self._inspect_only = {
+            reaction.id: (reaction, states)
+            for reaction, states in offered
+            if reaction.id in requested_ids
+        }
         self._declared_waiting: dict[str, list[int]] = {}
         self._declared_unmet: list[int] = []
         self._declared_ready: list[tuple[int, int]] = []
@@ -169,6 +277,50 @@ class _Generator:
                 self._declared_waiting.setdefault(identifier, []).append(index)
             if not required:
                 heappush(self._declared_ready, (1, index))
+
+    def _allows(self, family: str, process: str) -> bool:
+        selected = self._processes[family]
+        return selected is None or process in selected
+
+    def _allows_any(self, family: str, processes: Iterable[str]) -> bool:
+        selected = self._processes[family]
+        return selected is None or not selected.isdisjoint(processes)
+
+    def _allows_reaction(
+        self, family: str, process: str, classification: str | None = None
+    ) -> bool:
+        return (self._families is None or family in self._families) and self._allows_any(
+            family, reaction_scope_processes(process, classification)
+        )
+
+    def _scope_declarations(
+        self, source_channels: tuple[SourceChannel, ...], nominations: tuple[SourceChannel, ...]
+    ) -> tuple[list[SourceChannel], dict[tuple, SourceChannel]]:
+        ordinary = []
+        transitions: dict[tuple, list[SourceChannel]] = {}
+        for reaction, states in (*source_channels, *nominations):
+            reaction, correspondence, classification = _describe_level_declaration(reaction, states)
+            if not self._allows_reaction(reaction.family, reaction.process, classification):
+                if reaction.origin == "requested":
+                    raise ValueError(
+                        f"requested reaction is outside the selected reaction scope "
+                        f"({reaction.family}/{reaction.process}): {reaction.equation}"
+                    )
+                continue
+            if correspondence:
+                transitions.setdefault((classification, reaction.equation_key), []).append(
+                    (reaction, states)
+                )
+            else:
+                ordinary.append((reaction, states))
+        levels = {}
+        for key, choices in transitions.items():
+            preferred = _level_declaration(choices, classification=key[0])
+            if preferred is None:
+                ordinary.extend(choices)
+                continue
+            levels[key] = preferred
+        return [*ordinary, *levels.values()], levels
 
     @staticmethod
     def _inventory_key(state: StateCandidate) -> tuple:
@@ -225,6 +377,7 @@ class _Generator:
                 classes=current.classes | state.classes,
                 depth=min(current.depth, state.depth),
                 introduced_by=tuple(sorted(set(current.introduced_by) | set(state.introduced_by))),
+                members=current.members or state.members,
             )
             return existing
         self.result.states[state.id] = state
@@ -251,7 +404,9 @@ class _Generator:
         self._new_states.clear()
         for state_id in pending:
             state = self.result.states[state_id]
-            if state_id == ELECTRON or state.phase != "gas":
+            if state_id == ELECTRON or state.phase != "gas" or has_negative_electron_count(state):
+                continue
+            if not self._mechanical_families:
                 continue
             # The state remains a candidate product and can satisfy a declared
             # channel. This scope only controls the mechanical worklist.
@@ -261,23 +416,11 @@ class _Generator:
                 and (state.state.kind == "composition" or state.state.resolution != "resolved")
             ):
                 continue
-            if state.depth >= self.limits.max_depth:
-                self.result.completion["mechanical"] = False
-                reason = f"max_depth={self.limits.max_depth}"
-                if self.result.stop_reason == "closure":
-                    self.result.stop_reason = reason
-                self.result.unexpanded.append(
-                    {
-                        "depth": state.depth + 1,
-                        "category": "gas",
-                        "operation": "state_expansion",
-                        "participants": [state_id],
-                        "progress": "depth_limited",
-                        "reason": reason,
-                    }
-                )
-                continue
-            self._scheduled.add(state_id)
+            self._enqueue_state(state)
+
+    def _enqueue_state(self, state: StateCandidate) -> None:
+        self._scheduled.add(state.id)
+        if "electron" in self._mechanical_families:
             self._enqueue(
                 state.depth + 1,
                 self._electron(state, state.depth + 1),
@@ -285,28 +428,25 @@ class _Generator:
                     "depth": state.depth + 1,
                     "category": "electron",
                     "operation": "electron_transformations",
-                    "participants": [ELECTRON, state_id],
+                    "participants": [ELECTRON, state.id],
                 },
             )
-            for other_id in sorted(self._scheduled):
-                other = self.result.states[other_id]
-                pair = (min(state_id, other_id), max(state_id, other_id))
-                depth = max(state.depth, other.depth) + 1
-                iterator = (
-                    self._ion_pair(state, other, depth)
-                    if state.charge or other.charge
-                    else self._neutral_pair(state, other, depth)
-                )
-                self._enqueue(
-                    depth,
-                    iterator,
-                    {
-                        "depth": depth,
-                        "category": "ion" if state.charge or other.charge else "neutral",
-                        "operation": "heavy_pair_transformations",
-                        "participants": list(pair),
-                    },
-                )
+        for other_id in sorted(self._scheduled):
+            other = self.result.states[other_id]
+            family = "ion" if state.charge or other.charge else "neutral"
+            if family not in self._mechanical_families:
+                continue
+            depth = max(state.depth, other.depth) + 1
+            self._enqueue(
+                depth,
+                self._heavy_pair(state, other, depth, family),
+                {
+                    "depth": depth,
+                    "category": family,
+                    "operation": "heavy_pair_transformations",
+                    "participants": sorted((state.id, other.id)),
+                },
+            )
 
     def _enqueue(self, depth: int, iterator: Iterator[_Proposal | None], descriptor: dict) -> None:
         self._task_order += 1
@@ -328,6 +468,12 @@ class _Generator:
                 continue
             self._enqueue(depth, iterator, descriptor)
             if proposal is not None:
+                if not self._allows_reaction(
+                    proposal.family,
+                    proposal.process,
+                    proposal.transformation.get("process_classification"),
+                ):
+                    continue
                 self._active["next_process"] = proposal.process
             if self.result.trials >= self.limits.max_candidate_trials:
                 raise _LimitReached(f"max_candidate_trials={self.limits.max_candidate_trials}")
@@ -357,21 +503,21 @@ class _Generator:
         if existing is not None:
             self._merge_transformation(existing, reaction.transformation)
             return
-        if not _can_extend_search(reaction, ChainMap(self.result.states, states)):
+        available = ChainMap(self.result.states, states)
+        equation, _ = equation_assessment(reaction, available, checked_balance(reaction, available))
+        if equation.verdict == VERDICT_FAIL:
+            # Keep the verdict inspectable without spending the frontier's budget.
             self._inspect_only[reaction.id] = (reaction, states)
             return
         if cut_reason is not None:
             self._record_declared_limit(reaction, depth, cut_reason)
-            return
-        if depth > self.limits.max_depth:
-            self._record_declared_limit(reaction, depth, f"max_depth={self.limits.max_depth}")
             return
         products = tuple(
             replace(state, classes=state.classes - {"feed"}, depth=depth)
             for term in reaction.products
             if (state := states.get(term.species)) is not None and state.key not in self._state_keys
         )
-        if capacity := self._capacity_limit(products):
+        if capacity := self._registration_limit(products, depth):
             limit, maximum = capacity
             self._record_declared_limit(reaction, depth, f"{limit}={maximum}")
             return
@@ -398,12 +544,23 @@ class _Generator:
 
     def _record_unexpanded(self, reason: str) -> None:
         """Expose remaining owned tasks, without serialising iterators or a resume checkpoint."""
+        depth_limited = reason.startswith("max_depth=")
         pending = [
-            {**entry[3], "progress": "pending", "reason": reason}
+            {
+                **entry[3],
+                "progress": "depth_limited" if depth_limited else "pending",
+                "reason": reason,
+            }
             for entry in sorted(self._tasks, key=lambda entry: entry[:2])
         ]
         if self._active is not None:
-            pending.append({**self._active, "reason": reason})
+            pending.append(
+                {
+                    **self._active,
+                    "progress": "depth_limited" if depth_limited else self._active["progress"],
+                    "reason": reason,
+                }
+            )
         for state_id in sorted(self._new_states - {ELECTRON}):
             state = self.result.states[state_id]
             if state.phase == "gas":
@@ -452,21 +609,98 @@ class _Generator:
             "resonant_charge_exchange",
         }:
             return
+        if transformation["kind"] == "level_transition" and (
+            declared := self._declared_levels.get(
+                (transformation.get("process_classification"), reaction.equation_key)
+            )
+        ):
+            reaction = replace(reaction, process=declared[0].process)
         reaction = replace(reaction, id=reaction_id(reaction.key))
+        if self._coalesce_abstraction(reaction, proposal.products):
+            return
         existing = self.result.reactions.get(reaction.id)
         if existing is not None:
             self._merge_transformation(existing, reaction.transformation)
             return
-        if capacity := self._capacity_limit(proposal.products):
+        if capacity := self._registration_limit(proposal.products, proposal.depth):
             limit, maximum = capacity
             reason = f"{limit}={maximum}"
-            if limit == "max_reactions":
+            if limit in {"max_depth", "max_reactions"}:
                 raise _LimitReached(reason)
             self._record_state_limit(proposal, reason)
             return
         for state in proposal.products:
             self._add_state(state)
         self.result.reactions[reaction.id] = reaction
+
+    def _coalesce_abstraction(
+        self, offered: ReactionCandidate, products: tuple[StateCandidate, ...]
+    ) -> bool:
+        """Keep one mechanical branch for the same mapped, state-resolved H transfer."""
+        if offered.family != "neutral" or offered.process not in {
+            "radical_abstraction",
+            "net_group_transfer",
+        }:
+            return False
+        if not all(
+            self._allows("neutral", process)
+            for process in ("net_group_transfer", "radical_abstraction")
+        ):
+            return False
+        inlets = (self.result.states[term.species] for term in offered.reactants)
+        if any(
+            not state.structure or state.state.resolution != "resolved"
+            for state in (*inlets, *products)
+        ):
+            return False
+        if offered.process == "net_group_transfer":
+            if offered.id in self._declared_ids:
+                return False
+            graph = self.result.reactions.get(_same_equation_id(offered, "radical_abstraction"))
+            if graph and any(
+                _same_abstraction_transfer(roles, offered.transformation)
+                for roles in self._abstraction_roles.get(graph.id, ())
+            ):
+                self._merge_transformation(graph, offered.transformation)
+                return True
+            return False
+        roles = abstraction_transfer_roles(offered.transformation)
+        if roles is None:
+            return False
+        known = self._abstraction_roles.setdefault(offered.id, [])
+        if roles not in known:
+            known.append(roles)
+        return self._replace_inventory_witness(offered, roles)
+
+    def _replace_inventory_witness(self, graph: ReactionCandidate, roles: dict) -> bool:
+        inventory_id = _same_equation_id(graph, "net_group_transfer")
+        inventory = self.result.reactions.get(inventory_id)
+        if inventory is None or inventory_id in self._declared_ids:
+            return False
+        matched: list[dict] = []
+        other: list[dict] = []
+        for witness in transformation_witnesses(inventory.transformation):
+            group = matched if _same_abstraction_transfer(roles, witness) else other
+            group.append(witness)
+        if not matched:
+            return False
+        existing = self.result.reactions.get(graph.id)
+        if other and existing is None and len(self.result.reactions) >= self.limits.max_reactions:
+            return False  # Keep the inventory branch intact when the graph cannot be registered.
+        if other:
+            self.result.reactions[inventory_id] = replace(
+                inventory, transformation=combine_transformations(other)
+            )
+        else:
+            del self.result.reactions[inventory_id]
+        # This graph is another witness for an already admitted branch, even
+        # when its recipe is encountered on the one-step boundary inspection.
+        graph = replace(graph, depth=min(graph.depth, inventory.depth))
+        self.result.reactions[graph.id] = existing or graph
+        self._merge_transformation(
+            existing or graph, combine_transformations((graph.transformation, *matched))
+        )
+        return True
 
     def _record_state_limit(self, proposal: _Proposal, reason: str) -> None:
         """Retain the first skipped registration while exploring existing states."""
@@ -484,7 +718,14 @@ class _Generator:
                 "reason": reason,
             }
 
-    def _capacity_limit(self, products: tuple[StateCandidate, ...]) -> tuple[str, int] | None:
+    def _registration_limit(
+        self, products: tuple[StateCandidate, ...], depth: int
+    ) -> tuple[str, int] | None:
+        # A boundary state may have no selected transformation, or only yield
+        # already registered branches. Check depth only after an actual new
+        # branch is known. The shared worklist and trial budget bound inspection.
+        if depth > self.limits.max_depth:
+            return "max_depth", self.limits.max_depth
         additions = {state.key for state in products if state.key not in self._state_keys}
         if len(self.result.states) + len(additions) > self.limits.max_species:
             return "max_species", self.limits.max_species
@@ -505,8 +746,17 @@ class _Generator:
             "two_level_transition",
         }:
             return False
-        projected = proposal.reactants
-        if kind in {"collision_partition", "collision_ionization", "detachment"}:
+        if kind in {"charge_change", "collision_ionization", "detachment"}:
+            pairs = [(transformation["parent"], transformation["product"])]
+            if collider := transformation.get("collider"):
+                pairs.append((collider, transformation.get("collider_product", collider)))
+            products = {state.id: state for state in proposal.products}
+            return any(
+                initial != final
+                and nuclide_correspondence(self.result.states[initial], products[final]) is None
+                for initial, final in pairs
+            )
+        if kind == "collision_partition":
             collider = self.result.states[transformation["collider"]]
             final_id = transformation.get("collider_product", collider.id)
             if any(
@@ -514,19 +764,30 @@ class _Generator:
                 for state in proposal.products
             ):
                 # The exact nuclear structure of the mapped partner is retained.
-                projected = (transformation["parent"],)
-                if kind == "collision_partition":
-                    parent = self.result.states[projected[0]]
-                    if not declares_nuclides(parent):
-                        return False
-                    fragments = tuple(Term(name) for name in transformation["fragments"])
-                    inventory = {parent.id: parent, **{s.id: s for s in proposal.products}}
-                    balance = conservation((Term(parent.id),), fragments, inventory)
-                    return bool(balance.isotope_unresolved)
-        return any(declares_nuclides(self.result.states[state]) for state in projected)
+                parent = self.result.states[transformation["parent"]]
+                if not declares_nuclides(parent):
+                    return False
+                fragments = tuple(Term(name) for name in transformation["fragments"])
+                inventory = {parent.id: parent, **{s.id: s for s in proposal.products}}
+                balance = conservation((Term(parent.id),), fragments, inventory)
+                return bool(balance.isotope_unresolved)
+        return any(declares_nuclides(self.result.states[state]) for state in proposal.reactants)
 
     def _merge_transformation(self, reaction: ReactionCandidate, offered: dict) -> None:
-        combined = combine_transformations((reaction.transformation, offered))
+        existing = reaction.transformation
+        combined = combine_transformations(
+            mapping
+            for item in (existing, offered)
+            if (
+                mapping := {
+                    key: value for key, value in item.items() if key != "process_classification"
+                }
+            )
+        )
+        if classification := existing.get("process_classification") or offered.get(
+            "process_classification"
+        ):
+            combined = combined | {"process_classification": classification}
         if combined != reaction.transformation:
             self.result.reactions[reaction.id] = replace(reaction, transformation=combined)
 
@@ -543,6 +804,7 @@ class _Generator:
             depth=depth,
             introduced_by=("inventory_hypothesis",),
         )
+        base = bind_physical_state(base, self._state_aliases)
         found = {base.id: base}
         for identifier in self._inventory.get(key, ()):
             existing = self.result.states[identifier]
@@ -572,22 +834,66 @@ class _Generator:
             )
         )
 
+    def _intact_charge_variants(
+        self, target: StateCandidate, charge: int, depth: int
+    ) -> Iterator[StateCandidate]:
+        """Preserve known atomic nuclei and filter intact molecular hypotheses.
+
+        Changing an atom's charge does not require rediscovering its explicitly
+        declared isotope. For molecules, a charge change alone does not assign
+        a Lewis graph or electronic state; retain composition hypotheses and
+        only the known alternatives compatible with the parent's constraints.
+        """
+        variants = {state.id: state for state in self._variants(target.composition, charge, depth)}
+        atomic_nucleus = None
+        if (
+            is_atom(target.composition)
+            and (target.structure or "").startswith("smiles:")
+            and declares_nuclides(target)
+            and (nuclei := mass_inventory(target)) is not None
+        ):
+            element = next(iter(target.composition))
+            mass = next(iter(nuclei)).removesuffix(element)
+            sign = "+" if charge > 0 else "-" if charge < 0 else ""
+            magnitude = str(abs(charge)) if abs(charge) > 1 else ""
+            atomic_nucleus = candidate_state(
+                target.composition,
+                charge,
+                phase=target.phase,
+                structure=f"smiles:[{mass}{element}{sign}{magnitude}]",
+                depth=depth,
+                introduced_by=("intact_atomic_nucleus",),
+            )
+            atomic_nucleus = bind_physical_state(atomic_nucleus, self._state_aliases)
+            variants.setdefault(atomic_nucleus.id, atomic_nucleus)
+        for identifier in sorted(variants):
+            variant = variants[identifier]
+            if atomic_nucleus is not None and nuclide_correspondence(target, variant) is not True:
+                continue
+            if charge_target_correspondence(target, variant) is not False:
+                yield variant
+
     def _electron(self, target: StateCandidate, depth: int) -> Iterator[_Proposal | None]:
         reactants = (ELECTRON, target.id)
-        yield _Proposal(
-            "electron",
-            "elastic",
-            reactants,
-            (electron_state(), target),
-            depth,
-            {"kind": "internal_identity", "target": target.id},
-        )
-        iterators = [
-            self._electron_charge(target, depth),
-            self._level_transitions(target, depth),
-            self._electron_partitions(target, depth),
-        ]
-        if target.structure:
+        if self._allows("electron", "elastic"):
+            yield _Proposal(
+                "electron",
+                "elastic",
+                reactants,
+                (electron_state(), target),
+                depth,
+                {"kind": "internal_identity", "target": target.id},
+            )
+        iterators: list[Iterator[_Proposal | None]] = []
+        if self._allows_any("electron", _ELECTRON_CHARGE):
+            iterators.append(self._electron_charge(target, depth))
+        if self._allows_any("electron", _ELECTRON_LEVELS):
+            iterators.append(self._level_transitions(target, depth))
+        if self._allows_any("electron", _ELECTRON_PARTITIONS):
+            iterators.append(self._electron_partitions(target, depth))
+        if target.structure and self._allows_any(
+            "electron", {"dissociation", "ion_pair_formation"}
+        ):
             iterators.append(self._electron_graphs(target, depth))
         yield from _interleave(iterators)
 
@@ -602,7 +908,9 @@ class _Generator:
                 if delta > 0
                 else ("recombination" if target.charge > 0 else "attachment")
             )
-            for state in self._variants(target.composition, charge, depth):
+            if not self._allows("electron", process):
+                continue
+            for state in self._intact_charge_variants(target, charge, depth):
                 yield _Proposal(
                     "electron",
                     process,
@@ -626,9 +934,12 @@ class _Generator:
                 for charges in product((-1, 0, 1), repeat=count):
                     nout = _outgoing_electrons(1, target.charge, sum(charges))
                     if nout not in {0, 1, 2}:
-                        yield None
+                        if self._processes["electron"] is None:
+                            yield None
                         continue
                     process = electron_partition_process(target.charge, nout, charges)
+                    if not self._allows("electron", process):
+                        continue
                     for fragments in self._products(parts, charges, depth):
                         yield _Proposal(
                             "electron",
@@ -681,8 +992,13 @@ class _Generator:
             ground = candidate_state(
                 target.composition, target.charge, structure=target.structure, phase=target.phase
             )
+            ground = bind_physical_state(ground, self._state_aliases)
             found.setdefault(ground.id, ground)
-        if target.state.kind == "ground" and target.id in self.feed and target.structure is None:
+        if (
+            target.state.kind == "ground"
+            and target.id in self.feed
+            and (target.structure is None or target.id in self._verified_graph_ids)
+        ):
             kinds = (
                 ("metastable", "resonant")
                 if is_noble(target.composition)
@@ -697,6 +1013,7 @@ class _Generator:
                     target.composition,
                     target.charge,
                     kind,
+                    structure=target.structure,
                     depth=depth,
                     classes=frozenset({"excited"}),
                     introduced_by=("unresolved_excitation_hypothesis",),
@@ -714,6 +1031,14 @@ class _Generator:
             and state.state.kind != "composition"
             and state.phase == target.phase
             and physical_state_key(state)[-1] == target_structure
+            and not state_domains_overlap(target, state)
+            and (
+                "ground" in {target.state.kind, state.state.kind}
+                or all(
+                    candidate.state.resolution == "resolved" or candidate.members
+                    for candidate in (target, state)
+                )
+            )
         )
 
     def _level_transitions(self, target: StateCandidate, depth: int) -> Iterator[_Proposal]:
@@ -724,6 +1049,8 @@ class _Generator:
                 process = "deexcitation"
             else:
                 process = "level_transfer"
+            if not self._allows("electron", process):
+                continue
             yield _Proposal(
                 "electron",
                 process,
@@ -733,23 +1060,41 @@ class _Generator:
                 {"kind": "level_transition", "initial": target.id, "final": state.id},
             )
 
-    def _ion_pair(
-        self, left: StateCandidate, right: StateCandidate, depth: int
+    def _heavy_pair(
+        self, left: StateCandidate, right: StateCandidate, depth: int, family: str
     ) -> Iterator[_Proposal | None]:
+        """Schedule shared heavy-particle operations in their established budget order."""
         reactants = (left.id, right.id)
-        yield _Proposal(
-            "ion", "elastic", reactants, (left, right), depth, {"kind": "internal_identity"}
-        )
-        iterators = [
-            self._charge_exchange(left, right, depth),
-            self._transfers(left, right, depth, "ion"),
-            self._heavy_partitions(left, right, depth, "ion"),
-            self._association(left, right, depth, "ion"),
-            self._heavy_levels(left, right, depth, "ion"),
-            self._heavy_electron_release(left, right, depth, "ion"),
-        ]
-        if left.structure and right.structure:
-            iterators.append(self._graphs(left, right, depth, "ion"))
+        if self._allows(family, "elastic"):
+            yield _Proposal(
+                family, "elastic", reactants, (left, right), depth, {"kind": "internal_identity"}
+            )
+        iterators: list[Iterator[_Proposal | None]] = []
+        if family == "ion" and self._allows_any(family, _ION_EXCHANGE):
+            iterators.append(self._charge_exchange(left, right, depth))
+        if self._allows_any(family, _HEAVY_TRANSFER):
+            iterators.append(self._transfers(left, right, depth, family))
+        partitions = _ION_PARTITIONS if family == "ion" else _NEUTRAL_PARTITIONS
+        association = _HEAVY_ASSOCIATION | {
+            "associative_detachment" if family == "ion" else "associative_ionization"
+        }
+        # Preserve trial scheduling under finite budgets: neutral association
+        # precedes fragmentation, whereas ion fragmentation precedes association.
+        operations = ((partitions, self._heavy_partitions), (association, self._association))
+        for processes, propose in operations if family == "ion" else reversed(operations):
+            if self._allows_any(family, processes):
+                iterators.append(propose(left, right, depth, family))
+        levels = _ION_LEVELS if family == "ion" else _NEUTRAL_LEVELS
+        if self._allows_any(family, levels):
+            iterators.append(self._heavy_levels(left, right, depth, family))
+        release = {
+            "collision_ionization",
+            "collisional_detachment" if family == "ion" else "penning_ionization",
+        }
+        if self._allows_any(family, release):
+            iterators.append(self._heavy_electron_release(left, right, depth, family))
+        if left.structure and right.structure and self._allows_any(family, PAIR_EDIT_PROCESSES):
+            iterators.append(self._graphs(left, right, depth, family))
         yield from _interleave(iterators)
 
     def _charge_exchange(
@@ -764,20 +1109,23 @@ class _Generator:
                 process = "mutual_neutralization"
             else:
                 process = "charge_exchange"
-            for products in self._products((left.composition, right.composition), charges, depth):
+            if not self._allows("ion", process) and not (
+                process == "charge_exchange" and self._allows("ion", "resonant_charge_exchange")
+            ):
+                continue
+            for products in product(
+                self._intact_charge_variants(left, charges[0], depth),
+                self._intact_charge_variants(right, charges[1], depth),
+            ):
                 correspondence = tuple(
                     charge_target_correspondence(initial, final)
                     for initial, final in zip((left, right), products, strict=True)
                 )
                 if False in correspondence:
                     continue
-                actual_process = process
-                if process == "charge_exchange" and {p.id for p in products} == set(reactants):
-                    if left.charge * right.charge != 0 or (
-                        resonant_charge_correspondence(left, right) is False
-                    ):
-                        continue
-                    actual_process = "resonant_charge_exchange"
+                actual_process = _charge_exchange_process(process, left, right, products)
+                if actual_process is None or not self._allows("ion", actual_process):
+                    continue
                 transformation = {
                     "kind": "charge_transfer",
                     "partners": list(reactants),
@@ -795,38 +1143,20 @@ class _Generator:
                     transformation,
                 )
 
-    def _neutral_pair(
-        self, left: StateCandidate, right: StateCandidate, depth: int
-    ) -> Iterator[_Proposal | None]:
-        yield _Proposal(
-            "neutral",
-            "elastic",
-            (left.id, right.id),
-            (left, right),
-            depth,
-            {"kind": "internal_identity"},
-        )
-        iterators = [
-            self._transfers(left, right, depth, "neutral"),
-            self._association(left, right, depth, "neutral"),
-            self._heavy_partitions(left, right, depth, "neutral"),
-            self._heavy_levels(left, right, depth, "neutral"),
-            self._heavy_electron_release(left, right, depth, "neutral"),
-        ]
-        if left.structure and right.structure:
-            iterators.append(self._graphs(left, right, depth, "neutral"))
-        yield from _interleave(iterators)
-
     def _transfers(
         self, left: StateCandidate, right: StateCandidate, depth: int, family: str
     ) -> Iterator[_Proposal | None]:
-        yield from _interleave(
-            [
-                self._transfer_from(left, right, depth, family),
-                self._transfer_from(right, left, depth, family),
-                self._exchanges(left, right, depth, family),
-            ]
-        )
+        iterators: list[Iterator[_Proposal | None]] = []
+        if self._allows(family, "net_group_transfer"):
+            iterators.extend(
+                (
+                    self._transfer_from(left, right, depth, family),
+                    self._transfer_from(right, left, depth, family),
+                )
+            )
+        if self._allows(family, "net_group_exchange"):
+            iterators.append(self._exchanges(left, right, depth, family))
+        yield from _interleave(iterators)
 
     def _transfer_from(
         self, donor: StateCandidate, acceptor: StateCandidate, depth: int, family: str
@@ -918,7 +1248,7 @@ class _Generator:
     ) -> Iterator[_Proposal | None]:
         composition = merge(left.composition, right.composition)
         charge = left.charge + right.charge
-        if abs(charge) <= self.limits.max_charge_abs:
+        if self._allows(family, "net_association") and abs(charge) <= self.limits.max_charge_abs:
             for state in self._variants(composition, charge, depth):
                 yield _Proposal(
                     family,
@@ -929,7 +1259,12 @@ class _Generator:
                     {"kind": "association", "resolution": "inventory"},
                     "unspecified",
                 )
-        if family == "ion" and (left.charge < 0 or right.charge < 0) and abs(charge + 1) <= 1:
+        if (
+            family == "ion"
+            and self._allows(family, "associative_detachment")
+            and (left.charge < 0 or right.charge < 0)
+            and abs(charge + 1) <= 1
+        ):
             for state in self._variants(composition, charge + 1, depth):
                 yield _Proposal(
                     family,
@@ -939,7 +1274,7 @@ class _Generator:
                     depth,
                     {"kind": "associative_detachment", "resolution": "inventory"},
                 )
-        if family == "neutral":
+        if family == "neutral" and self._allows(family, "associative_ionization"):
             for state in self._variants(composition, 1, depth):
                 yield _Proposal(
                     family,
@@ -949,6 +1284,18 @@ class _Generator:
                     depth,
                     {"kind": "associative_ionization", "resolution": "inventory"},
                 )
+        if self._allows(family, "net_association_loss"):
+            yield from self._association_loss(left, right, depth, family, composition, charge)
+
+    def _association_loss(
+        self,
+        left: StateCandidate,
+        right: StateCandidate,
+        depth: int,
+        family: str,
+        composition: dict[str, int],
+        charge: int,
+    ) -> Iterator[_Proposal]:
         for leaving in composition_groups(composition, self.limits.max_leaving_atoms):
             core = subtract(composition, leaving)
             if (
@@ -977,7 +1324,13 @@ class _Generator:
     ) -> Iterator[_Proposal | None]:
         parts = [self._heavy_inventory_partitions(left, right, depth, family)]
         for parent, collider in ((left, right), (right, left)):
-            if parent.structure and not is_atom(parent.composition):
+            if (
+                parent.structure
+                and not is_atom(parent.composition)
+                and self._allows_any(
+                    family, {"collision_induced_dissociation", "dissociation_with_level_transfer"}
+                )
+            ):
                 parts.append(self._heavy_fragment_graphs(parent, collider, depth, family))
         yield from _interleave(parts)
 
@@ -988,17 +1341,22 @@ class _Generator:
         for parent, collider in ((left, right), (right, left)):
             if is_atom(parent.composition):
                 continue
-            changed_colliders = self._excited_partner_exits(collider, depth)
+            changed_colliders = (
+                self._excited_partner_exits(collider, depth)
+                if self._allows(family, "dissociation_with_level_transfer")
+                else ()
+            )
             for parts in composition_partitions(parent.composition):
                 for charges in product(charge_options, repeat=2):
                     fragment_charge = sum(charges)
                     counterparts = tuple(
                         self._partition_counterparts(
-                            parent, collider, changed_colliders, fragment_charge, depth
+                            parent, collider, changed_colliders, fragment_charge, depth, family
                         )
                     )
                     if not counterparts:
-                        yield None
+                        if self._processes[family] is None:
+                            yield None
                         continue
                     for fragments in self._products(parts, charges, depth):
                         for process, counterpart in counterparts:
@@ -1029,9 +1387,18 @@ class _Generator:
     ) -> Iterator[_Proposal | None]:
         exits = tuple(
             self._partition_counterparts(
-                parent, collider, self._excited_partner_exits(collider, depth), parent.charge, depth
+                parent,
+                collider,
+                self._excited_partner_exits(collider, depth)
+                if self._allows(family, "dissociation_with_level_transfer")
+                else (),
+                parent.charge,
+                depth,
+                family,
             )
         )
+        if self._processes[family] is not None and not exits:
+            return
         for branch in self._fragment_graphs(parent, depth, max_fragments=2):
             if branch is None:
                 yield None
@@ -1060,19 +1427,24 @@ class _Generator:
         changed_colliders: tuple[StateCandidate, ...],
         fragment_charge: int,
         depth: int,
+        family: str,
     ) -> Iterator[tuple[str, StateCandidate]]:
         """Assign the collider's exit for a finite fragment charge partition."""
         delta = fragment_charge - parent.charge
         if delta == 0:
-            yield "collision_induced_dissociation", collider
+            if self._allows(family, "collision_induced_dissociation"):
+                yield "collision_induced_dissociation", collider
             for counterpart in changed_colliders:
                 yield "dissociation_with_level_transfer", counterpart
             return
         qcollider = collider.charge - delta
-        if abs(qcollider) <= self.limits.max_charge_abs:
-            for counterpart in self._variants(collider.composition, qcollider, depth):
+        if (
+            self._allows(family, "dissociative_charge_transfer")
+            and abs(qcollider) <= self.limits.max_charge_abs
+        ):
+            for counterpart in self._intact_charge_variants(collider, qcollider, depth):
                 yield "dissociative_charge_transfer", counterpart
-        if parent.charge < 0 and delta == 1:
+        if self._allows(family, "dissociative_detachment") and parent.charge < 0 and delta == 1:
             yield "dissociative_detachment", collider
 
     def _excited_partner_exits(
@@ -1088,32 +1460,41 @@ class _Generator:
     ) -> Iterator[_Proposal | None]:
         for parent, collider in ((left, right), (right, left)):
             for state in self._levels(parent, depth):
-                yield _Proposal(
-                    family,
-                    "level_transfer",
-                    (parent.id, collider.id),
-                    (state, collider),
-                    depth,
-                    {
+                classification = classify_heavy_level_pair(
+                    family, (parent, collider), (state, collider)
+                )
+                process = classification or "level_transfer"
+                if self._allows_reaction(family, process, classification):
+                    transform = {
                         "kind": "level_transition",
                         "initial": parent.id,
                         "final": state.id,
                         "collider": collider.id,
-                    },
-                )
-                for final_collider in self._levels(collider, depth):
+                    }
+                    if classification is not None:
+                        transform["process_classification"] = classification
                     yield _Proposal(
                         family,
-                        "level_transfer",
+                        process,
                         (parent.id, collider.id),
-                        (state, final_collider),
+                        (state, collider),
                         depth,
-                        {
-                            "kind": "two_level_transition",
-                            "initial": [parent.id, collider.id],
-                            "final": [state.id, final_collider.id],
-                        },
+                        transform,
                     )
+                if self._allows(family, "level_transfer"):
+                    for final_collider in self._levels(collider, depth):
+                        yield _Proposal(
+                            family,
+                            "level_transfer",
+                            (parent.id, collider.id),
+                            (state, final_collider),
+                            depth,
+                            {
+                                "kind": "two_level_transition",
+                                "initial": [parent.id, collider.id],
+                                "final": [state.id, final_collider.id],
+                            },
+                        )
 
     def _heavy_electron_release(
         self, left: StateCandidate, right: StateCandidate, depth: int, family: str
@@ -1126,23 +1507,26 @@ class _Generator:
             counterparts: tuple[StateCandidate, ...] = (collider,)
             if not detachment:
                 counterparts += self._excited_partner_exits(collider, depth)
-            for final_target in self._variants(target.composition, charge, depth):
+            for final_target in self._intact_charge_variants(target, charge, depth):
                 for counterpart in counterparts:
+                    process = "collisional_detachment" if detachment else "collision_ionization"
+                    if (
+                        counterpart.id != collider.id
+                        and family == "neutral"
+                        and collider.state.manifold == "electronic"
+                        and counterpart.state.kind == "ground"
+                    ):
+                        process = "penning_ionization"
+                    if not self._allows(family, process):
+                        continue
                     transformation = {
                         "kind": "detachment" if detachment else "collision_ionization",
                         "parent": target.id,
                         "product": final_target.id,
                         "collider": collider.id,
                     }
-                    process = "collisional_detachment" if detachment else "collision_ionization"
                     if counterpart.id != collider.id:
                         transformation["collider_product"] = counterpart.id
-                        if (
-                            family == "neutral"
-                            and collider.state.manifold == "electronic"
-                            and counterpart.state.kind == "ground"
-                        ):
-                            process = "penning_ionization"
                     yield _Proposal(
                         family,
                         process,
@@ -1155,8 +1539,10 @@ class _Generator:
     def _graphs(
         self, left: StateCandidate, right: StateCandidate, depth: int, family: str
     ) -> Iterator[_Proposal | None]:
+        selected = self._processes[family]
+        processes = PAIR_EDIT_PROCESSES if selected is None else selected & PAIR_EDIT_PROCESSES
         try:
-            for edit in pair_edits(left, right, depth):
+            for edit in pair_edits(left, right, depth, processes=processes):
                 if edit is None:
                     yield None
                     continue
@@ -1180,7 +1566,7 @@ class _Generator:
         transformation: dict,
         depth: int,
     ) -> Iterator[tuple[tuple[StateCandidate, ...], dict]]:
-        """Keep the graph hypothesis and identified state alternatives as separate branches."""
+        """Apply scoped state identities while preserving unresolved graph hypotheses."""
         alternatives = [self._graph_states(state, depth) for state in products]
         for selected in product(*alternatives):
             mapped = [
@@ -1190,6 +1576,20 @@ class _Generator:
             yield selected, {**transformation, "products": mapped}
 
     def _graph_states(self, state: StateCandidate, depth: int) -> tuple[StateCandidate, ...]:
+        if self._identify_graph_state is not None:
+            if state.id not in self._identified_graph_states:
+                self._identified_graph_states[state.id] = self._identify_graph_state(state)
+            if identified := self._identified_graph_states[state.id]:
+                return (
+                    replace(
+                        identified,
+                        depth=depth,
+                        classes=(identified.classes | state.classes) - {"feed"},
+                        introduced_by=tuple(
+                            sorted(set(identified.introduced_by + state.introduced_by))
+                        ),
+                    ),
+                )
         found = {state.id: state}
         key = self._graph_key(state)
         inventory = self._inventory_key(state)
@@ -1214,6 +1614,88 @@ class _Generator:
         if state.id not in self._graph_keys:
             self._graph_keys[state.id] = structure_key(state)
         return self._graph_keys[state.id]
+
+
+def _charge_exchange_process(
+    process: str,
+    left: StateCandidate,
+    right: StateCandidate,
+    products: tuple[StateCandidate, ...],
+) -> str | None:
+    if process != "charge_exchange" or {state.id for state in products} != {left.id, right.id}:
+        return process
+    if left.charge * right.charge != 0 or resonant_charge_correspondence(left, right) is False:
+        return None
+    return "resonant_charge_exchange"
+
+
+def _same_equation_id(reaction: ReactionCandidate, process: str) -> str:
+    return reaction_id(replace(reaction, process=process).key)
+
+
+def _same_abstraction_transfer(roles: dict, inventory: dict) -> bool:
+    return (
+        inventory.get("kind") == "group_transfer"
+        and not inventory.get("unresolved_nuclides")
+        and all(inventory.get(key) == value for key, value in roles.items())
+    )
+
+
+def _prefer_level_declaration(
+    current: SourceChannel, offered: SourceChannel, classification: str
+) -> SourceChannel:
+    if current[0].id == offered[0].id:
+        # One of the two may be a request for the existing source branch.
+        return current if current[0].origin != "requested" else offered
+    return min(
+        (current, offered),
+        key=lambda choice: (
+            choice[0].origin != "requested",
+            choice[0].process != classification,
+            choice[0].id,
+        ),
+    )
+
+
+def _describe_level_declaration(
+    reaction: ReactionCandidate, states: dict[str, StateCandidate]
+) -> tuple[ReactionCandidate, bool, str | None]:
+    if "process_classification" in reaction.transformation:
+        # A source supplies participant roles. The classification belongs to this run.
+        transformation = reaction.transformation.copy()
+        transformation.pop("process_classification")
+        reaction = replace(reaction, transformation=transformation)
+    if not heavy_level_correspondence(reaction, states):
+        return reaction, False, None
+    claim, _ = equation_assessment(reaction, states, checked_balance(reaction, states))
+    if claim.verdict == VERDICT_FAIL:
+        return reaction, False, None
+    return reaction, True, heavy_level_classification(reaction, states)
+
+
+def _level_declaration(
+    choices: list[SourceChannel], *, classification: str | None
+) -> SourceChannel | None:
+    """Keep a single exact ID for a represented step when its declarations agree."""
+    named = {reaction.process for reaction, _ in choices} - {"level_transfer"}
+    requests = {reaction.id for reaction, _ in choices if reaction.origin == "requested"}
+    if classification is None and (len(named) > 1 or len(requests) > 1):
+        return None  # Retain competing directions for inspection.
+    if len(requests) > 1:
+        raise ValueError(
+            f"requested reactions duplicate a proved level transition: {choices[0][0].equation}"
+        )
+    priority = classification or next(iter(named), "level_transfer")
+    merged = choices[0]
+    for offered in choices[1:]:
+        merged = _prefer_level_declaration(merged, offered, priority)
+    chosen, states = merged
+    if classification is not None:
+        chosen = replace(
+            chosen,
+            transformation=chosen.transformation | {"process_classification": classification},
+        )
+    return chosen, states
 
 
 def _outgoing_electrons(incident: int, heavy_in_charge: int, heavy_out_charge: int) -> int:

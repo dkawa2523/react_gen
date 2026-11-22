@@ -59,10 +59,91 @@ def quality_smoke() -> None:
             raise QualityFailure("regenerated CSV views differ from the saved canonical result")
         if canonical.read_bytes() != original:
             raise QualityFailure("saved-result inspection or display changed the canonical result")
+        config = directory / "config.yaml"
+        config.write_text(
+            "case: case.yaml\nrequirements: {}\noutput: {directory: run}\n", encoding="utf-8"
+        )
+        _run([*command, "run", "--config", str(config)], capture=True)
+        configured = export.read(directory / "run/result", verify_views=True)
+        if {key: value for key, value in configured.items() if key != "delivery"} != payload:
+            raise QualityFailure("config execution and direct analysis differ for the same case")
         network_file = network / "network.html"
         if not network_file.is_file() or network_file.stat().st_size == 0:
             raise QualityFailure("network view did not produce a nonempty HTML file")
-    print("Smoke passed: local analysis, saved inspection, CSV and HTML.")
+        _required_quantity_smoke(directory, command)
+    print("Smoke passed: candidate and required-quantity delivery, saved inspection, CSV and HTML.")
+
+
+def _required_quantity_smoke(directory: Path, command: list[str]) -> None:
+    """Check the product path with a local coefficient and optional propositions Off."""
+    from acquire.snapshot import write
+    from reactgen import export, yamlio
+    from reactgen.case import RequestedReaction
+
+    reaction = RequestedReaction("e + Ar -> e + Ar", "elastic")
+    source = write(
+        directory / "coefficient",
+        "rate_coefficient",
+        {"provider": "local_smoke"},
+        [
+            {
+                "reaction": reaction.equation,
+                "type": reaction.process,
+                "kind": "rate_coefficient",
+                "channel_scope": "product_resolved",
+                "observable": "reaction_rate",
+                "form": "constant",
+                "parameters": {"value": 1e-15},
+                "unit": "m3/s",
+                "reaction_order": 2,
+                "independent_variable": "gas_temperature",
+                "validity": {
+                    "quantity": "gas_temperature",
+                    "minimum": 200,
+                    "maximum": 1000,
+                    "unit": "K",
+                },
+                "status": "reviewed",
+                "evidence_tier": "reviewed",
+                "review_scope": ["rate_coefficient"],
+            }
+        ],
+    )
+    config = directory / "required.yaml"
+    config.write_text(
+        yamlio.dump(
+            {
+                "case": {
+                    "gases": ["Ar"],
+                    "supplies": ["e"],
+                    "conditions": {"gas_temperature_K": 300},
+                    "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
+                    "limits": {"max_atoms": 1, "max_depth": 1},
+                    "reactions": [reaction.document()],
+                },
+                "evidence": [str(source)],
+                "requirements": {"reactions": ["rate_coefficient"]},
+                "output": {"directory": "required-result"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _run([*command, "run", "--config", str(config)], capture=True)
+    saved = export.read(directory / "required-result/result", verify_views=True)
+    delivery = saved["delivery"]
+    values = [saved["quantity_results"][key] for key in delivery["required_keys"]]
+    selected = yamlio.load((directory / "required-result/selected/reactions.yaml").read_bytes())
+    if (
+        delivery["reaction_ids"] != [reaction.candidate.id]
+        or selected["reaction_ids"] != delivery["reaction_ids"]
+    ):
+        raise QualityFailure("required-quantity delivery does not match the saved reaction set")
+    if len(values) != 1 or (values[0]["status"], values[0]["value"], values[0]["unit"]) != (
+        "available",
+        1e-15,
+        "m3/s",
+    ):
+        raise QualityFailure("saved coefficient does not satisfy the requested quantity")
 
 
 def quality_pr() -> None:

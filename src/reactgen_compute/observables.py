@@ -1,0 +1,79 @@
+"""Publish reaction calculation reports and their unreviewed scalar records."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from hashlib import sha256
+from pathlib import Path
+
+from reactgen.case import RequestedReaction
+from reactgen.chemistry import parse_equation
+from reactgen_compute.archive import calculation_files, publish_calculation
+
+
+def write_result(
+    path: Path,
+    report: dict,
+    *,
+    collection: str,
+    quantities: Iterable[tuple[str, dict]],
+    calculation: dict,
+    input_copy: tuple[str, bytes] | None = None,
+    target: RequestedReaction | None = None,
+    original_files: list[dict[str, str]] | None = None,
+    copies: dict[str, bytes] | None = None,
+) -> Path:
+    """Publish the snapshot last, after its own original report and input exist."""
+    quantities = tuple(quantities)
+    if (
+        quantities
+        and target is not None
+        and not any(_target_fields(equation, target) for equation, _ in quantities)
+    ):
+        raise ValueError("reaction calculation outputs do not cover the declared target")
+    report_data = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode()
+    source = {"provider": "psi4_calculation", "collection": collection}
+    declaration = {
+        "report": {"path": path.name, "sha256": sha256(report_data).hexdigest()},
+        "calculation": calculation,
+    }
+    if input_copy is not None:
+        name, data = input_copy
+        declaration["input"] = {"path": name, "sha256": sha256(data).hexdigest()}
+    common: dict = {"method": "calculated", "tier": "imported", "status": "imported"}
+    records = [
+        common
+        | _target_fields(equation, target)
+        | {
+            "reaction": equation,
+            "channel_scope": "energy_relation",
+            "source_declaration": declaration,
+            "calculation_assets": calculation_files(
+                declaration["report"], declaration.get("input"), original_files
+            ),
+            "review_scope": list(values),
+            "energy_properties": {
+                key: common | {"unit": "eV", "review_scope": [key]} | quantity
+                for key, quantity in values.items()
+            },
+        }
+        for equation, values in quantities
+    ]
+    content = dict(copies or {})
+    if input_copy is not None:
+        content[input_copy[0]] = input_copy[1]
+    content[path.name] = report_data
+    publish_calculation(path.parent, content, source, records)
+    return path
+
+
+def _target_fields(equation: str, target: RequestedReaction | None) -> dict:
+    if target is None:
+        return {}
+    parsed = parse_equation(equation)
+    if parsed is None or parsed[0] != target.candidate.equation_key:
+        return {}
+    return {"type": target.process} | (
+        {"stabilization": target.stabilization} if target.stabilization is not None else {}
+    )

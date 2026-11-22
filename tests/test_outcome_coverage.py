@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
 
-from reactgen import export, needs, outcomes, yamlio
+from reactgen import export, needs, outcomes, result_data
 from reactgen.assessment import assess_reaction_evidence
 from reactgen.case import Case, Conditions, Limits
 from reactgen.chemistry import candidate_state
@@ -21,7 +19,8 @@ from reactgen.selection import DataSelection
 
 
 def saved() -> dict:
-    return export.document(analyze(Case("coverage", ("Ar",)), EvidenceCatalog.load(None)))
+    case = Case("coverage", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    return export.document(analyze(case, EvidenceCatalog.load(None)))
 
 
 def test_same_proposition_rejection_wins_over_missing_dependencies() -> None:
@@ -160,6 +159,7 @@ def test_out_of_range_coefficient_is_an_exclusion_in_saved_work() -> None:
                 "maximum": 1000,
                 "unit": "K",
             },
+            "review_scope": ["rate_coefficient"],
         }
     )
     document = export.document(
@@ -186,7 +186,7 @@ def test_failed_aggregate_is_not_an_affected_missing_data_conclusion() -> None:
     )
     reaction["assessments"]["state"]["verdict"] = "fail"
     outcomes.add_labels(document["states"], document["reactions"])
-    document["summary"] = export.summary(document["states"], document["reactions"])
+    document["summary"] = result_data.summary(document["states"], document["reactions"])
     work = needs.build(document, detail=True)
     for task in work["data_completion"]:
         assert not any(
@@ -207,48 +207,24 @@ def test_label_and_count_tampering_is_rejected_without_scientific_reassessment()
         export.validate(edited)
 
 
-def test_historical_format4_reads_without_new_labels(tmp_path: Path, monkeypatch) -> None:
-    document = saved()
-    document["metadata"]["helper_view_format"] = 4
-    for candidate in (*document["states"], *document["reactions"]):
-        records = list(candidate["assessments"].values())
-        if "data_use" in candidate:
-            records += [
-                candidate["data_use"],
-                *candidate["data_use"]["datasets"],
-                *candidate["thermochemical_calculations"].values(),
-            ]
-        for record in records:
-            record.pop("label")
-            record.pop("blocking_causes")
-    document["summary"] = export.summary(document["states"], document["reactions"])
-    document["helper_views"] = {
-        name: hashlib.sha256(content.encode()).hexdigest()
-        for name, content in export.csv_views(document).items()
-    }
-    path = tmp_path / "result.yaml"
-    path.write_text(yamlio.dump(document), encoding="utf-8")
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError("reading saved results must not evaluate evidence")
-
-    monkeypatch.setattr("reactgen.assessment.evaluate", forbidden)
-    assert export.read(path) == document
-    with pytest.raises(ValueError, match="historical result"):
-        needs.build(document, data_missing_only=True)
-
-
-def test_anonymous_legacy_record_can_be_inspected_and_fixed_without_changing_it() -> None:
+def test_anonymous_source_record_can_be_inspected_and_selected_without_changing_it() -> None:
     state = candidate_state({"Ar": 1}, 0)
     record = StateRecord(
         state.id,
         state,
         properties={
-            "ionization_energy_eV": Property(15.8, "eV", tier="reviewed", definition="atomic")
+            "ionization_energy_eV": Property(
+                15.8,
+                "eV",
+                tier="reviewed",
+                definition="atomic",
+                review_scope=("ionization_energy_eV",),
+            )
         },
     )
     catalog = EvidenceCatalog(state_records=(record,))
-    baseline = export.document(analyze(Case("record", ("Ar",)), catalog))
+    case = Case("record", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    baseline = export.document(analyze(case, catalog))
     identifier = selectable_state_record_id(record)
     listing = registered_records(baseline, state.id, "ionization_energy_eV")
     assert listing["records"][0]["record_id"] == identifier
@@ -257,7 +233,9 @@ def test_anonymous_legacy_record_can_be_inspected_and_fixed_without_changing_it(
     policy = DataSelection.from_document(
         {"targets": {state.id: {"ionization_energy_eV": {"record": identifier}}}}
     )
-    selected = export.document(analyze(Case("record", ("Ar",), data_selection=policy), catalog))
+    selected = export.document(
+        analyze(Case("record", ("Ar",), limits=case.limits, data_selection=policy), catalog)
+    )
     assert selected["summary"]["coverage"] == baseline["summary"]["coverage"]
     assert record.record_id is None
     assert selected["states"] == baseline["states"]

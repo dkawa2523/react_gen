@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
+from reactgen.case import DEFAULT_SCREENING_LAYERS
 from reactgen.chemistry import charged_formula
 from reactgen.model import (
     EXACT_STATE_RELATION_OPERATIONS,
     THIRD_BODY,
     Term,
-    numerical_requirements,
     side_key,
 )
-from reactgen.records import calculation_record_reference
+from reactgen.records import REACTION_OBSERVABLE_DEFINITIONS, calculation_record_reference
 from reactgen.selection import NUMERICAL_QUANTITIES
 
 CalculationRecordIndex = dict[tuple[str, str], dict[str, dict]]
@@ -70,22 +70,8 @@ def _reaction_side(reaction: dict, side: str, names: Mapping[str, str]) -> str:
     return " + ".join(terms) if terms else "∅"
 
 
-def requirement_summary(
-    inputs: Sequence[str], transforms: Sequence[str]
-) -> dict[str, tuple[str, ...]]:
-    """Read historical string requirements through their single boundary adapter."""
-    assigned = numerical_requirements(inputs, transforms, "historical result", "")
-    return _requirement_groups(
-        {"responsibility": item.responsibility, "quantity": item.quantity} for item in assigned
-    )
-
-
 def saved_requirement_summary(result: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
     """Display saved work responsibilities; no scientific meaning is inferred here."""
-    if "requirements" not in result:
-        return requirement_summary(
-            result.get("required_inputs", ()), result.get("required_transforms", ())
-        )
     return _requirement_groups(result["requirements"])
 
 
@@ -208,9 +194,14 @@ def analysis_overview(document: dict) -> list[str]:
         f"Targets: {', '.join(document['input']['gases'])}",
         f"Conditions: {conditions_text(document['input'].get('conditions', {}))}",
         f"Candidates: {summary['state_count']} states; {summary['reaction_count']} reactions",
-        f"Usable coefficients: {summary['data_use'].get('coefficient', 0)} "
-        f"of {summary['reaction_count']} candidate reactions",
     ]
+    lines.extend(screening_scope_lines(document["input"]))
+    layers = document["input"].get("screening", {}).get("layers", DEFAULT_SCREENING_LAYERS)
+    if "kinetics" in layers:
+        lines.append(
+            f"Usable coefficients: {summary['data_use'].get('coefficient', 0)} "
+            f"of {summary['reaction_count']} candidate reactions"
+        )
     energy = summary["judgments"]["reactions"].get("energy")
     if energy is not None:
         counts = (
@@ -251,6 +242,20 @@ def analysis_overview(document: dict) -> list[str]:
     return lines
 
 
+def screening_scope_lines(saved_input: dict) -> list[str]:
+    """Describe explicitly stored assessment order and candidate restrictions."""
+    if not (screening := saved_input.get("screening")):
+        return []
+    layers = screening.get("layers", DEFAULT_SCREENING_LAYERS)
+    lines = [f"Optional assessments in execution order: {', '.join(layers) or 'none'}"]
+    if omitted := [name for name in DEFAULT_SCREENING_LAYERS if name not in layers]:
+        lines.append(f"Not run: {', '.join(omitted)}")
+    for field, title in (("families", "Reaction families"), ("processes", "Reaction processes")):
+        if field in screening:
+            lines.append(f"{title}: {', '.join(screening[field]) or 'none'}")
+    return lines
+
+
 def _pathway_overview(document: dict) -> list[str]:
     pathways = document.get("pathways")
     if pathways is None:
@@ -280,6 +285,13 @@ def registered_records(
     document: dict, target: str, quantity: str | None = None, *, detail: bool = False
 ) -> dict:
     """Show source records and any saved evaluations for source selection."""
+    target = (
+        document.get("metadata", {})
+        .get("input_structure_bindings", {})
+        .get(target, {})
+        .get("state", target)
+    )
+    target = document.get("metadata", {}).get("verified_state_aliases", {}).get(target, target)
     candidates = (*document["states"], *document["reactions"])
     found = next((item for item in candidates if item["id"] == target), None)
     context: dict[str, Any] = {}
@@ -293,30 +305,20 @@ def registered_records(
             "calculation_reference_state_ids", ()
         ):
             raise ValueError(f"target is absent from the saved result: {target}")
-        context["target_scope"] = "calculation_reference"
+        context["target_scope"] = (
+            "quantity_reference"
+            if any(
+                result["request"]["target"] == target
+                for result in document.get("quantity_results", {}).values()
+            )
+            else "calculation_reference"
+        )
         records = _state_quantity_records(
             [record | {"record_ref": calculation_record_reference(record)} for record in archived],
             quantity,
         )
-    elif "data_use" in found:
-        use = found["data_use"]
-        records = numerical_records(found)
-        if quantity is not None:
-            records = [record for record in records if record.get("kind") == quantity]
-        if records or quantity is None or quantity in NUMERICAL_QUANTITIES:
-            assessed = {item["dataset_id"]: item for item in use["datasets"]}
-            records = [
-                record | {"native_evaluation": assessed[record["id"]]}
-                if record.get("id") in assessed
-                else record
-                for record in records
-            ]
-            fields: tuple[str, ...] = ("status", "reason", "dataset_id", "kind", "scope")
-            if use["status"] == "coefficient":
-                fields += ("value", "unit")
-            if detail:
-                fields += ("selection", "disagreements", "requirements")
-            context["coefficient_use"] = {key: use[key] for key in fields if key in use}
+    elif "reactants" in found:
+        records, context = _reaction_numerical_records(found, quantity, detail=detail)
         records += reaction_calculation_records(calculation_record_index(document), found, quantity)
     else:
         evidence = found["evidence"]
@@ -330,6 +332,14 @@ def registered_records(
         )
     if found is not None:
         _append_assessment_record_sources(document, found, quantity, records)
+    context["quantity_results"] = [
+        result
+        for result in document.get("quantity_results", {}).values()
+        if result["request"]["target"] == target
+        and (quantity is None or result["request"]["quantity"] == quantity)
+    ]
+    if not context["quantity_results"]:
+        del context["quantity_results"]
     if not detail:
         records = [_compact_record(record) for record in records]
     return {
@@ -341,10 +351,10 @@ def registered_records(
             "These are saved source declarations. Use record_ref for an exact state or direct "
             "energy declaration, or a dataset id, with data_selection.targets. Direct endpoint "
             "relations can use the source direction or its reversal. An energy_role of "
-            "derived traces a calculation input; declaration identifies a matching record "
+            "derived traces a calculation input; declaration identifies a source record "
             "without a saved calculation use. Listing does not qualify a record. "
             "State target_match distinguishes exact, compatible and related identities; "
-            "selection does not make a related target applicable to the requested state."
+            "a related reaction quantity lacks an exact assignment to the requested branch."
         )
         + (
             " Native evaluation refers to the source quantity. Coefficient use is the "
@@ -353,6 +363,31 @@ def registered_records(
             else ""
         ),
     }
+
+
+def _reaction_numerical_records(
+    reaction: dict, quantity: str | None, *, detail: bool
+) -> tuple[list[dict], dict]:
+    records = numerical_records(reaction)
+    if quantity is not None:
+        records = [record for record in records if record.get("kind") == quantity]
+    if not records and quantity is not None and quantity not in NUMERICAL_QUANTITIES:
+        return records, {}
+    if (use := reaction.get("data_use")) is None:
+        return records, {"coefficient_evaluation": "not_run"}
+    assessed = {item["dataset_id"]: item for item in use["datasets"]}
+    records = [
+        record | {"native_evaluation": assessed[record["id"]]}
+        if record.get("id") in assessed
+        else record
+        for record in records
+    ]
+    fields: tuple[str, ...] = ("status", "reason", "dataset_id", "kind", "scope")
+    if use["status"] == "coefficient":
+        fields += ("value", "unit")
+    if detail:
+        fields += ("selection", "disagreements", "requirements")
+    return records, {"coefficient_use": {key: use[key] for key in fields if key in use}}
 
 
 def _append_assessment_record_sources(
@@ -391,32 +426,58 @@ def _append_assessment_record_sources(
         )
 
 
+def _index_calculation_record(
+    sources: CalculationRecordIndex, target: str, record_id: str, record: dict
+) -> None:
+    if (
+        record.get("properties")
+        or record.get("energy_properties")
+        or record.get("thermo")
+        or _calculation_quantity(record, "state_membership_complete")
+    ):
+        sources.setdefault((target, record_id), {}).setdefault(
+            calculation_record_reference(record), record
+        )
+
+
 def calculation_record_index(document: dict) -> CalculationRecordIndex:
-    """Index records against the target under which a calculation could cite them."""
+    """Index matched bindings and declared targets without promoting related data."""
     sources: CalculationRecordIndex = {}
 
-    def add(target: str, record_id: str, record: dict) -> None:
-        if record.get("properties") or record.get("energy_properties") or record.get("thermo"):
-            sources.setdefault((target, record_id), {}).setdefault(
-                calculation_record_reference(record), record
-            )
-
     for state in document["states"]:
-        for record in state.get("evidence", {}).get("records", ()):
-            add(state["id"], record.get("record_id", record.get("id")), record)
+        evidence = state.get("evidence", {})
+        for record in evidence.get("records", ()):
+            _index_calculation_record(sources, state["id"], record["record_id"], record)
+        for record in evidence.get("related_records", ()):
+            _index_calculation_record(
+                sources,
+                record["candidate"]["id"],
+                record["record_id"],
+                record,
+            )
     for reaction in document["reactions"]:
-        for record in reaction.get("evidence", {}).get("records", ()):
-            add(record["id"], record["id"], record)
+        evidence = reaction.get("evidence", {})
+        for record in (*evidence.get("records", ()), *evidence.get("observable_records", ())):
+            _index_calculation_record(sources, record["id"], record["id"], record)
+            _index_calculation_record(sources, reaction["id"], record["id"], record)
+        for record in evidence.get("related_records", ()):
+            _index_calculation_record(sources, record["id"], record["id"], record)
     for record in document.get("scientific_records", {}).values():
         target = record.get("calculation_target")
         if isinstance(target, str):
-            add(target, record["record_id"], record)
+            _index_calculation_record(sources, target, record["record_id"], record)
         elif (record_id := record.get("id")) is not None:
-            add(record_id, record_id, record)
+            _index_calculation_record(sources, record_id, record_id, record)
     return sources
 
 
 def _calculation_quantity(record: dict, quantity: str) -> dict | None:
+    if quantity == "state_membership_complete":
+        return (
+            {"value": record["members"]}
+            if record.get("members") and quantity in record.get("review_scope", ())
+            else None
+        )
     if quantity == "thermochemical_model":
         value = record.get("thermo")
     else:
@@ -438,13 +499,13 @@ def calculation_source_offers(index: CalculationRecordIndex, term: dict) -> dict
 
 
 def calculation_source(index: CalculationRecordIndex, term: dict) -> dict | None:
-    """Resolve the exact record, with a unique evidence-based fallback for older results."""
+    """Resolve only the explicitly referenced record and retained source values."""
     offered = calculation_source_offers(index, term)
     fields = {"source_value": "value", "source_unit": "unit"}
     matched = [
         record
         for ref, record in offered.items()
-        if ("record_ref" not in term or term["record_ref"] == ref)
+        if term.get("record_ref") == ref
         and (quantity := _calculation_quantity(record, term["quantity"])) is not None
         and all(term[key] == quantity.get(field) for key, field in fields.items() if key in term)
         and all(
@@ -459,7 +520,7 @@ def calculation_source(index: CalculationRecordIndex, term: dict) -> dict | None
 def reaction_calculation_records(
     index: CalculationRecordIndex, reaction: dict, quantity: str | None = None
 ) -> list[dict]:
-    """Project saved calculation inputs and matching direct channel declarations."""
+    """Project calculation inputs, review targets and direct channel declarations."""
     declarations = {
         (record["id"], calculation_record_reference(record)): record
         for record in reaction.get("evidence", {}).get("records", ())
@@ -468,7 +529,11 @@ def reaction_calculation_records(
             or quantity in record.get("energy_properties", {})
         )
     }
-    records = declarations.copy()
+    for record, ref, name in _reaction_observable_offers(reaction, include_related=True):
+        if quantity is None or quantity == name:
+            declarations[(record["id"], ref)] = record
+    review_records = _relation_records_to_review(index, reaction, quantity)
+    records = declarations | review_records
     uses: dict[tuple[str, str], list[dict]] = {}
     for term, use in calculation_uses(reaction):
         if (
@@ -486,7 +551,7 @@ def reaction_calculation_records(
         source = calculation_source(index, term)
         if source is None:
             continue
-        key = (term["target"], term.get("record_ref") or calculation_record_reference(source))
+        key = (term["target"], term["record_ref"])
         records.setdefault(key, source)
         recorded = uses.setdefault(key, [])
         if use not in recorded:
@@ -495,24 +560,101 @@ def reaction_calculation_records(
     output = []
     for key, record in records.items():
         recorded = uses.get(key, [])
-        roles = {use["role"] for use in recorded}
-        role = next((name for name in ("direct", "derived") if name in roles), "declaration")
         quantities = {use["quantity"] for use in recorded}
         if key in declarations:
             offered = record["energy_properties"].keys()
             quantities.update(offered if quantity is None else offered & {quantity})
-        projected = record | {"record_ref": key[1], "energy_role": role, "energy_uses": recorded}
-        for collection in ("properties", "energy_properties"):
-            if collection in projected:
-                projected[collection] = {
-                    name: value
-                    for name, value in projected[collection].items()
-                    if name in quantities
-                }
-        if "thermochemical_model" not in quantities:
-            projected.pop("thermo", None)
-        output.append(projected)
+        if key in review_records:
+            quantities.add("delta_e_eV")
+        output.append(_project_calculation_record(record, key[1], quantities, recorded))
     return output
+
+
+def _reaction_observable_offers(
+    reaction: dict, *, include_related: bool = False
+) -> Iterator[tuple[dict, str, str]]:
+    """Read scoped offers and, for inspection, their related source declarations."""
+    evidence = reaction.get("evidence", {})
+    groups = (
+        ("observable_records", "related_records") if include_related else ("observable_records",)
+    )
+    for group in groups:
+        for record in evidence.get(group, ()):
+            names = REACTION_OBSERVABLE_DEFINITIONS.keys() & record.get("energy_properties", {})
+            if not names:
+                continue
+            ref = calculation_record_reference(record)
+            if include_related:
+                # Older archives may include unassigned declarations in observable_records.
+                exact = (
+                    group == "observable_records"
+                    and reaction.get("process") == record.get("process")
+                    and reaction.get("stabilization") == record.get("stabilization")
+                )
+                record = record | {"target_match": "exact" if exact else "related"}
+            for name in sorted(names):
+                yield record, ref, name
+
+
+def reaction_observable_rows(reaction: dict) -> Iterator[dict]:
+    """Show each saved value and its conditions without selecting a model or path."""
+    for record, ref, name in _reaction_observable_offers(reaction):
+        prop = record["energy_properties"][name]
+        conditions = prop["reaction_conditions"]
+        yield {
+            "quantity": name,
+            "value": prop["value"],
+            "unit": prop["unit"],
+            "definition": prop["definition"],
+            "qualifier": prop.get("qualifier"),
+            "temperature_K": conditions.get("temperature_K"),
+            "standard_pressure_Pa": conditions.get("standard_pressure_Pa"),
+            "path_id": conditions.get("path_id"),
+            "direction": conditions.get("direction"),
+            "tier": prop["tier"],
+            "status": prop["status"],
+            "record_status": record["status"],
+            "source": prop.get("source"),
+            "record_id": record["id"],
+            "record_ref": ref,
+        }
+
+
+def _project_calculation_record(
+    record: dict, ref: str, quantities: set[str], uses: list[dict]
+) -> dict:
+    roles = {use["role"] for use in uses}
+    role = next((name for name in ("direct", "derived") if name in roles), "declaration")
+    projected = record | {"record_ref": ref, "energy_role": role, "energy_uses": uses}
+    for collection in ("properties", "energy_properties"):
+        if collection in projected:
+            projected[collection] = {
+                name: value for name, value in projected[collection].items() if name in quantities
+            }
+    if "thermochemical_model" not in quantities:
+        projected.pop("thermo", None)
+    return projected
+
+
+def _relation_records_to_review(
+    index: CalculationRecordIndex, reaction: dict, quantity: str | None
+) -> dict[tuple[str, str], dict]:
+    targets = {
+        item["target"]
+        for name, result in reaction.get("thermochemical_calculations", {}).items()
+        if quantity in {None, "delta_e_eV", name}
+        for item in result.get("requirements", ())
+        if item["responsibility"] == "source_review" and item["quantity"] == "delta_e_eV"
+    }
+    if not targets:
+        return {}
+    return {
+        (target, ref): record
+        for (target, _), offers in index.items()
+        for ref, record in offers.items()
+        if (target in targets or ref in targets)
+        and "delta_e_eV" in record.get("energy_properties", {})
+    }
 
 
 def calculation_uses(reaction: dict) -> Iterator[tuple[dict, dict]]:
@@ -535,7 +677,7 @@ def calculation_uses(reaction: dict) -> Iterator[tuple[dict, dict]]:
                     term,
                     {
                         "calculation": name,
-                        "operation": operation,
+                        "operation": term.get("operation", operation),
                         "status": status,
                         "role": role,
                         "target": term.get("target"),
@@ -558,7 +700,6 @@ def _compact_record(record: dict) -> dict:
         "channel_scope",
         "form",
         "unit",
-        "params",
         "parameters",
         "reaction_order",
         "validity",
@@ -568,9 +709,12 @@ def _compact_record(record: dict) -> dict:
         "tier",
         "review_scope",
         "equation_key",
+        "process",
+        "stabilization",
         "energy_role",
         "energy_uses",
         "assessment_uses",
+        "calculation_asset_error",
     )
     output = {name: record[name] for name in names if name in record and record[name] is not None}
     if native := record.get("native_evaluation"):
@@ -586,6 +730,8 @@ def _compact_record(record: dict) -> dict:
             structure=candidate.get("structure"),
             state=candidate["state"],
         )
+    if identity := record.get("molecular_identity"):
+        output["molecular_identity"] = identity
     for collection in ("properties", "energy_properties"):
         if collection not in record:
             continue
@@ -622,6 +768,13 @@ def _state_quantity_records(records: list[dict], quantity: str | None) -> list[d
         return records
     if quantity == "thermochemical_model":
         return [record for record in records if record.get("thermo") is not None]
+    if quantity == "structure_identity":
+        return [
+            record
+            for record in records
+            if (record.get("candidate", {}).get("structure") or "").startswith("smiles:")
+            or (record.get("molecular_identity") or {}).get("smiles")
+        ]
     return [
         record | {"properties": {quantity: record["properties"][quantity]}}
         for record in records

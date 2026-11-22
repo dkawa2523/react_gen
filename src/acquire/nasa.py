@@ -15,11 +15,15 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+from acquire import targets
+from acquire.results import Acquired, source_issue
 from acquire.targets import source_structure
 from reactgen import yamlio
 from reactgen.chemistry import candidate_state, declared_state_target, state_id
+from reactgen.data_requests import DataRequest
 
 # The element cantera uses for the electron in an ionised mechanism.
 ELECTRON_ELEMENT = "E"
@@ -40,6 +44,7 @@ class Polynomial:
     standard_pressure_Pa: float | None = None
     structure: str | None = None
     source_declaration: dict[str, Any] = field(default_factory=dict)
+    attempt_status: str | None = None
 
     @property
     def known(self) -> bool:
@@ -129,7 +134,10 @@ def fetch(species: list[dict]) -> list[Polynomial]:
     """One polynomial per requested species; each dict needs id, composition, charge."""
 
     if not available():
-        return [Polynomial(str(s.get("id")), error="cantera is not installed") for s in species]
+        return [
+            Polynomial(str(s.get("id")), error="cantera is not installed", attempt_status="failed")
+            for s in species
+        ]
     listed = catalog()
     return [_one(item, listed) for item in species]
 
@@ -139,7 +147,9 @@ def _one(item: dict, listed: dict) -> Polynomial:
     candidate = declared_state_target(name, item, default_phase="gas")
     phase = candidate.phase if candidate is not None else item.get("phase", "gas")
     if phase != "gas":
-        return Polynomial(name, error="this adapter supplies gas-phase fits only")
+        return Polynomial(
+            name, error="this adapter supplies gas-phase fits only", attempt_status="not_supported"
+        )
     kind = (
         candidate.state.kind
         if candidate is not None
@@ -147,20 +157,27 @@ def _one(item: dict, listed: dict) -> Polynomial:
     )
     if kind not in ("ground", "ion"):
         return Polynomial(
-            name, error=f"{kind} state; its thermodynamic populations need independent evidence"
+            name,
+            error=f"{kind} state; its thermodynamic populations need independent evidence",
+            attempt_status="not_supported",
         )
     composition, charge = _target_key(item, candidate)
     key = (tuple(sorted(composition.items())), charge)
     entries = listed.get(key, [])
     if not entries:
-        return Polynomial(name, error="no bundled fit for this composition and charge")
+        return Polynomial(
+            name, error="no bundled fit for this composition and charge", attempt_status="not_found"
+        )
     structure = candidate.structure if candidate is not None else item.get("structure")
     source_species = item.get("source_species") or structure
     if source_species:
         entries = [entry for entry in entries if entry.get("name") == source_species]
     if len(entries) != 1:
         return Polynomial(
-            name, error="ambiguous structural identity; specify source_species", structure=structure
+            name,
+            error="ambiguous structural identity; specify source_species",
+            structure=structure,
+            attempt_status="identity_unresolved",
         )
     entry = entries[0]
     target = candidate or candidate_state(
@@ -171,7 +188,9 @@ def _one(item: dict, listed: dict) -> Polynomial:
             {"composition": composition, "name": entry.get("name")}, target
         )
     except ValueError as error:
-        return Polynomial(name, error=str(error), structure=structure)
+        return Polynomial(
+            name, error=str(error), structure=structure, attempt_status="identity_unresolved"
+        )
     thermo = entry["thermo"]
     declared_pressure = thermo.get("reference-pressure")
     compilation_pressure = (
@@ -278,3 +297,30 @@ def _reference_pressure(value: object) -> float | None:
     except ValueError:
         return None
     return number * factor if factor and math.isfinite(number) and number > 0 else None
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    items = [
+        item | {"source_species": item["query"]}
+        if item.get("query") and not item.get("source_species")
+        else item
+        for item in targets.items(inputs, requests)
+    ]
+    found = fetch(items)
+    citation = inputs.get("citation", "cantera bundled thermodynamic data")
+    data = Acquired(
+        kind="state_thermochemistry",
+        source={"provider": "cantera", "source_type": "cantera", "citation": citation},
+        records=records(found, citation),
+        targets=[str(item["id"]) for item in items],
+    )
+    for item in found:
+        if reason := item.error or item.unusable:
+            data.failures[item.species, None] = source_issue(
+                item, reason, default="not_supported" if item.unusable else "failed"
+            )
+    return data
+
+
+INPUT_FIELDS = frozenset(["citation", "queries", "species"])
+FILE_FIELDS = frozenset(["species"])

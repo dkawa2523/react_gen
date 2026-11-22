@@ -5,20 +5,42 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterable
-from copy import deepcopy
 from dataclasses import dataclass, field
 from fractions import Fraction
 from math import isfinite
 from typing import NamedTuple
 
+from reactgen.data_requests import DataRequest
+from reactgen.elements import ATOMIC_NUMBERS
+
 ELECTRON = "e"
 THIRD_BODY = "M"
 VERIFIED_STRUCTURE_BASIS = "verified_explicit_smiles"
+
+
+def has_negative_electron_count(state: StateCandidate) -> bool:
+    """Refute a nuclear particle whose claimed positive charge exceeds its nuclei."""
+    return (
+        state.charge > 0
+        and bool(state.composition)
+        and state.charge
+        > sum(
+            ATOMIC_NUMBERS.get(element, state.charge) * count
+            for element, count in state.composition.items()
+        )
+    )
+
 
 # One source record supplies the complete state difference in either direction.
 DIRECT_STATE_RELATION = "direct_state_relation"
 REVERSED_STATE_RELATION = "reversed_state_relation"
 EXACT_STATE_RELATION_OPERATIONS = (DIRECT_STATE_RELATION, REVERSED_STATE_RELATION)
+GROUP_ENERGY_LOWER = "state_energy_difference_lower_eV"
+GROUP_ENERGY_UPPER = "state_energy_difference_upper_eV"
+DECLARED_COLLISION_MARGINS = (
+    "collision_energy_margin_declared_lower_eV",
+    "collision_energy_margin_declared_upper_eV",
+)
 
 # The same physical-quantity vocabulary is used by evaluation and user-facing
 # prerequisite labels. Values name actual fields of the validated Conditions.
@@ -155,6 +177,21 @@ def stoichiometric_product(value: float, count: int) -> float:
     return float(Fraction(str(value)) * count)
 
 
+def stoichiometric_difference(
+    reactants: Iterable[Term], products: Iterable[Term]
+) -> dict[str, float]:
+    """Return signed nonzero coefficients, retaining decimal cancellation."""
+    coefficients: dict[str, list[float]] = {}
+    for terms, sign in ((products, 1.0), (reactants, -1.0)):
+        for term in terms:
+            coefficients.setdefault(term.species, []).append(sign * term.n)
+    return {
+        species: total
+        for species, values in sorted(coefficients.items())
+        if (total := stoichiometric_sum(values)) != 0
+    }
+
+
 StateKey = tuple[tuple[tuple[str, int], ...], int, str, str, str, str, str | None]
 # A reaction channel is not identified by stoichiometry alone.  Elastic
 # scattering and charge exchange can have the same equation while requiring
@@ -216,6 +253,7 @@ class StateCandidate:
     introduced_by: tuple[str, ...] = ()
     phase: str = "gas"
     structure: str | None = None
+    members: tuple[str, ...] = ()
 
     @property
     def key(self) -> StateKey:
@@ -320,66 +358,25 @@ def reaction_id(key: ReactionKey) -> str:
     return "rxn_" + hashlib.sha256(encoded.encode()).hexdigest()[:12]
 
 
-def bind_transformation_states(declaration: dict, states: dict[str, str]) -> dict:
-    """Map transformation participant references, retaining atom maps and raw declarations.
-
-    Only fields that name physical states are translated. Bond actions, SMILES,
-    group inventories and other scientific content are not interpreted here.
-    """
-    mapped = deepcopy(declaration)
-    for key in (
-        "parent",
-        "collider",
-        "collider_product",
-        "initial",
-        "final",
-        "target",
-        "donor",
-        "acceptor",
-        "donor_product",
-        "acceptor_product",
-        "product",
-    ):
-        value = mapped.get(key)
-        if isinstance(value, str):
-            mapped[key] = states.get(value, value)
-    for key in ("partners", "partner_products", "fragments", "initial", "final", "reactants"):
-        values = mapped.get(key)
-        if isinstance(values, list):
-            mapped[key] = [
-                states.get(value, value) if isinstance(value, str) else value for value in values
-            ]
-    for key in ("reactant_graphs", "products"):
-        entries = mapped.get(key)
-        if isinstance(entries, list):
-            for entry in entries:
-                if isinstance(entry, dict) and isinstance(entry.get("state"), str):
-                    entry["state"] = states.get(entry["state"], entry["state"])
-    alternatives = mapped.get("alternatives")
-    if isinstance(alternatives, list):
-        mapped["alternatives"] = [
-            bind_transformation_states(item, states) if isinstance(item, dict) else item
-            for item in alternatives
-        ]
-    return mapped
-
-
-def combine_transformations(declarations: Iterable[dict]) -> dict:
-    """Retain distinct alternative role maps for the same physical equation."""
-    alternatives: list[dict] = []
-    for declared in declarations:
-        if not declared:
-            continue
-        items = declared.get("alternatives") if declared.get("kind") == "alternatives" else None
-        if isinstance(items, list) and items and all(isinstance(item, dict) for item in items):
-            alternatives.extend(item for item in items if item not in alternatives)
-        elif declared not in alternatives:
-            alternatives.append(declared)
-    if not alternatives:
-        return {}
-    if len(alternatives) == 1:
-        return alternatives[0]
-    return {"kind": "alternatives", "alternatives": alternatives}
+def reaction_scope_processes(
+    process: str, level_classification: str | None, transformation: dict | None = None
+) -> frozenset[str]:
+    """Keep the process labels supported by the branch's retained witnesses."""
+    if level_classification is None:
+        witnesses = (transformation or {}).get("alternatives")
+        if (
+            process == "radical_abstraction"
+            and isinstance(witnesses, list)
+            and any(
+                isinstance(witness, dict) and witness.get("kind") == "group_transfer"
+                for witness in witnesses
+            )
+        ):
+            return frozenset({process, "net_group_transfer"})
+        return frozenset({process})
+    if level_classification == "v_t_relaxation":
+        return frozenset({process, level_classification, "quenching", "level_transfer"})
+    return frozenset({process, level_classification, "level_transfer"})
 
 
 @dataclass
@@ -410,88 +407,28 @@ class Requirement:
     ``target`` identifies the state, reaction or source whose information is
     missing. ``quantity`` is an accepted input name only for ``user_inputs``;
     source declarations and unsupported models are not case input fields.
+    ``related_state`` identifies the second endpoint when the quantity requires a pair.
     """
 
     responsibility: str
     target: str
     quantity: str
     reason: str = ""
+    related_state: str | None = None
+    data_request: DataRequest | None = field(default=None, hash=False, repr=False)
 
     def __post_init__(self) -> None:
+        if self.data_request is not None and not isinstance(self.data_request, DataRequest):
+            raise ValueError("requirement.data_request must be a complete DataRequest")
         for name in ("responsibility", "target", "quantity"):
             if not isinstance(getattr(self, name), str) or not getattr(self, name).strip():
                 raise ValueError(f"requirement.{name} must be a nonempty string")
         if not isinstance(self.reason, str):
             raise ValueError("requirement.reason must be a string")
-
-
-def numerical_requirements(
-    inputs: Iterable[str],
-    transforms: Iterable[str],
-    target: str,
-    reason: str,
-) -> tuple[Requirement, ...]:
-    """Normalize numerical prerequisite vocabulary at its producing boundary.
-
-    This assigns work to the accepted input interface; it does not qualify a
-    source or supply a physical model. Historical string requirements use the
-    same adapter, while current results persist the assigned responsibility.
-    """
-    result = []
-    for quantity in sorted(set(inputs)):
-        if field_name := CONDITION_INPUT_FIELDS.get(quantity):
-            role, quantity = "user_inputs", f"conditions.{field_name}"
-        elif quantity in {"dataset_applicability_conditions", "dataset_independent_variable"}:
-            role = "source_information"
-        elif quantity == "rate_law_selection":
-            role, quantity = "source_selection", "data_selection"
-        elif quantity == "numerical_quantity_selection":
-            role = "source_selection"
-        elif quantity in {
-            "electron_energy_distribution",
-            "collision_energy_distribution",
-            "surface_incident_flux_model",
-        }:
-            role = "external_models"
-        else:
-            role = "unsupported_inputs"
-        result.append(Requirement(role, target, quantity, reason))
-    result.extend(
-        Requirement("transforms", target, quantity, reason) for quantity in sorted(set(transforms))
-    )
-    return tuple(result)
-
-
-def numerical_requirement_fields(
-    requirements: Iterable[Requirement],
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Derive the historical input/transform fields from canonical work records.
-
-    Review, missing numerical representations, and exclusions were not input
-    fields and are not relabelled as scalar conditions by this adapter.
-    """
-    inputs, transforms = set(), set()
-    axes = {field_name: quantity for quantity, field_name in CONDITION_INPUT_FIELDS.items()}
-    for item in requirements:
-        if item.responsibility == "transforms":
-            transforms.add(item.quantity)
-        elif item.responsibility == "user_inputs":
-            name = item.quantity.removeprefix("conditions.")
-            inputs.add(axes.get(name, item.quantity))
-        elif item.responsibility == "source_information" and item.quantity in {
-            "dataset_applicability_conditions",
-            "dataset_independent_variable",
-        }:
-            inputs.add(item.quantity)
-        elif item.responsibility == "source_selection" and item.quantity in {
-            "data_selection",
-            "rate_law_selection",
-            "numerical_quantity_selection",
-        }:
-            inputs.add("rate_law_selection" if item.quantity == "data_selection" else item.quantity)
-        elif item.responsibility in {"external_models", "unsupported_inputs"}:
-            inputs.add(item.quantity)
-    return tuple(sorted(inputs)), tuple(sorted(transforms))
+        if self.related_state is not None and (
+            not isinstance(self.related_state, str) or not self.related_state.strip()
+        ):
+            raise ValueError("requirement.related_state must identify a state")
 
 
 def coefficient_availability_verdict(status: str, dataset_statuses: Iterable[str]) -> str:
@@ -574,8 +511,11 @@ class ThermochemicalCalculation:
     inputs: tuple[dict, ...] = ()
     operation: str = ""
     alternatives: tuple[dict, ...] = ()
+    dependencies: tuple[DataRequest, ...] = ()
 
     def __post_init__(self) -> None:
+        if any(not isinstance(item, DataRequest) for item in self.dependencies):
+            raise ValueError("calculation dependencies must be complete quantity requests")
         if self.status not in {
             "computed",
             "needs_input",

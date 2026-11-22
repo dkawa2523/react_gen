@@ -12,13 +12,6 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  source_record:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
-    citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
-      (2014).
-    url: https://doi.org/10.1116/1.4853675
-    record_id: R138
   notes:
   - The source-table equation is retained independently of its numerical coefficient.
   - Published secondary transcriptions disagree on the R138 coefficient exponent and
@@ -27,6 +20,13 @@ channels:
     1.0e-12 under a shared cm3/s column. This does not resolve the dimensional mismatch
     with a first-order decay coefficient. No numerical dataset, collider or validity
     range is inferred.
+  provenance:
+    source_type: literature_mechanism
+    source_id: doi:10.1116/1.4853675
+    citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+      (2014).
+    url: https://doi.org/10.1116/1.4853675
+    record_id: R138
 metadata:
   status: literature_supported
   notes:

@@ -15,45 +15,58 @@ channels:
   review_scope:
   - channel_assertion
   method: evaluated
-  source_record: &id001
-    provider: iaea_collisiondb
-    collection: CollisionDB
-    record_id: D108105
-    citation: R.K. Janev and J.J. Smith, IAEA-APID-4 (1993), section 1.2.1, p.28; CollisionDB D108105
-      fitted data
-    url: https://db-amdis.org/collisiondb/datasets/108105/
   source_declaration:
     source_reaction: e- + H 1s → H+ + 2e-
-    primary_review: &id002
+    primary_review: &id001
       date: '2026-10-13'
       url: https://www-pub.iaea.org/MTCD/Publications/PDF/Pub23vol4_web.pdf
       section: 1.2.1, printed p.28, PDF page 40
-      target_mapping: H 1s is the atomic electronic ground state; H+ is a bare proton and has no electronic
-        product-state branching. Electron emission energies are summed.
+      target_mapping: H 1s is the atomic electronic ground state; H+ is a bare proton
+        and has no electronic product-state branching. Electron emission energies
+        are summed.
       recommended_accuracy: 10% or better (not a confidence interval)
       fit_rms_deviation_percent: 1.3
       fit_maximum_deviation_percent: 4.4
       fit_maximum_deviation_energy_eV: 17.2
-      review_scope: Original target/process, fit parameters and sampled integral ionization cross section;
-        no EEDF integration, population, reaction rate or mechanism approval.
+      review_scope: Original target/process, fit parameters and sampled integral ionization
+        cross section; no EEDF integration, population, reaction rate or mechanism
+        approval.
     native_qid: D108105
   energy_properties:
     threshold_eV:
-      value: 13.6
-      unit: eV
       definition: channel_threshold
-      source: *id001
-      status: imported
-      evidence_tier: imported
+      method: unknown
+      provenance:
+        citation: R.K. Janev and J.J. Smith, IAEA-APID-4 (1993), section 1.2.1, p.28;
+          CollisionDB D108105 fitted data
+        collection: CollisionDB
+        provider: iaea_collisiondb
+        record_id: D108105
+        url: https://db-amdis.org/collisiondb/datasets/108105/
+      review_scope:
+      - threshold_eV
+      source: R.K. Janev and J.J. Smith, IAEA-APID-4 (1993), section 1.2.1, p.28;
+        CollisionDB D108105 fitted data
       source_declaration:
+        note: Source model threshold rounded to 13.6 eV. No state-specific uncertainty
+          or laboratory recoil correction confirmed; not an independently approved
+          energy proposition.
+        snapshot_source:
+          citation: R.K. Janev and J.J. Smith, IAEA-APID-4 (1993), section 1.2.1,
+            p.28; CollisionDB D108105 fitted data
+          collection: CollisionDB
+          provider: iaea_collisiondb
+          record_id: D108105
+          url: https://db-amdis.org/collisiondb/datasets/108105/
         threshold: '13.600'
-        note: Source model threshold rounded to 13.6 eV. No state-specific uncertainty or laboratory recoil
-          correction confirmed; not an independently approved energy proposition.
+      status: imported
+      unit: eV
+      value: 13.6
+      evidence_tier: imported
   data:
     datasets:
     - id: iaea_collisiondb:D108105:cross_section
       kind: cross_section
-      representation: table
       unit: m2
       independent_variable: electron_energy
       observable: ionization
@@ -67,7 +80,13 @@ channels:
         maximum: 100000.0
         unit: eV
         unresolved_conditions: {}
-      source: *id001
+      source: &id002
+        provider: iaea_collisiondb
+        collection: CollisionDB
+        record_id: D108105
+        citation: R.K. Janev and J.J. Smith, IAEA-APID-4 (1993), section 1.2.1, p.28;
+          CollisionDB D108105 fitted data
+        url: https://db-amdis.org/collisiondb/datasets/108105/
       source_declaration:
         metadata:
           qid: D108105
@@ -118,16 +137,19 @@ channels:
         license:
           name: CC BY 4.0
           url: https://db-amdis.org/collisiondb/licence/
-          notice: Data and metadata from CollisionDB; attribution to Janev and Smith (1993) and CollisionDB/IAEA.
-            Converted cm2 to m2; original fit-derived numerical rows retained.
-        primary_review: *id002
+          notice: Data and metadata from CollisionDB; attribution to Janev and Smith
+            (1993) and CollisionDB/IAEA. Converted cm2 to m2; original fit-derived
+            numerical rows retained.
+        primary_review: *id001
       method: calculated
       evidence_tier: reviewed
       status: reviewed
       review_scope:
       - cross_section
+      form: table
+  provenance: *id002
 metadata:
   status: reviewed
   notes:
-  - Reaction collision cross-section curve; rate coefficient requires a separately supplied electron-energy
-    distribution and integration model.
+  - Reaction collision cross-section curve; rate coefficient requires a separately
+    supplied electron-energy distribution and integration model.

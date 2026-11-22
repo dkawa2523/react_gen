@@ -12,14 +12,19 @@ channels:
   - species: CF3+
     n: 1
   status: curated
-  threshold_eV: 9.05
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Irikura, JACS 121, 7689-7694 (1999)
-      status: needs_import
-      note: CF3 ionization energy selected as 9.05 eV seed; cross-section import pending.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 9.05
+      evidence_tier: curated
+  notes:
+  - 'Irikura, JACS 121, 7689-7694 (1999): cited ionization-energy declaration 9.05
+    eV.'
 - id: e_CF3_dissociation_CF2_F
   type: dissociation
   products:
@@ -30,20 +35,31 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 3.8
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014), Table 1, R8.
+        record_id: R8
+        source_id: doi:10.1007/s11090-013-9513-1
+        source_type: literature_mechanism
+        url: https://doi.org/10.1007/s11090-013-9513-1
+      review_scope:
+      - threshold_eV
+      source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
+        Table 1, R8.
+      status: literature_supported
+      unit: eV
+      value: 3.8
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014), Table 1, R8.
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
+      Table 1, R8.
     url: https://doi.org/10.1007/s11090-013-9513-1
     record_id: R8
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Son et al. (2014), Table 1, R8
-      status: needs_import
-      note: No curated cross-section imported.
 metadata:
   status: literature_supported
   notes:

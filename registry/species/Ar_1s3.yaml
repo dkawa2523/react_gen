@@ -1,6 +1,5 @@
 schema_version: 1
 id: Ar_1s3
-display_name: Ar(1s3)
 composition:
   Ar: 1
 charge: 0
@@ -12,31 +11,102 @@ classes:
 state:
   kind: electronic
   label: 1s3
+records:
+- J: '0'
   configuration: 3s2 3p5(2P°1/2) 4s
-  term: 2[1/2]
-  J: '0'
-  parity: odd
-  degeneracy: 1
+  degeneracy: 1.0
+  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar I level table.
-  status: reviewed
+  members: []
   method: evaluated
-  review_scope: [state_existence]
-  source: &level_source
-    provider: NIST
+  parity: odd
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: evaluated
+      provenance:
+        citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+          Data, Ar I level table, M73.
+        collection: SRD108
+        provider: NIST
+        release: 1.1.2
+        url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
+      related_state: Ar@ground
+      review_scope:
+      - excitation_energy_eV
+      source: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, Ar I level table, M73.
+      source_declaration:
+        evidence_tier: reviewed
+        method: evaluated
+        related_state: Ar@ground
+        review_scope:
+        - excitation_energy_eV
+        source:
+          citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+            Data, Ar I level table, M73.
+          collection: SRD108
+          provider: NIST
+          release: 1.1.2
+          url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
+        status: reviewed
+        uncertainty:
+          note: The source level table supplies no numerical uncertainty for this
+            entry.
+        unit: cm-1
+        value: 94553.6705
+      status: reviewed
+      uncertainty:
+        note: The source level table supplies no numerical uncertainty for this entry.
+      unit: cm-1
+      value: 94553.6705
+      evidence_tier: reviewed
+  provenance:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, Ar I level table, M73.
     collection: SRD108
-    release: '1.1.2'
-    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic Data, Ar I level table, M73.
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:Ar_1s3
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
-properties:
-  excitation_energy_eV:
-    value: 94553.6705
-    unit: cm-1
-    related_state: Ar@ground
-    source: *level_source
-    evidence_tier: reviewed
-    status: reviewed
+  review_scope:
+  - state_existence
+  source:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, Ar I level table, M73.
+    collection: SRD108
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:Ar_1s3
+    url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
+  source_declaration:
+    J: '0'
+    configuration: 3s2 3p5(2P°1/2) 4s
+    degeneracy: 1
+    existence: confirmed
+    existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar I level
+      table.
+    kind: electronic
+    label: 1s3
     method: evaluated
-    review_scope: [excitation_energy_eV]
-    uncertainty:
-      note: The source level table supplies no numerical uncertainty for this entry.
+    parity: odd
+    review_scope:
+    - state_existence
+    source:
+      citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, Ar I level table, M73.
+      collection: SRD108
+      provider: NIST
+      release: 1.1.2
+      url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
+    status: reviewed
+    term: 2[1/2]
+  species: Ar@1s3
+  state:
+    kind: resolved
+    label: 1s3
+    resolution: resolved
+  status: reviewed
+  term: 2[1/2]
+  record_id: local-state:f26d5a95c8751031a7a4

@@ -1,6 +1,5 @@
 schema_version: 1
 id: Cu
-display_name: Cu
 composition:
   Cu: 1
 charge: 0
@@ -11,228 +10,277 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
 metadata:
-  status: literature_supported
   notes:
   - Atomic copper identity for metal-plasma acquisition.
-  - 'Replaced condensed-phase NASA fit with the gas-phase fit; source nasa_gas.yaml, Cantera 3.2.0. Phase
-    verification: https://cantera.org/stable/yaml/species.html'
-properties:
-  enthalpy_formation_eV:
-    value: 3.496905
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula verified against the
-      registry
-  entropy_J_mol_K:
-    value: 166.4
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula verified against the
-      registry
-  ionization_energy_eV:
-    value: 7.72638
-    unit: eV
-    source: mendeleev package, bundled periodic table
-  electron_affinity_eV:
-    value: 1.235
-    unit: eV
-    source: mendeleev package, bundled periodic table
-  polarizability_A3:
-    source: mendeleev package, bundled periodic table, dipole polarizability in atomic units
-    unit: A3
-    value: 6.8906
-thermo:
-  low:
-  - 2.50006597
-  - -6.77306412e-07
-  - 2.44116818e-09
-  - -3.61314758e-12
-  - 1.86303224e-15
-  - 39858.3358
-  - 5.76884604
-  high:
-  - 3.13522595
-  - -0.00113337547
-  - 5.72023041e-07
-  - -7.66326177e-11
-  - 2.83881466e-15
-  - 39617.724
-  - 2.25331944
-  t_min: 200.0
-  t_mid: 1000.0
-  t_max: 6000.0
-  phase: gas
-  standard_pressure_Pa: 100000.0
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: Cu
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, Cu, J 9/84
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  method: calculated
-  evidence_tier: reviewed
-  status: reviewed
-  review_scope:
-  - thermochemical_model
-  source_declaration:
-    source_entry:
-      name: Cu
-      composition:
-        Cu: 1
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 2.50006597
-          - -6.77306412e-07
-          - 2.44116818e-09
-          - -3.61314758e-12
-          - 1.86303224e-15
-          - 39858.3358
-          - 5.76884604
-        - - 3.13522595
-          - -0.00113337547
-          - 5.72023041e-07
-          - -7.66326177e-11
-          - 2.83881466e-15
-          - 39617.724
-          - 2.25331944
-        note: J 9/84
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-    previous_registry_declaration:
-      low:
-      - 2.50006597
-      - -6.77306412e-07
-      - 2.44116818e-09
-      - -3.61314758e-12
-      - 1.86303224e-15
-      - 39858.3358
-      - 5.76884604
-      high:
-      - 3.13522595
-      - -0.00113337547
-      - 5.72023041e-07
-      - -7.66326177e-11
-      - 2.83881466e-15
-      - 39617.724
-      - 2.25331944
-      t_min: 200.0
-      t_mid: 1000.0
-      t_max: 6000.0
-      source: Cantera gas compilation; composition, charge and gas phase verified, listed as Cu in nasa_gas.yaml
-      phase: gas
-      standard_pressure_Pa: 101325.0
-      evidence_tier: reviewed
+  - 'Replaced condensed-phase NASA fit with the gas-phase fit; source nasa_gas.yaml,
+    Cantera 3.2.0. Phase verification: https://cantera.org/stable/yaml/species.html'
 phase: gas
 records:
-- record_id: NASA_TM4513_Cantera_3.2.0:Cu
-  species: Cu
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
-  source: *id001
-  status: imported
-  tier: imported
-  source_declaration:
-    source_entry:
-      name: Cu
-      composition:
-        Cu: 1
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 2.50006597
-          - -6.77306412e-07
-          - 2.44116818e-09
-          - -3.61314758e-12
-          - 1.86303224e-15
-          - 39858.3358
-          - 5.76884604
-        - - 3.13522595
-          - -0.00113337547
-          - 5.72023041e-07
-          - -7.66326177e-11
-          - 2.83881466e-15
-          - 39617.724
-          - 2.25331944
-        note: J 9/84
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
   properties:
-    enthalpy_formation_eV:
-      value: 3.4989574961644383
+    electron_affinity_eV:
+      method: unknown
+      provenance:
+        citation: mendeleev package, bundled periodic table
+      review_scope:
+      - electron_affinity_eV
+      source: mendeleev package, bundled periodic table
+      source_declaration:
+        source: mendeleev package, bundled periodic table
+        unit: eV
+        value: 1.235
+      status: imported
       unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
-        standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
+      value: 1.235
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula
+          verified against the registry
       review_scope:
       - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula
+        verified against the registry
       source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
+        source: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula
+          verified against the registry
+        unit: eV
+        value: 3.496905
+      status: imported
+      unit: eV
+      value: 3.496905
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7440-50-8, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 166.4
+      status: imported
+      unit: J/mol/K
+      value: 166.4
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:Cu
+      review_scope:
+      - excitation_energy_eV
+      source: registry:Cu
+      source_declaration: registry:Cu
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    ionization_energy_eV:
+      method: unknown
+      provenance:
+        citation: mendeleev package, bundled periodic table
+      review_scope:
+      - ionization_energy_eV
+      source: mendeleev package, bundled periodic table
+      source_declaration:
+        source: mendeleev package, bundled periodic table
+        unit: eV
+        value: 7.72638
+      status: imported
+      unit: eV
+      value: 7.72638
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: mendeleev package, bundled periodic table, dipole polarizability
+          in atomic units
+      review_scope:
+      - polarizability_A3
+      source: mendeleev package, bundled periodic table, dipole polarizability in
+        atomic units
+      source_declaration:
+        source: mendeleev package, bundled periodic table, dipole polarizability in
+          atomic units
+        unit: A3
+        value: 6.8906
+      status: imported
+      unit: A3
+      value: 6.8906
+      evidence_tier: imported
+  provenance:
+    source_id: registry:Cu
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:Cu
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: Cu@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 3.13522595
+    - -0.00113337547
+    - 5.72023041e-07
+    - -7.66326177e-11
+    - 2.83881466e-15
+    - 39617.724
+    - 2.25331944
+    low:
+    - 2.50006597
+    - -6.77306412e-07
+    - 2.44116818e-09
+    - -3.61314758e-12
+    - 1.86303224e-15
+    - 39858.3358
+    - 5.76884604
+    method: calculated
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        Cu, J 9/84
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: Cu
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      Cu, J 9/84
+    source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      previous_registry_declaration:
+        evidence_tier: reviewed
+        high:
+        - 3.13522595
+        - -0.00113337547
+        - 5.72023041e-07
+        - -7.66326177e-11
+        - 2.83881466e-15
+        - 39617.724
+        - 2.25331944
+        low:
+        - 2.50006597
+        - -6.77306412e-07
+        - 2.44116818e-09
+        - -3.61314758e-12
+        - 1.86303224e-15
+        - 39858.3358
+        - 5.76884604
+        phase: gas
+        source: Cantera gas compilation; composition, charge and gas phase verified,
+          listed as Cu in nasa_gas.yaml
+        standard_pressure_Pa: 101325.0
+        t_max: 6000.0
+        t_mid: 1000.0
+        t_min: 200.0
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      source_entry:
+        composition:
+          Cu: 1
+        name: Cu
+        thermo:
+          data:
+          - - 2.50006597
+            - -6.77306412e-07
+            - 2.44116818e-09
+            - -3.61314758e-12
+            - 1.86303224e-15
+            - 39858.3358
+            - 5.76884604
+          - - 3.13522595
+            - -0.00113337547
+            - 5.72023041e-07
+            - -7.66326177e-11
+            - 2.83881466e-15
+            - 39617.724
+            - 2.25331944
+          model: NASA7
+          note: J 9/84
+          temperature-ranges:
+          - 200.0
+          - 1000.0
+          - 6000.0
+      thermodynamic_reference:
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
+        element_basis: elements_standard_states
+        formation_temperature_K: 298.15
+        primary_report: https://ntrs.nasa.gov/citations/19940013151
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
+        software_default_reference_pressure_Pa: 101325.0
+        standard_pressure_Pa: 100000.0
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed
+  record_id: local-state:7205d596060a0bfd585f
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
         temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          Cu, J 9/84
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: Cu
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        Cu, J 9/84
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: J 9/84
         parent_thermo:
-          low:
-          - 2.50006597
-          - -6.77306412e-07
-          - 2.44116818e-09
-          - -3.61314758e-12
-          - 1.86303224e-15
-          - 39858.3358
-          - 5.76884604
           high:
           - 3.13522595
           - -0.00113337547
@@ -241,24 +289,113 @@ records:
           - 2.83881466e-15
           - 39617.724
           - 2.25331944
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
+          low:
+          - 2.50006597
+          - -6.77306412e-07
+          - 2.44116818e-09
+          - -3.61314758e-12
+          - 1.86303224e-15
+          - 39858.3358
+          - 5.76884604
           phase: gas
-          standard_pressure_Pa: 100000.0
           source:
-            provider: NASA
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, Cu, J 9/84
             collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
+            provider: NASA
             record_id: Cu
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, Cu,
-              J 9/84
+            release: Cantera-3.2.0
             url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: J 9/84
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, Cu, J 9/84
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: Cu
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: 3.4989574961644383
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      Cu, J 9/84
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: Cu
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:Cu
+  review_scope: []
+  source:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      Cu, J 9/84
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: Cu
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
+    source_entry:
+      composition:
+        Cu: 1
+      name: Cu
+      thermo:
+        data:
+        - - 2.50006597
+          - -6.77306412e-07
+          - 2.44116818e-09
+          - -3.61314758e-12
+          - 1.86303224e-15
+          - 39858.3358
+          - 5.76884604
+        - - 3.13522595
+          - -0.00113337547
+          - 5.72023041e-07
+          - -7.66326177e-11
+          - 2.83881466e-15
+          - 39617.724
+          - 2.25331944
+        model: NASA7
+        note: J 9/84
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
+    thermodynamic_reference:
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
+      element_basis: elements_standard_states
+      formation_temperature_K: 298.15
+      primary_report: https://ntrs.nasa.gov/citations/19940013151
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
+      software_default_reference_pressure_Pa: 101325.0
+      standard_pressure_Pa: 100000.0
+  species: Cu@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

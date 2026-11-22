@@ -1,7 +1,8 @@
 schema_version: 1
 id: SiH
-display_name: SiH (silylidyne)
-composition: {Si: 1, H: 1}
+composition:
+  Si: 1
+  H: 1
 charge: 0
 phase: gas
 classes:
@@ -9,77 +10,186 @@ classes:
 - molecule
 state:
   kind: ground
-  term: X 2Pi
-  existence: confirmed
-  existence_source: Mass-selected photoelectron spectrum identifies the gas-phase neutral X 2Pi state.
-  status: reviewed
-  method: measured
-  review_scope: [state_existence]
-  source:
-    provider: AIP
-    citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
-    url: https://doi.org/10.1063/5.0094863
-properties:
-  ionization_energy_eV:
-    value: 7.934
-    unit: eV
-    definition: adiabatic
-    related_state: SiH+@ground
-    source:
-      provider: AIP
-      citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
-      url: https://doi.org/10.1063/5.0094863
-    method: measured
-    evidence_tier: reviewed
-    status: reviewed
-    review_scope: [ionization_energy_eV]
-    uncertainty: {absolute: 0.005, unit: eV}
-    source_declaration:
-      scope: Neutral X 2Pi (v=0) to cation X+ 1Sigma+ (v=0), Table II.
-  electron_affinity_eV:
-    value: 1.2771
-    unit: eV
-    definition: adiabatic
-    related_state: SiH-@ground
-    source:
-      provider: AIP
-      citation: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548 (1975)
-      url: https://doi.org/10.1063/1.430508
-    method: measured
-    evidence_tier: reviewed
-    status: reviewed
-    review_scope: [electron_affinity_eV]
-    uncertainty: {absolute: 0.0087, unit: eV}
-    source_declaration:
-      scope: Adiabatic gas-phase laser photoelectron affinity of SiH.
-      compilation_url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13774942&Mask=20
 records:
-- record_id: ATcT_1.228:13774-94-2*0
-  species: SiH
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Mass-selected photoelectron spectrum identifies the gas-phase
+    neutral X 2Pi state.
+  members: []
+  method: measured
   phase: gas
+  properties:
+    electron_affinity_eV:
+      definition: adiabatic
+      method: measured
+      provenance:
+        citation: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548
+          (1975)
+        provider: AIP
+        url: https://doi.org/10.1063/1.430508
+      related_state: SiH-@ground
+      review_scope:
+      - electron_affinity_eV
+      source: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548
+        (1975)
+      source_declaration:
+        compilation_url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13774942&Mask=20
+        scope: Adiabatic gas-phase laser photoelectron affinity of SiH.
+      status: reviewed
+      uncertainty:
+        absolute: 0.0087
+      unit: eV
+      value: 1.2771
+      evidence_tier: reviewed
+    ionization_energy_eV:
+      definition: adiabatic
+      method: measured
+      provenance:
+        citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+        provider: AIP
+        url: https://doi.org/10.1063/5.0094863
+      related_state: SiH+@ground
+      review_scope:
+      - ionization_energy_eV
+      source: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+      source_declaration:
+        scope: Neutral X 2Pi (v=0) to cation X+ 1Sigma+ (v=0), Table II.
+      status: reviewed
+      uncertainty:
+        absolute: 0.005
+      unit: eV
+      value: 7.934
+      evidence_tier: reviewed
+  provenance:
+    citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+    provider: AIP
+    source_id: registry:SiH
+    url: https://doi.org/10.1063/5.0094863
+  review_scope:
+  - state_existence
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 13774-94-2*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
-  status: imported
-  tier: imported
+    citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+    provider: AIP
+    source_id: registry:SiH
+    url: https://doi.org/10.1063/5.0094863
+  source_declaration:
+    existence: confirmed
+    existence_source: Mass-selected photoelectron spectrum identifies the gas-phase
+      neutral X 2Pi state.
+    kind: ground
+    method: measured
+    review_scope:
+    - state_existence
+    source:
+      citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+      provider: AIP
+      url: https://doi.org/10.1063/5.0094863
+    status: reviewed
+    term: X 2Pi
+  species: SiH@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X 2Pi
+  record_id: local-state:ee269e98fb2baca58d8d
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 371.63
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0.0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 13774-94-2*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
         atct_formula: SiH (g)
         published_uncertainty:
           absolute: 0.56
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 13774-94-2*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
+      status: reviewed
+      unit: kJ/mol
+      value: 371.63
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 13774-94-2*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
+  record_id: ATcT_1.228:13774-94-2*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 13774-94-2*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: SiH (g)
+          published_uncertainty:
+            absolute: 0.56
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 371.63
+    record_id: ATcT_1.228:13774-94-2*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 13774-94-2*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
+    species: SiH
+    status: imported
+    tier: imported
+  species: SiH@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

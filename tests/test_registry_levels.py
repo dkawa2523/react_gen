@@ -5,11 +5,12 @@ from pathlib import Path
 import pytest
 
 from reactgen import export
+from reactgen.balance import mass_inventory
 from reactgen.case import Case, CollisionPair, Conditions, Limits, RequestedReaction
 from reactgen.chemistry import parse_equation, parse_state_id
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
-from reactgen.structure import StructureUnavailable, structure_key
+from reactgen.structure import StructureUnavailable, physical_equation_key, structure_key
 
 
 @pytest.fixture(scope="module")
@@ -59,7 +60,10 @@ def test_resolved_registry_levels_qualify_separate_endpoint_gaps(
         assert gap.value == pytest.approx(gap_eV, rel=1e-6)
         assert claims["energy"].verdict == verdict
         assert claims["reaction_evidence"].verdict == "unknown"
-    if manifold:
+    if manifold == "3p":
+        # O(^3P) includes O(^3P_2), the incident ground level in this case.
+        assert manifold not in by_label
+    elif manifold:
         reaction, _ = by_label[manifold]
         assert result.evaluation.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
 
@@ -140,16 +144,29 @@ def test_registry_vibrational_levels_follow_only_the_identified_graph(
     assert record["properties"]["excitation_energy_eV"]["related_state"] == f"{gas}@ground"
 
     different = analyze(Case(case.name, (gas,), structures={gas: isotope}, **arguments), catalog)
-    assert not any(
-        state.state.label == label and state.structure
+    assert all(
+        mass_inventory(state) == probe.composition
         for state in different.candidates.states.values()
+        if state.state.label == label and state.composition == probe.composition
     )
     different_request = analyze(
         Case(case.name, (gas,), structures={gas: isotope}, reactions=(excitation,), **arguments),
         catalog,
     )
-    different_equation = parse_equation(different_request.input["reactions"][0]["equation"])[0]
-    assert different_equation[3] == excitation.candidate.equation_key[3]
+    isotope_reaction = Case.from_document(different_request.input).reactions[0].candidate
+    states = different_request.candidates.states
+    (product,) = (states[term.species] for term in isotope_reaction.products if term.species != "e")
+    assert product.state.label == label
+    assert mass_inventory(product) == probe.composition
+    claims = different_request.evaluation.reaction_assessments[isotope_reaction.id]
+    conservation = claims["conservation"]
+    assert conservation.verdict == "unknown"
+    assert {need.quantity for need in conservation.requirements} == {"isotopic_composition"}
+    assert claims["energy"].verdict == "unknown"
+    difference = different_request.evaluation.thermochemical_calculations[isotope_reaction.id][
+        "state_energy_difference_eV"
+    ]
+    assert difference.value is None
 
 
 @pytest.mark.parametrize(
@@ -221,17 +238,22 @@ def test_group_exchange_generation_excludes_internal_state_changes(catalog):
     exchange = RequestedReaction(equation, "net_group_exchange")
     case = Case("NF internal change", ("N2", "NF"), limits=Limits(max_depth=1, max_atoms=4))
     result = analyze(case, catalog)
+    equation_key = physical_equation_key(
+        exchange.candidate.equation_key, result.metadata.get("verified_state_aliases", {})
+    )
     matching = {
         reaction.process
         for reaction in result.candidates.reactions.values()
-        if reaction.equation_key == exchange.candidate.equation_key
+        if reaction.equation_key == equation_key
     }
     assert "level_transfer" in matching
     assert "net_group_exchange" not in matching
     requested = analyze(
         Case(case.name, case.gases, limits=case.limits, reactions=(exchange,)), catalog
     )
-    claims = requested.evaluation.reaction_assessments[exchange.candidate.id]
+    bound_exchange = Case.from_document(requested.input).reactions[0].candidate
+    assert bound_exchange.equation_key == equation_key
+    claims = requested.evaluation.reaction_assessments[bound_exchange.id]
     assert claims["consistency"].verdict == "fail"
 
 
@@ -249,8 +271,11 @@ def test_electron_direction_uses_signed_gap_between_excited_levels(catalog):
         reactions=(upward, downward),
     )
     result = analyze(case, catalog)
-    for requested, verdict in ((upward, "fail"), (downward, "pass")):
-        identifier = requested.candidate.id
+    bound_reactions = {
+        row.process: row.candidate.id for row in Case.from_document(result.input).reactions
+    }
+    for process, verdict in (("excitation", "fail"), ("deexcitation", "pass")):
+        identifier = bound_reactions[process]
         assert result.evaluation.reaction_assessments[identifier]["consistency"].verdict == verdict
         gap = result.evaluation.thermochemical_calculations[identifier]["level_gap_1_eV"]
         assert gap.value == pytest.approx(-0.926167)

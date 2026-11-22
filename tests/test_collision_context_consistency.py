@@ -4,9 +4,10 @@ from dataclasses import replace
 
 import pytest
 
-from reactgen.assessment import assess_consistency
+from reactgen.case import RequestedReaction
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.model import CandidateSet, ReactionCandidate, Term
+from reactgen.process import assess_consistency
 
 
 def channel(family: str, **context) -> tuple[ReactionCandidate, CandidateSet]:
@@ -85,3 +86,24 @@ def test_explicit_three_body_association_keeps_its_defined_gas_pattern() -> None
     assert assess_consistency(reaction, states).verdict == "pass"
     surface = replace(reaction, family="surface", surface="wall")
     assert assess_consistency(surface, states).verdict == "fail"
+
+
+@pytest.mark.parametrize(
+    ("equation", "process", "verdict"),
+    [
+        ("e + Ar+ + M -> Ar + M", "three_body_association", "pass"),
+        ("0.5 N2 + 1.5 O2 + M -> NO3 + M", "three_body_association", "fail"),
+        ("NO3 -> 0.5 N2 + 1.5 O2", "dissociation", "fail"),
+        ("Ar + CF4 -> Ar + C + 4 F", "collision_induced_dissociation", "pass"),
+        ("F + CF4 -> C + 5 F", "collision_induced_dissociation", "pass"),
+        ("Ar + SF6 -> Ar + S + 6 F", "collision_induced_dissociation", "pass"),
+        ("Ar+ + CF4 -> Ar+ + C + 4 F", "collision_induced_dissociation", "pass"),
+        ("Ar+ + CF4 -> Ar + C+ + 4 F", "collision_induced_dissociation", "fail"),
+    ],
+)
+def test_molecularity_is_measured_by_particles_in_the_declared_event(
+    equation: str, process: str, verdict: str
+) -> None:
+    request = RequestedReaction(equation, process)
+    states = CandidateSet({state.id: state for state in request.states})
+    assert assess_consistency(request.candidate, states).verdict == verdict

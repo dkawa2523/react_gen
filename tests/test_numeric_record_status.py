@@ -1,13 +1,12 @@
 """Record rejection, conflict and unavailable numbers are different work causes."""
 
 from dataclasses import asdict, replace
-from hashlib import sha256
 from pathlib import Path
 
 import pytest
 
 from reactgen import export, outcomes
-from reactgen.assessment import assess_kinetics
+from reactgen.assessment import kinetics_assessment
 from reactgen.case import Case, Conditions
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.generate import candidates
@@ -36,6 +35,7 @@ def source(tmp_path: Path, form: str, status: str) -> NumericDataset:
                 "maximum": 1000,
                 "unit": "K",
             },
+            "review_scope": ["rate_coefficient"],
         },
         base=tmp_path,
     )
@@ -62,7 +62,8 @@ def test_record_status_has_the_same_meaning_before_and_after_number_acquisition(
 ) -> None:
     record = source(tmp_path, form, status)
     evidence = ReactionEvidence(overlay_datasets=(record,))
-    claim, use = assess_kinetics(elastic_channel(), evidence, Conditions(gas_temperature_K=350))
+    use = data_use(elastic_channel(), evidence, Conditions(gas_temperature_K=350))
+    claim = kinetics_assessment(use)
     native = use.datasets[0]
     assert outcomes.numerical_outcome(asdict(native))["label"] == native_label
     assert outcomes.numerical_outcome(asdict(use))["label"] == (
@@ -183,24 +184,3 @@ def test_an_independent_offer_of_the_same_number_survives_a_stopped_parent(
     assert use.value == 1e-15
     assert use.requirements == ()
     assert evidence.records[0].status == "conflicting"
-
-
-def test_older_coefficient_labels_are_read_without_reprojection(tmp_path: Path) -> None:
-    record = source(tmp_path, "constant", "rejected")
-    reaction = elastic_channel()
-    result = analyze(
-        Case("historical", ("Ar",)),
-        EvidenceCatalog(overlay_datasets={reaction.id: (record,)}),
-    )
-    historical = export.document(result)
-    historical["metadata"]["helper_view_format"] = 5
-    outcomes.add_labels(historical["states"], historical["reactions"], coefficient_exclusions=False)
-    historical["summary"] = export.summary(historical["states"], historical["reactions"])
-    historical["helper_views"] = {
-        name: sha256(content.encode("utf-8")).hexdigest()
-        for name, content in export.csv_views(historical).items()
-    }
-    held = next(item for item in historical["reactions"] if item["id"] == reaction.id)
-    assert held["data_use"]["label"] == "review_required"
-    export.validate(historical)
-    assert held["data_use"]["label"] == "review_required"

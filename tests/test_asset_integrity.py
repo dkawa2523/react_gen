@@ -128,15 +128,15 @@ def test_change_during_evaluation_is_invalid_rather_than_missing_user_input(tmp_
     dataset = normalized_dataset(record(path.name), base=tmp_path)
     original = numeric._value
 
-    def change_before_evaluation(dataset, conditions):
+    def change_before_evaluation(dataset, conditions, energy):
         path.write_bytes(CHANGED)
-        return original(dataset, conditions)
+        return original(dataset, conditions, energy)
 
     monkeypatch.setattr(numeric, "_value", change_before_evaluation)
     result = use(dataset)
     assert result.value is None
     assert result.datasets[0].status == "invalid"
-    assert not result.required_inputs
+    assert not any(item.responsibility == "user_inputs" for item in result.requirements)
 
 
 def test_direct_python_asset_requires_an_observed_checksum(tmp_path):
@@ -229,7 +229,12 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
         entry = record(name)
         if not native:
             entry["source"] = {"provider": "laboratory", "collection": "rates"}
-        paths.append(write(tmp_path / f"snapshot-{index}.yaml", {"records": [entry]}))
+        paths.append(
+            write(
+                tmp_path / f"snapshot-{index}.yaml",
+                {"snapshot_version": 1, "kind": "rate_coefficient", "records": [entry]},
+            )
+        )
     direct = EvidenceCatalog.load_paths(tuple(paths))
     assert len({item.id for item in direct.reaction_records}) == 1
     assert len({item.id for item in direct.reaction(REACTION).datasets}) == 1
@@ -274,8 +279,8 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
 @pytest.mark.parametrize(
     "changed",
     [
-        {"threshold_eV": 1},
-        {"deltaE_products_minus_reactants_eV": 1},
+        {"energy_properties": {"threshold_eV": {"value": 1, "unit": "eV"}}},
+        {"energy_properties": {"delta_e_eV": {"value": 1, "unit": "eV"}}},
         {"status": "curated"},
         {"method": "calculated"},
         {"review_scope": ["channel_assertion"]},

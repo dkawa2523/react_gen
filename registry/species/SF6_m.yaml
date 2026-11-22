@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: SF6-
-display_name: SF6-
 composition:
   S: 1
   F: 6
@@ -12,58 +11,136 @@ classes:
 state:
   kind: ground
   label: anion
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 146.0555486
-    unit: amu
-    source: SF6 molecular mass plus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: molecular-ion symmetry approximation
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  enthalpy_formation_eV:
-    value: null
-    unit: eV
-    source: null
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: 1.03
-    unit: eV
-    source: NIST Chemistry WebBook SF6 electron affinity
 metadata:
-  status: literature_supported
   notes:
   - Nondissociative attachment product important below about 0.1 eV.
-thermo:
-  high:
-  - 15.428646
-  - 0.0040845317
-  - -1.8164903e-06
-  - 3.5667328e-10
-  - -2.575e-14
-  - -166898.84
-  - -54.3961218
-  low:
-  - -3.2609272
-  - 0.082695369
-  - -0.00013299812
-  - 1.0173768e-07
-  - -3.0146383e-11
-  - -163108.6
-  - 35.4233442
-  source: cantera bundled thermodynamic data, listed as SF6- in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: molecular-ion symmetry approximation
+      review_scope:
+      - dipole_moment_D
+      source: molecular-ion symmetry approximation
+      source_declaration:
+        source: molecular-ion symmetry approximation
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    electron_affinity_eV:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SF6 electron affinity
+      review_scope:
+      - electron_affinity_eV
+      source: NIST Chemistry WebBook SF6 electron affinity
+      source_declaration:
+        source: NIST Chemistry WebBook SF6 electron affinity
+        unit: eV
+        value: 1.03
+      status: imported
+      unit: eV
+      value: 1.03
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:SF6-
+      review_scope:
+      - excitation_energy_eV
+      source: registry:SF6-
+      source_declaration: registry:SF6-
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: SF6 molecular mass plus electron mass
+      review_scope:
+      - mass_amu
+      source: SF6 molecular mass plus electron mass
+      source_declaration:
+        source: SF6 molecular mass plus electron mass
+        unit: amu
+        value: 146.0555486
+      status: imported
+      unit: amu
+      value: 146.0555486
+      evidence_tier: imported
+  provenance:
+    source_id: registry:SF6-
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:SF6-
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: anion
+  species: SF6-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 15.428646
+    - 0.0040845317
+    - -1.8164903e-06
+    - 3.5667328e-10
+    - -2.575e-14
+    - -166898.84
+    - -54.3961218
+    low:
+    - -3.2609272
+    - 0.082695369
+    - -0.00013299812
+    - 1.0173768e-07
+    - -3.0146383e-11
+    - -163108.6
+    - 35.4233442
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as SF6- in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as SF6- in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 15.428646
+      - 0.0040845317
+      - -1.8164903e-06
+      - 3.5667328e-10
+      - -2.575e-14
+      - -166898.84
+      - -54.3961218
+      low:
+      - -3.2609272
+      - 0.082695369
+      - -0.00013299812
+      - 1.0173768e-07
+      - -3.0146383e-11
+      - -163108.6
+      - 35.4233442
+      source: cantera bundled thermodynamic data, listed as SF6- in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:f048925eac2f12feee14

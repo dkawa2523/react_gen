@@ -1,34 +1,103 @@
 schema_version: 1
 id: NF_a1Delta
-display_name: NF(a1Delta)
 phase: gas
-composition: {N: 1, F: 1}
+composition:
+  N: 1
+  F: 1
 charge: 0
-classes: [neutral, molecule, metastable]
+classes:
+- neutral
+- molecule
+- metastable
+molecular_identity:
+  smiles: '[N]F'
+  source:
+    provider: NIST
+    collection: SRD 69
+    record_id: C13967061
+    citation: Huber and Herzberg, NF diatomic constants and assigned electronic states.
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
 state:
   kind: electronic
   label: a1Delta
-  term: a1Delta
+records:
+- evidence_tier: reviewed
   existence: confirmed
-  existence_source: Gas-phase NF band assignment, Huber and Herzberg, NIST Chemistry WebBook.
-  status: reviewed
+  existence_source: Gas-phase NF band assignment, Huber and Herzberg, NIST Chemistry
+    WebBook.
+  members: []
   method: evaluated
-  review_scope: [state_existence]
-  source: &band_source
-    provider: NIST
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      definition: level_energy_above_ground
+      method: evaluated
+      provenance:
+        citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules,
+          NF, NIST Chemistry WebBook.
+        collection: SRD 69
+        provider: NIST
+        url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+      related_state: NF@ground
+      review_scope:
+      - excitation_energy_eV
+      source: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+        NIST Chemistry WebBook.
+      source_declaration:
+        band: a1Delta(v=0) -> X3Sigma-(v=0)
+        scope: Reported 0–0 band origin relative to ground NF, also used by ATcT v1.228
+          for the triplet-to-singlet 0 K relation.
+      status: reviewed
+      unit: cm^-1
+      value: 11435.16
+      evidence_tier: reviewed
+  provenance:
+    citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+      NIST Chemistry WebBook.
     collection: SRD 69
-    citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF, NIST Chemistry WebBook.
+    provider: NIST
+    source_id: registry:NF_a1Delta
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
-properties:
-  excitation_energy_eV:
-    value: 11435.16
-    unit: cm^-1
-    related_state: NF@ground
-    source: *band_source
+  review_scope:
+  - state_existence
+  source:
+    citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+      NIST Chemistry WebBook.
+    collection: SRD 69
+    provider: NIST
+    source_id: registry:NF_a1Delta
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+  source_declaration:
+    existence: confirmed
+    existence_source: Gas-phase NF band assignment, Huber and Herzberg, NIST Chemistry
+      WebBook.
+    kind: electronic
+    label: a1Delta
     method: evaluated
-    evidence_tier: reviewed
+    review_scope:
+    - state_existence
+    source:
+      citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+        NIST Chemistry WebBook.
+      collection: SRD 69
+      provider: NIST
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
     status: reviewed
-    review_scope: [excitation_energy_eV]
-    source_declaration:
-      band: a1Delta(v=0) -> X3Sigma-(v=0)
-      scope: Reported 0–0 band origin relative to ground NF, also used by ATcT v1.228 for the triplet-to-singlet 0 K relation.
+    term: a1Delta
+  species: NF@a1d
+  state:
+    kind: resolved
+    label: a1d
+    resolution: resolved
+  status: reviewed
+  term: a1Delta
+  record_id: local-state:99d5a75da43218f96d14
+  molecular_identity:
+    smiles: '[N]F'
+    source:
+      citation: Huber and Herzberg, NF diatomic constants and assigned electronic
+        states.
+      collection: SRD 69
+      provider: NIST
+      record_id: C13967061
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000

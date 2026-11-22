@@ -16,7 +16,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from acquire import snapshot
+from acquire import download, snapshot
+from acquire.results import Acquired
+from reactgen.data_requests import DataRequest
 
 
 @dataclass(frozen=True)
@@ -193,7 +195,13 @@ def record(
     }
     threshold = source.get("threshold")
     if threshold is not None:
-        result["threshold_eV"] = _nonnegative_number(threshold, "threshold")
+        result["energy_properties"] = {
+            "threshold_eV": {
+                "value": _nonnegative_number(threshold, "threshold"),
+                "unit": "eV",
+                "status": "imported",
+            }
+        }
     uncertainty = source.get("unc_perc")
     if uncertainty is not None:
         result["uncertainty"] = {"relative": _nonnegative_number(uncertainty, "unc_perc") / 100}
@@ -241,3 +249,39 @@ def _fit_domain(result: dict, source: dict) -> None:
         validity["maximum"] = min(validity["maximum"], _nonnegative_number(fit["Ehi"], "fit.Ehi"))
     if validity["minimum"] > validity["maximum"]:
         raise ValueError("CollisionDB sampled table does not overlap the declared fit domain")
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    data = download.file_input("collisiondb", inputs, out, requests)
+    if data.raw is None:
+        return data
+    raw = data.raw[0]
+    data.records = [
+        record(
+            parse_text(raw.decode("utf-8")),
+            out,
+            reaction=inputs.get("reaction"),
+            process_type=inputs.get("type"),
+            independent_variable=inputs.get("independent_variable"),
+            observable=inputs.get("observable"),
+            channel_scope=inputs.get("channel_scope", "unknown"),
+        )
+    ]
+    data.kind = "cross_section"
+    return data
+
+
+INPUT_FIELDS = frozenset(
+    [
+        "catalog",
+        "channel_scope",
+        "citation",
+        "file",
+        "independent_variable",
+        "observable",
+        "reaction",
+        "source_id",
+        "type",
+    ]
+)
+FILE_FIELDS = frozenset(["catalog", "file"])

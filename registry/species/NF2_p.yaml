@@ -1,49 +1,161 @@
 schema_version: 1
 id: NF2+
-display_name: NF2+
 phase: gas
-composition: {N: 1, F: 2}
+composition:
+  N: 1
+  F: 2
 charge: 1
-classes: [ion, cation, molecule]
+classes:
+- ion
+- cation
+- molecule
 state:
   kind: ground
-  term: X1A1
-  existence: confirmed
-  existence_source: Gas-phase photoelectron vibrational spectrum assigned to the ion ground electronic state.
-  status: reviewed
-  method: evaluated
-  review_scope: [state_existence]
-  source:
-    provider: NIST
-    collection: SRD 69
-    citation: M. E. Jacox, Vibrational and Electronic Energy Levels of Polyatomic Transient Molecules, NF2+, NIST Chemistry WebBook.
-    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C31685311&Mask=800
 records:
-- record_id: ATcT_1.228:31685-31-1*2
-  species: NF2+
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Gas-phase photoelectron vibrational spectrum assigned to the ion
+    ground electronic state.
+  members: []
+  method: evaluated
   phase: gas
+  properties: {}
+  provenance:
+    citation: M. E. Jacox, Vibrational and Electronic Energy Levels of Polyatomic
+      Transient Molecules, NF2+, NIST Chemistry WebBook.
+    collection: SRD 69
+    provider: NIST
+    source_id: registry:NF2+
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C31685311&Mask=800
+  review_scope:
+  - state_existence
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 31685-31-1*2
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical Network v1.228, Argonne National Laboratory.
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
-  status: imported
-  tier: imported
+    citation: M. E. Jacox, Vibrational and Electronic Energy Levels of Polyatomic
+      Transient Molecules, NF2+, NIST Chemistry WebBook.
+    collection: SRD 69
+    provider: NIST
+    source_id: registry:NF2+
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C31685311&Mask=800
+  source_declaration:
+    existence: confirmed
+    existence_source: Gas-phase photoelectron vibrational spectrum assigned to the
+      ion ground electronic state.
+    kind: ground
+    method: evaluated
+    review_scope:
+    - state_existence
+    source:
+      citation: M. E. Jacox, Vibrational and Electronic Energy Levels of Polyatomic
+        Transient Molecules, NF2+, NIST Chemistry WebBook.
+      collection: SRD 69
+      provider: NIST
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C31685311&Mask=800
+    status: reviewed
+    term: X1A1
+  species: NF2+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X1A1
+  record_id: local-state:0fa43550a9c2f51bf104
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 1157.74
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory.
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 31685-31-1*2
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
       source_declaration:
         atct_formula: '[NF2]+ (g, singlet)'
         published_uncertainty:
           absolute: 0.48
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory.
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 31685-31-1*2
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
+      status: reviewed
+      unit: kJ/mol
+      value: 1157.74
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 31685-31-1*2
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
+  record_id: ATcT_1.228:31685-31-1*2
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 31685-31-1*2
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: '[NF2]+ (g, singlet)'
+          published_uncertainty:
+            absolute: 0.48
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 1157.74
+    record_id: ATcT_1.228:31685-31-1*2
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 31685-31-1*2
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
+    species: NF2+
+    status: imported
+    tier: imported
+  species: NF2+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

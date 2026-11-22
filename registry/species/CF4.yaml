@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: CF4
-display_name: CF4
 composition:
   C: 1
   F: 4
@@ -12,280 +11,431 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-  existence: confirmed
-  existence_source: Cold-jet gas-phase CF4 infrared spectrum with assigned transitions from the vibrational ground state.
-  status: reviewed
-  source:
-    provider: literature
-    record_id: 10.1080/00268976.2022.2093285
-    citation: Caviezel, Horká-Zelenková, Seyfang and Quack, Mol. Phys. 120, e2093285 (2022)
-    url: https://doi.org/10.1080/00268976.2022.2093285
-  method: spectroscopy
-  review_scope: [state_existence]
-properties:
-  mass_amu:
-    value: 88.0043
-    unit: amu
-    source: NIST Chemistry WebBook SRD 69
-  polarizability_A3:
-    value: 2.824
-    unit: A3
-    source: NIST CCCBDB experimental data for CF4; Olney et al. Chem. Phys. 223 (1997) 59-98
-    quality: curated
-    note: Primary isotropic polarizability for public-data-backed registry use. See dnt_polarizability_alt_A3
-      for transport-fit alternative sometimes used in Ar+/CF4 mobility work.
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: Td symmetry of CF4
-  collision_radius_A:
-    value: 2.35
-    unit: A
-    source: engineering DNT short-range seed from kinetic-diameter scale about 4.7 A / 2; not a curated
-      fundamental constant
-    quality: estimated
-    note: Effective short-range core radius for preprocessing. Tune/replace during DNT+ calibration or
-      import from a transport set.
-  enthalpy_formation_eV:
-    value: -9.673802
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula verified against the
-      registry
-  ionization_energy_eV:
-    value: 14.7
-    unit: eV
-    source: NIST Chemistry WebBook SRD 69, evaluated IE <=14.7 eV
-    note: vertical determinations are around 16.2 eV; see vertical_ionization_energy_eV.
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53 (2013), CF4 attachment proceeds through
-      an unstable transient parent anion
-    status: unbound
-    note: Do not substitute fragment-anion appearance energy for the parent-molecule electron affinity.
-  vertical_ionization_energy_eV:
-    value: 16.2
-    unit: eV
-    source: NIST Chemistry WebBook SRD 69, vertical IE determinations ~16.2 eV
-  dnt_polarizability_alt_A3:
-    value: 3.86
-    unit: A3
-    source: Ar+ in CF4 transport-set literature; adopted in Stojanović/Nikitović-style mobility fitting,
-      not the primary molecular polarizability.
-    quality: transport_fit_alternative
-    note: Use only when reproducing specific ion-mobility/transport-set assumptions; do not silently replace
-      polarizability_A3.
-  entropy_J_mol_K:
-    value: 261.6
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula verified against the
-      registry
-  vibrational_quantum_eV:
-    value: 0.1017
-    unit: eV
-    source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500 K
-  well_depth_K:
-    source: chemicals package bundled molecular property tables, CAS 75-73-0
-    unit: K
-    value: 134.0
 metadata:
-  status: estimated
   notes:
-  - Core input gas. Thermochemistry, dipole, IE and polarizability are public-data-backed; DNT short-range
-    collision radius remains an engineering seed.
-  - Primary polarizability_A3=2.824 A3 is from NIST CCCBDB. dnt_polarizability_alt_A3=3.86 A3 is retained
-    only for transport-fit reproduction.
-thermo:
-  low:
-  - 1.05143992
-  - 0.0278246468
-  - -2.4652526e-05
-  - 6.74548304e-09
-  - 9.18909316e-13
-  - -113574.067
-  - 18.1900899
-  high:
-  - 9.47215359
-  - 0.00359525216
-  - -1.40378502e-06
-  - 2.39188188e-10
-  - -1.48558906e-14
-  - -115816.337
-  - -24.9709091
-  t_min: 200.0
-  t_mid: 1000.0
-  t_max: 6000.0
-  phase: gas
-  standard_pressure_Pa: 100000.0
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: CF4
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, CF4, L 6/83
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  method: calculated
-  evidence_tier: reviewed
-  status: reviewed
-  review_scope:
-  - thermochemical_model
-  source_declaration:
-    source_entry:
-      name: CF4
-      composition:
-        C: 1
-        F: 4
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 1.05143992
-          - 0.0278246468
-          - -2.4652526e-05
-          - 6.74548304e-09
-          - 9.18909316e-13
-          - -113574.067
-          - 18.1900899
-        - - 9.47215359
-          - 0.00359525216
-          - -1.40378502e-06
-          - 2.39188188e-10
-          - -1.48558906e-14
-          - -115816.337
-          - -24.9709091
-        note: L 6/83
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-    previous_registry_declaration:
-      high:
-      - 9.47215359
-      - 0.00359525216
-      - -1.40378502e-06
-      - 2.39188188e-10
-      - -1.48558906e-14
-      - -115816.337
-      - -24.9709091
-      low:
-      - 1.05143992
-      - 0.0278246468
-      - -2.4652526e-05
-      - 6.74548304e-09
-      - 9.18909316e-13
-      - -113574.067
-      - 18.1900899
-      source: cantera bundled thermodynamic data, listed as CF4 in nasa_gas.yaml
-      t_max: 6000.0
-      t_mid: 1000.0
-      t_min: 200.0
+  - Core input gas. Thermochemistry, dipole, IE and polarizability are public-data-backed;
+    DNT short-range collision radius remains an engineering seed.
+  - Primary polarizability_A3=2.824 A3 is from NIST CCCBDB. dnt_polarizability_alt_A3=3.86
+    A3 is retained only for transport-fit reproduction.
 records:
-- record_id: NASA_TM4513_Cantera_3.2.0:CF4
-  species: CF4
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Cold-jet gas-phase CF4 infrared spectrum with assigned transitions
+    from the vibrational ground state.
+  members: []
+  method: unknown
   phase: gas
-  source: *id001
-  status: imported
-  tier: imported
-  source_declaration:
-    source_entry:
-      name: CF4
-      composition:
-        C: 1
-        F: 4
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 1.05143992
-          - 0.0278246468
-          - -2.4652526e-05
-          - 6.74548304e-09
-          - 9.18909316e-13
-          - -113574.067
-          - 18.1900899
-        - - 9.47215359
-          - 0.00359525216
-          - -1.40378502e-06
-          - 2.39188188e-10
-          - -1.48558906e-14
-          - -115816.337
-          - -24.9709091
-        note: L 6/83
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
   properties:
-    enthalpy_formation_eV:
-      value: -9.671052219288963
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: engineering DNT short-range seed from kinetic-diameter scale about
+          4.7 A / 2; not a curated fundamental constant
+      review_scope:
+      - collision_radius_A
+      source: engineering DNT short-range seed from kinetic-diameter scale about 4.7
+        A / 2; not a curated fundamental constant
+      source_declaration:
+        note: Effective short-range core radius for preprocessing. Tune/replace during
+          DNT+ calibration or import from a transport set.
+        quality: estimated
+        source: engineering DNT short-range seed from kinetic-diameter scale about
+          4.7 A / 2; not a curated fundamental constant
+        unit: A
+        value: 2.35
+      status: imported
+      unit: A
+      value: 2.35
+      evidence_tier: estimated
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: Td symmetry of CF4
+      review_scope:
+      - dipole_moment_D
+      source: Td symmetry of CF4
+      source_declaration:
+        source: Td symmetry of CF4
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    dnt_polarizability_alt_A3:
+      method: unknown
+      provenance:
+        citation: Ar+ in CF4 transport-set literature; adopted in Stojanović/Nikitović-style
+          mobility fitting, not the primary molecular polarizability.
+      review_scope:
+      - dnt_polarizability_alt_A3
+      source: Ar+ in CF4 transport-set literature; adopted in Stojanović/Nikitović-style
+        mobility fitting, not the primary molecular polarizability.
+      source_declaration:
+        note: Use only when reproducing specific ion-mobility/transport-set assumptions;
+          do not silently replace polarizability_A3.
+        quality: transport_fit_alternative
+        source: Ar+ in CF4 transport-set literature; adopted in Stojanović/Nikitović-style
+          mobility fitting, not the primary molecular polarizability.
+        unit: A3
+        value: 3.86
+      status: imported
+      unit: A3
+      value: 3.86
+      evidence_tier: estimated
+    electron_affinity_eV:
+      method: unknown
+      provenance:
+        citation: Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53 (2013),
+          CF4 attachment proceeds through an unstable transient parent anion
+      qualifier: unbound
+      review_scope:
+      - electron_affinity_eV
+      source: Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53 (2013), CF4
+        attachment proceeds through an unstable transient parent anion
+      source_declaration:
+        note: Do not substitute fragment-anion appearance energy for the parent-molecule
+          electron affinity.
+        source: Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53 (2013), CF4
+          attachment proceeds through an unstable transient parent anion
+        status: unbound
+        unit: eV
+        value: null
+      status: unbound
       unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
-        standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula
+          verified against the registry
       review_scope:
       - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula
+        verified against the registry
       source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
+        source: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula
+          verified against the registry
+        unit: eV
+        value: -9.673802
+      status: imported
+      unit: eV
+      value: -9.673802
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 75-73-0, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 261.6
+      status: imported
+      unit: J/mol/K
+      value: 261.6
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:CF4
+      review_scope:
+      - state_existence
+      source: registry:CF4
+      source_declaration: registry:CF4
+      status: reviewed
+      unit: eV
+      value: 0.0
+      evidence_tier: reviewed
+    ionization_energy_eV:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69, evaluated IE <=14.7 eV
+      review_scope:
+      - ionization_energy_eV
+      source: NIST Chemistry WebBook SRD 69, evaluated IE <=14.7 eV
+      source_declaration:
+        note: vertical determinations are around 16.2 eV; see vertical_ionization_energy_eV.
+        source: NIST Chemistry WebBook SRD 69, evaluated IE <=14.7 eV
+        unit: eV
+        value: 14.7
+      status: imported
+      unit: eV
+      value: 14.7
+      evidence_tier: imported
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69
+      review_scope:
+      - mass_amu
+      source: NIST Chemistry WebBook SRD 69
+      source_declaration:
+        source: NIST Chemistry WebBook SRD 69
+        unit: amu
+        value: 88.0043
+      status: imported
+      unit: amu
+      value: 88.0043
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: NIST CCCBDB experimental data for CF4; Olney et al. Chem. Phys.
+          223 (1997) 59-98
+      review_scope:
+      - polarizability_A3
+      source: NIST CCCBDB experimental data for CF4; Olney et al. Chem. Phys. 223
+        (1997) 59-98
+      source_declaration:
+        note: Primary isotropic polarizability for public-data-backed registry use.
+          See dnt_polarizability_alt_A3 for transport-fit alternative sometimes used
+          in Ar+/CF4 mobility work.
+        quality: curated
+        source: NIST CCCBDB experimental data for CF4; Olney et al. Chem. Phys. 223
+          (1997) 59-98
+        unit: A3
+        value: 2.824
+      status: imported
+      unit: A3
+      value: 2.824
+      evidence_tier: curated
+    vertical_ionization_energy_eV:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69, vertical IE determinations ~16.2
+          eV
+      review_scope:
+      - vertical_ionization_energy_eV
+      source: NIST Chemistry WebBook SRD 69, vertical IE determinations ~16.2 eV
+      source_declaration:
+        source: NIST Chemistry WebBook SRD 69, vertical IE determinations ~16.2 eV
+        unit: eV
+        value: 16.2
+      status: imported
+      unit: eV
+      value: 16.2
+      evidence_tier: imported
+    vibrational_quantum_eV:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - vibrational_quantum_eV
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1017
+      status: imported
+      unit: eV
+      value: 0.1017
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 75-73-0
+      review_scope:
+      - well_depth_K
+      source: chemicals package bundled molecular property tables, CAS 75-73-0
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 75-73-0
+        unit: K
+        value: 134.0
+      status: imported
+      unit: K
+      value: 134.0
+      evidence_tier: imported
+  provenance:
+    citation: Caviezel, Horká-Zelenková, Seyfang and Quack, Mol. Phys. 120, e2093285
+      (2022)
+    provider: literature
+    record_id: 10.1080/00268976.2022.2093285
+    source_id: registry:CF4
+    url: https://doi.org/10.1080/00268976.2022.2093285
+  review_scope:
+  - state_existence
+  source:
+    citation: Caviezel, Horká-Zelenková, Seyfang and Quack, Mol. Phys. 120, e2093285
+      (2022)
+    provider: literature
+    record_id: 10.1080/00268976.2022.2093285
+    source_id: registry:CF4
+    url: https://doi.org/10.1080/00268976.2022.2093285
+  source_declaration:
+    excitation_energy_eV: 0.0
+    existence: confirmed
+    existence_source: Cold-jet gas-phase CF4 infrared spectrum with assigned transitions
+      from the vibrational ground state.
+    kind: ground
+    label: X
+    method: spectroscopy
+    review_scope:
+    - state_existence
+    source:
+      citation: Caviezel, Horká-Zelenková, Seyfang and Quack, Mol. Phys. 120, e2093285
+        (2022)
+      provider: literature
+      record_id: 10.1080/00268976.2022.2093285
+      url: https://doi.org/10.1080/00268976.2022.2093285
+    status: reviewed
+  species: CF4@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  thermo:
+    high:
+    - 9.47215359
+    - 0.00359525216
+    - -1.40378502e-06
+    - 2.39188188e-10
+    - -1.48558906e-14
+    - -115816.337
+    - -24.9709091
+    low:
+    - 1.05143992
+    - 0.0278246468
+    - -2.4652526e-05
+    - 6.74548304e-09
+    - 9.18909316e-13
+    - -113574.067
+    - 18.1900899
+    method: calculated
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        CF4, L 6/83
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: CF4
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      CF4, L 6/83
+    source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      previous_registry_declaration:
+        high:
+        - 9.47215359
+        - 0.00359525216
+        - -1.40378502e-06
+        - 2.39188188e-10
+        - -1.48558906e-14
+        - -115816.337
+        - -24.9709091
+        low:
+        - 1.05143992
+        - 0.0278246468
+        - -2.4652526e-05
+        - 6.74548304e-09
+        - 9.18909316e-13
+        - -113574.067
+        - 18.1900899
+        source: cantera bundled thermodynamic data, listed as CF4 in nasa_gas.yaml
+        t_max: 6000.0
+        t_mid: 1000.0
+        t_min: 200.0
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      source_entry:
+        composition:
+          C: 1
+          F: 4
+        name: CF4
+        thermo:
+          data:
+          - - 1.05143992
+            - 0.0278246468
+            - -2.4652526e-05
+            - 6.74548304e-09
+            - 9.18909316e-13
+            - -113574.067
+            - 18.1900899
+          - - 9.47215359
+            - 0.00359525216
+            - -1.40378502e-06
+            - 2.39188188e-10
+            - -1.48558906e-14
+            - -115816.337
+            - -24.9709091
+          model: NASA7
+          note: L 6/83
+          temperature-ranges:
+          - 200.0
+          - 1000.0
+          - 6000.0
+      thermodynamic_reference:
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
+        element_basis: elements_standard_states
+        formation_temperature_K: 298.15
+        primary_report: https://ntrs.nasa.gov/citations/19940013151
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
+        software_default_reference_pressure_Pa: 101325.0
+        standard_pressure_Pa: 100000.0
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed
+  record_id: source-state:44733ca586ae37725cd8
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
         temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          CF4, L 6/83
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: CF4
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        CF4, L 6/83
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: L 6/83
         parent_thermo:
-          low:
-          - 1.05143992
-          - 0.0278246468
-          - -2.4652526e-05
-          - 6.74548304e-09
-          - 9.18909316e-13
-          - -113574.067
-          - 18.1900899
           high:
           - 9.47215359
           - 0.00359525216
@@ -294,56 +444,213 @@ records:
           - -1.48558906e-14
           - -115816.337
           - -24.9709091
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
+          low:
+          - 1.05143992
+          - 0.0278246468
+          - -2.4652526e-05
+          - 6.74548304e-09
+          - 9.18909316e-13
+          - -113574.067
+          - 18.1900899
           phase: gas
-          standard_pressure_Pa: 100000.0
           source:
-            provider: NASA
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, CF4, L 6/83
             collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
+            provider: NASA
             record_id: CF4
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, CF4,
-              L 6/83
+            release: Cantera-3.2.0
             url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: L 6/83
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-- record_id: ATcT_1.228:75-73-0*0
-  species: CF4
-  phase: gas
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, CF4, L 6/83
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: CF4
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: -9.671052219288963
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      CF4, L 6/83
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: CF4
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:CF4
+  review_scope: []
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 75-73-0*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      CF4, L 6/83
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: CF4
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
+    source_entry:
+      composition:
+        C: 1
+        F: 4
+      name: CF4
+      thermo:
+        data:
+        - - 1.05143992
+          - 0.0278246468
+          - -2.4652526e-05
+          - 6.74548304e-09
+          - 9.18909316e-13
+          - -113574.067
+          - 18.1900899
+        - - 9.47215359
+          - 0.00359525216
+          - -1.40378502e-06
+          - 2.39188188e-10
+          - -1.48558906e-14
+          - -115816.337
+          - -24.9709091
+        model: NASA7
+        note: L 6/83
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
+    thermodynamic_reference:
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
+      element_basis: elements_standard_states
+      formation_temperature_K: 298.15
+      primary_report: https://ntrs.nasa.gov/citations/19940013151
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
+      software_default_reference_pressure_Pa: 101325.0
+      standard_pressure_Pa: 100000.0
+  species: CF4@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
   status: imported
-  tier: imported
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: -927.62
-      unit: kJ/mol
       definition: standard_formation_enthalpy
       formation_reference:
-        temperature_K: 0.0
         basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 75-73-0*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
       review_scope:
       - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
         atct_formula: CF4 (g)
         published_uncertainty:
           absolute: 0.23
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 75-73-0*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
+      status: reviewed
+      unit: kJ/mol
+      value: -927.62
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 75-73-0*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
+  record_id: ATcT_1.228:75-73-0*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 75-73-0*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: CF4 (g)
+          published_uncertainty:
+            absolute: 0.23
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: -927.62
+    record_id: ATcT_1.228:75-73-0*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 75-73-0*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
+    species: CF4
+    status: imported
+    tier: imported
+  species: CF4@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

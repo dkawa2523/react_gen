@@ -1,7 +1,16 @@
 schema_version: 1
 phase: gas
 id: SiH4
-display_name: SiH4
+molecular_identity:
+  smiles: '[SiH4]'
+  source:
+    provider: ATcT
+    collection: Thermochemical Network
+    release: '1.228'
+    record_id: 7803-62-5*0
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
 composition:
   Si: 1
   H: 4
@@ -13,199 +22,419 @@ classes:
 state:
   kind: ground
   label: X
-  term: X 1A1
-  excitation_energy_eV: 0.0
-  existence: confirmed
-  existence_source: Gas-phase monosilane characterized by parent photoionization.
-  status: reviewed
-  method: measured
-  review_scope: [state_existence]
-  source:
-    provider: AIP
-    citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
-    url: https://doi.org/10.1063/1.452213
 metadata:
-  status: literature_supported
   notes:
   - Semiconductor deposition feedstock identity; reaction acquisition remains explicit.
-properties:
-  ionization_energy_eV:
-    value: 11.00
-    unit: eV
-    definition: adiabatic
-    related_state: SiH4+@ground
-    source:
-      provider: AIP
-      citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
-      url: https://doi.org/10.1063/1.452213
-    method: measured
-    evidence_tier: reviewed
-    status: reviewed
-    review_scope: [ionization_energy_eV]
-    uncertainty: {absolute: 0.02, unit: eV}
-    source_declaration:
-      scope: Adiabatic parent-ion threshold from Table II. The paper discusses Jahn–Teller distortion of the cation.
-      temperature_note: The abstract reports 150 K and Figure 3 states −150 °C for the threshold scan.
-  enthalpy_formation_eV:
-    value: 0.355494
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula verified against the
-      registry
-  entropy_J_mol_K:
-    value: 204.6
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula verified against the
-      registry
-  collision_radius_A:
-    source: chemicals package bundled molecular property tables, CAS 7803-62-5
-    unit: A
-    value: 2.042
-  dipole_moment_D:
-    source: chemicals package bundled molecular property tables, CAS 7803-62-5
-    unit: D
-    value: 0.0
-  well_depth_K:
-    source: chemicals package bundled molecular property tables, CAS 7803-62-5
-    unit: K
-    value: 207.6
-  polarizability_A3:
-    source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp; Silane
-      listed as SiH4, 1997Oln/Can:59
-    unit: A3
-    value: 4.777
-thermo:
-  low:
-  - 1.5922639
-  - 0.012841093
-  - -1.9456278e-06
-  - -4.3106372e-09
-  - 1.987488e-12
-  - 3105.5942
-  - 11.8336025
-  high:
-  - 4.2092038
-  - 0.0090822628
-  - -3.7905396e-06
-  - 7.1369888e-10
-  - -5.0046286e-14
-  - 2134.4627
-  - -2.72768704
-  t_min: 300.0
-  t_mid: 1000.0
-  t_max: 5000.0
-  phase: gas
-  standard_pressure_Pa: 100000.0
-  source:
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: SiH4
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, SiH4, J 6/76
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  method: calculated
-  evidence_tier: reviewed
-  status: reviewed
-  review_scope:
-  - thermochemical_model
-  source_declaration:
-    source_entry:
-      name: SiH4
-      composition:
-        Si: 1
-        H: 4
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 300.0
-        - 1000.0
-        - 5000.0
-        data:
-        - - 1.5922639
-          - 0.012841093
-          - -1.9456278e-06
-          - -4.3106372e-09
-          - 1.987488e-12
-          - 3105.5942
-          - 11.8336025
-        - - 4.2092038
-          - 0.0090822628
-          - -3.7905396e-06
-          - 7.1369888e-10
-          - -5.0046286e-14
-          - 2134.4627
-          - -2.72768704
-        note: J 6/76
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-    previous_registry_declaration:
-      high:
-      - 4.2092038
-      - 0.0090822628
-      - -3.7905396e-06
-      - 7.1369888e-10
-      - -5.0046286e-14
-      - 2134.4627
-      - -2.72768704
-      low:
-      - 1.5922639
-      - 0.012841093
-      - -1.9456278e-06
-      - -4.3106372e-09
-      - 1.987488e-12
-      - 3105.5942
-      - 11.8336025
-      source: cantera bundled thermodynamic data, listed as SiH4 in nasa_gas.yaml
-      t_max: 5000.0
-      t_mid: 1000.0
-      t_min: 300.0
 records:
-- record_id: ATcT_1.228:7803-62-5*0
-  species: SiH4
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Gas-phase monosilane characterized by parent photoionization.
+  members: []
+  method: measured
   phase: gas
-  source: &atct_sih4
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 7803-62-5*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
-  molecular_identity: {smiles: '[SiH4]', source: *atct_sih4}
-  status: imported
-  tier: imported
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7803-62-5
+      review_scope:
+      - collision_radius_A
+      source: chemicals package bundled molecular property tables, CAS 7803-62-5
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7803-62-5
+        unit: A
+        value: 2.042
+      status: imported
+      unit: A
+      value: 2.042
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7803-62-5
+      review_scope:
+      - dipole_moment_D
+      source: chemicals package bundled molecular property tables, CAS 7803-62-5
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7803-62-5
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula
+          verified against the registry
+      review_scope:
+      - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula
+          verified against the registry
+        unit: eV
+        value: 0.355494
+      status: imported
+      unit: eV
+      value: 0.355494
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7803-62-5, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 204.6
+      status: imported
+      unit: J/mol/K
+      value: 204.6
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:SiH4
+      review_scope:
+      - state_existence
+      source: registry:SiH4
+      source_declaration: registry:SiH4
+      status: reviewed
+      unit: eV
+      value: 0.0
+      evidence_tier: reviewed
+    ionization_energy_eV:
+      definition: adiabatic
+      method: measured
+      provenance:
+        citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+        provider: AIP
+        url: https://doi.org/10.1063/1.452213
+      related_state: SiH4+@ground
+      review_scope:
+      - ionization_energy_eV
+      source: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+      source_declaration:
+        scope: Adiabatic parent-ion threshold from Table II. The paper discusses Jahn–Teller
+          distortion of the cation.
+        temperature_note: The abstract reports 150 K and Figure 3 states −150 °C for
+          the threshold scan.
+      status: reviewed
+      uncertainty:
+        absolute: 0.02
+      unit: eV
+      value: 11.0
+      evidence_tier: reviewed
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Silane listed as SiH4, 1997Oln/Can:59
+      review_scope:
+      - polarizability_A3
+      source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+        Silane listed as SiH4, 1997Oln/Can:59
+      source_declaration:
+        source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Silane listed as SiH4, 1997Oln/Can:59
+        unit: A3
+        value: 4.777
+      status: imported
+      unit: A3
+      value: 4.777
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7803-62-5
+      review_scope:
+      - well_depth_K
+      source: chemicals package bundled molecular property tables, CAS 7803-62-5
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7803-62-5
+        unit: K
+        value: 207.6
+      status: imported
+      unit: K
+      value: 207.6
+      evidence_tier: imported
+  provenance:
+    citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+    provider: AIP
+    source_id: registry:SiH4
+    url: https://doi.org/10.1063/1.452213
+  review_scope:
+  - state_existence
+  source:
+    citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+    provider: AIP
+    source_id: registry:SiH4
+    url: https://doi.org/10.1063/1.452213
+  source_declaration:
+    excitation_energy_eV: 0.0
+    existence: confirmed
+    existence_source: Gas-phase monosilane characterized by parent photoionization.
+    kind: ground
+    label: X
+    method: measured
+    review_scope:
+    - state_existence
+    source:
+      citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+      provider: AIP
+      url: https://doi.org/10.1063/1.452213
+    status: reviewed
+    term: X 1A1
+  species: SiH4@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X 1A1
+  thermo:
+    high:
+    - 4.2092038
+    - 0.0090822628
+    - -3.7905396e-06
+    - 7.1369888e-10
+    - -5.0046286e-14
+    - 2134.4627
+    - -2.72768704
+    low:
+    - 1.5922639
+    - 0.012841093
+    - -1.9456278e-06
+    - -4.3106372e-09
+    - 1.987488e-12
+    - 3105.5942
+    - 11.8336025
+    method: calculated
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        SiH4, J 6/76
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: SiH4
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      SiH4, J 6/76
+    source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      previous_registry_declaration:
+        high:
+        - 4.2092038
+        - 0.0090822628
+        - -3.7905396e-06
+        - 7.1369888e-10
+        - -5.0046286e-14
+        - 2134.4627
+        - -2.72768704
+        low:
+        - 1.5922639
+        - 0.012841093
+        - -1.9456278e-06
+        - -4.3106372e-09
+        - 1.987488e-12
+        - 3105.5942
+        - 11.8336025
+        source: cantera bundled thermodynamic data, listed as SiH4 in nasa_gas.yaml
+        t_max: 5000.0
+        t_mid: 1000.0
+        t_min: 300.0
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      source_entry:
+        composition:
+          H: 4
+          Si: 1
+        name: SiH4
+        thermo:
+          data:
+          - - 1.5922639
+            - 0.012841093
+            - -1.9456278e-06
+            - -4.3106372e-09
+            - 1.987488e-12
+            - 3105.5942
+            - 11.8336025
+          - - 4.2092038
+            - 0.0090822628
+            - -3.7905396e-06
+            - 7.1369888e-10
+            - -5.0046286e-14
+            - 2134.4627
+            - -2.72768704
+          model: NASA7
+          note: J 6/76
+          temperature-ranges:
+          - 300.0
+          - 1000.0
+          - 5000.0
+      thermodynamic_reference:
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
+        element_basis: elements_standard_states
+        formation_temperature_K: 298.15
+        primary_report: https://ntrs.nasa.gov/citations/19940013151
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
+        software_default_reference_pressure_Pa: 101325.0
+        standard_pressure_Pa: 100000.0
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: reviewed
+  record_id: local-state:331eb1e37fe5316f530e
+  molecular_identity:
+    smiles: '[SiH4]'
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 7803-62-5*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 43.16
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0.0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 7803-62-5*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
         atct_formula: SiH4 (g)
         published_uncertainty:
           absolute: 0.52
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 7803-62-5*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+      status: reviewed
+      unit: kJ/mol
+      value: 43.16
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 7803-62-5*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+  record_id: ATcT_1.228:7803-62-5*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 7803-62-5*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+  source_declaration:
+    molecular_identity:
+      smiles: '[SiH4]'
+      source:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 7803-62-5*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: SiH4 (g)
+          published_uncertainty:
+            absolute: 0.52
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 43.16
+    record_id: ATcT_1.228:7803-62-5*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 7803-62-5*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68
+    species: SiH4
+    status: imported
+    tier: imported
+  species: SiH4@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+  molecular_identity:
+    smiles: '[SiH4]'
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 7803-62-5*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=68

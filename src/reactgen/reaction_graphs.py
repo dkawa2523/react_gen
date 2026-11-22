@@ -12,7 +12,12 @@ from textwrap import wrap
 
 from reactgen.model import THIRD_BODY, Term
 from reactgen.presentation import diagram_terms, exploration_status_text, reaction_equation
-from reactgen.reaction_tables import energy_values, state_labels
+from reactgen.reaction_tables import (
+    energy_values,
+    saved_collision_margins,
+    saved_declared_collision_intervals,
+    state_labels,
+)
 
 _COLORS = {
     "pass": "#235d83",
@@ -33,6 +38,7 @@ _JUDGMENTS = {
     "consistency": "Process consistency",
     "state": "Participant state support",
     "energy": "Collision energy necessary condition",
+    "energy_comparison": "Collision energy across compared evidence",
     "thermochemistry": "Thermochemical assessment",
     "reaction_evidence": "Reaction evidence",
     "kinetics": "Rate coefficient availability",
@@ -45,6 +51,7 @@ text{font-family:system-ui,'Segoe UI',sans-serif;fill:#233140;font-size:15px}
 .axis{font-size:13px;fill:#536577}
 .grid{stroke:#dce4ea;stroke-width:1}
 .zero{stroke:#506579;stroke-width:1.5}
+.declared-range{fill:none;stroke:#505975;stroke-width:2}
 .node{fill:#f2f6f9;stroke:#adbbc8;stroke-width:1}
 .environment{fill:#fff8eb;stroke:#b69968;stroke-dasharray:4 3}
 .third-body{stroke-dasharray:4 3}
@@ -55,11 +62,14 @@ _ENERGY_ROWS_PER_PAGE = 24
 def energy_graphs(
     document: dict, reactions: Iterable[dict], *, selection: str = ""
 ) -> dict[str, str]:
-    """Plot saved nominal COM residuals by applied input; absent values have no marks."""
+    """Plot saved COM residuals by applied input, including competing estimates."""
     labels = state_labels(document)
     grouped: dict[tuple, list[tuple[dict, dict]]] = defaultdict(list)
     for reaction in reactions:
-        values = energy_values(document, reaction)
+        values = energy_values(reaction) | {
+            "residuals": saved_collision_margins(reaction),
+            "declared_ranges": saved_declared_collision_intervals(reaction),
+        }
         if values["collision_input"]:
             # The stored input already establishes applicability. The entrance
             # terms only keep distinct collisions apart for a scalar case input.
@@ -80,7 +90,7 @@ def energy_graphs(
         points = [
             (reaction, values)
             for reaction, values in group
-            if values["collision_energy_margin_eV"] is not None
+            if values["residuals"] or values["declared_ranges"]
         ]
         if points:
             figures.update(_energy_pages(key, group, points, labels, generation, selection))
@@ -109,7 +119,14 @@ def _energy_pages(
     points.sort(
         key=lambda item: (item[0]["process"], reaction_equation(item[0], labels), item[0]["id"])
     )
-    values = [point["collision_energy_margin_eV"] for _, point in points]
+    values = [
+        value
+        for _, point in points
+        for value in (
+            *point["residuals"],
+            *(v for bounds in point["declared_ranges"] for v in bounds),
+        )
+    ]
     scale = max(map(abs, values)) or 1.0
     lower = min(0.0, min(values) / scale)
     upper = max(0.0, max(values) / scale)
@@ -123,6 +140,7 @@ def _energy_pages(
     shared_process = next(iter(processes)) if len(processes) == 1 else None
     condition_lines = _wrapped(condition, 64)
     scope_y = 77 + 21 * len(condition_lines)
+    has_intervals = any(point["declared_ranges"] for _, point in points)
     for page, start in enumerate(range(0, len(points), _ENERGY_ROWS_PER_PAGE), start=1):
         rows = points[start : start + _ENERGY_ROWS_PER_PAGE]
         annotation = f"Residuals {len(points):,} / {len(group):,} bound"
@@ -135,7 +153,15 @@ def _energy_pages(
             *_text_lines(28, 69, condition_lines, "subtitle", spacing=21),
             *_text_lines(28, scope_y, context, "secondary"),
             _text(28, plot_top - 25, shared_process or "Reaction · process", "secondary"),
-            _text(822, plot_top - 25, "Nominal COM residual (eV)", "secondary", anchor="middle"),
+            _text(
+                822,
+                plot_top - 25,
+                "COM residual (eV) · bars are source-declared ranges"
+                if has_intervals
+                else "Nominal COM residual (eV)",
+                "secondary",
+                anchor="middle",
+            ),
         ]
         plot, bottom = _energy_plot(
             rows, labels, scale, lower, upper, plot_top, show_process=shared_process is None
@@ -195,22 +221,37 @@ def _energy_plot(
         y = row_top + height // 2
         verdict = _energy_verdict(reaction)
         color = _COLORS[verdict]
-        value = values["collision_energy_margin_eV"]
-        x = position(value / scale)
-        detail = _energy_point_detail(reaction, values, equation, verdict)
         body.extend(
             (
-                f"<g><title>{escape(detail)}</title>",
+                "<g>",
                 f'<line x1="28" y1="{row_top + height}" x2="1190" '
                 f'y2="{row_top + height}" class="grid"/>',
                 *_text_lines(28, row_top + 18, eq_lines),
                 *_text_lines(28, row_top + 18 + 18 * len(eq_lines), process_lines, "secondary"),
-                f'<line x1="{center:.2f}" y1="{y}" x2="{x:.2f}" y2="{y}" stroke="{color}"/>',
-                _energy_mark(x, y, verdict),
-                _text(1190, y + 5, f"{value:+.5g}", anchor="end"),
-                "</g>",
             )
         )
+        residuals = values["residuals"]
+        for minimum, maximum in values["declared_ranges"]:
+            y_range = y - 8
+            x1, x2 = position(minimum / scale), position(maximum / scale)
+            body.append(
+                f'<path class="declared-range" d="M {x1:.2f} {y_range - 3} v 6 '
+                f'M {x1:.2f} {y_range} H {x2:.2f} M {x2:.2f} {y_range - 3} v 6">'
+                f"<title>Source-declared COM residual: {minimum:+g} to {maximum:+g} eV</title>"
+                "</path>"
+            )
+        for value in residuals:
+            x = position(value / scale)
+            detail = _energy_point_detail(reaction, values, equation, verdict, value)
+            body.append(f'<g class="residual"><title>{escape(detail)}</title>')
+            if len(residuals) == 1:
+                body.append(
+                    f'<line x1="{center:.2f}" y1="{y}" x2="{x:.2f}" y2="{y}" stroke="{color}"/>'
+                )
+            body.extend((_energy_mark(x, y, verdict), "</g>"))
+        if len(residuals) == 1:
+            body.append(_text(1190, y + 5, f"{residuals[0]:+.5g}", anchor="end"))
+        body.append("</g>")
         row_top += height
     return body, bottom
 
@@ -234,13 +275,15 @@ def _energy_verdict(reaction: dict) -> str:
     return reaction.get("assessments", {}).get("energy", {}).get("verdict", "not_recorded")
 
 
-def _energy_point_detail(reaction: dict, values: dict, equation: str, verdict: str) -> str:
+def _energy_point_detail(
+    reaction: dict, values: dict, equation: str, verdict: str, residual: float
+) -> str:
     def display(value: float | None) -> str:
         return "unavailable" if value is None else f"{value:.12g} eV"
 
     relative = display(values["relative_collision_energy_eV"])
     difference = display(values["state_energy_difference_eV"])
-    margin = display(values["collision_energy_margin_eV"])
+    margin = display(residual)
     claim = reaction.get("assessments", {}).get("energy", {})
     return (
         f"{equation} [{reaction['id']}]\n"

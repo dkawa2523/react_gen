@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import sys
+from dataclasses import replace
 from fractions import Fraction
+from http.client import IncompleteRead
 from itertools import permutations
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -14,7 +16,7 @@ import pytest
 from acquire import asd, ideal_gas, snapshot
 from acquire.cli import main
 from reactgen import yamlio
-from reactgen.case import Case, Conditions, Limits
+from reactgen.case import Case, Conditions, Limits, RequestedReaction
 from reactgen.chemistry import parse_state_id
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
@@ -23,9 +25,17 @@ HEADER = "Configuration\tTerm\tJ\tPrefix\tLevel (eV)\tSuffix\tUncertainty (eV)\t
 GROUND = "closed\t1S\t0\t\t0.000000000\t\t\tL1"
 
 
+def response_text(monkeypatch, text):
+    monkeypatch.setattr(
+        asd.http,
+        "get",
+        lambda url, **_kwargs: asd.http.Response(url, text.encode("utf-8"), ()),
+    )
+
+
 def acquired(monkeypatch, row, *, extra=()):
     text = "\n".join((HEADER, GROUND, row, *extra))
-    monkeypatch.setattr(asd, "_request", lambda symbol: text)
+    response_text(monkeypatch, text)
     return asd.fetch(["Ar"])[0], text
 
 
@@ -130,7 +140,7 @@ def test_asd_new_configuration_does_not_inherit_the_previous_term(monkeypatch):
     ],
 )
 def test_asd_unsupported_formats_return_the_response_and_a_concrete_reason(monkeypatch, text):
-    monkeypatch.setattr(asd, "_request", lambda symbol: text)
+    response_text(monkeypatch, text)
     found = asd.fetch(["Ar"])[0]
     assert not found.known
     assert "unsupported ASD" in found.error
@@ -150,7 +160,7 @@ def test_asd_parser_can_read_named_reordered_columns_and_spreadsheet_text(monkey
         'J\tTerm\tConfiguration\tLevel (eV)\tReferences\n0\t1S\tclosed\t="0"\tL1\n'
         '1\t3P*\topen\t="1.25"\tL2'
     )
-    monkeypatch.setattr(asd, "_request", lambda symbol: text)
+    response_text(monkeypatch, text)
     found = asd.fetch(["Ar"])[0]
     assert found.lowest_eV == 1.25
 
@@ -191,7 +201,7 @@ def test_asd_snapshot_and_cli_claim_candidates_without_lifetime_or_strength(
     monkeypatch, tmp_path, capsys
 ):
     text = "\n".join((HEADER, GROUND, "open\t3P*\t1\t\t1.25\t\t\tL2"))
-    monkeypatch.setattr(asd, "_request", lambda symbol: text)
+    response_text(monkeypatch, text)
     assert main(["asd", "Ar", "--out", str(tmp_path)]) == 0
     output = capsys.readouterr().out
     assert "ground E1 candidate" in output
@@ -221,7 +231,7 @@ def test_asd_resolved_ion_level_is_used_after_explicit_quantity_review(monkeypat
             "above\t3P\t2\t\t25.0\t\t\tL6",
         )
     )
-    monkeypatch.setattr(asd, "_request", lambda symbol: text)
+    response_text(monkeypatch, text)
     assert main(["asd", "C+", "--resolved-below", "30", "--out", str(tmp_path)]) == 0
     source = tmp_path / "snapshot.yaml"
     raw = yamlio.load(source.read_text(encoding="utf-8"))
@@ -257,8 +267,86 @@ def test_asd_resolved_ion_level_is_used_after_explicit_quantity_review(monkeypat
     row["review_scope"] = ["excitation_energy_eV"]
     source.write_text(yamlio.dump(raw), encoding="utf-8")
     assert collision_difference().value == pytest.approx(0.007859989)
-    monkeypatch.setattr(asd, "_request", lambda symbol: text.replace("C III", "C II"))
+    response_text(monkeypatch, text.replace("C III", "C II"))
     assert asd.resolved_records(asd.fetch(["C+"])[0], "NIST ASD", 30) == []
+
+
+def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeypatch, tmp_path):
+    level_id = "018001.000002"
+    text = "\n".join(
+        (
+            HEADER + "\tLevel ID",
+            GROUND + "\t018001.000001",
+            f"3s2.3p5.(2P*<3/2>).4s\t2[3/2]*\t2\t\t11.54835442\t\t\t\t{level_id}",
+            "unresolved\t2P*\t1\t\t13.0\t+x\t\tL4\t018001.000004",
+            "Ar II (3s2.3p5 2P*)\tLimit\t---\t\t15.75961190\t\t\tL5\t018001.Lim001",
+        )
+    )
+    response_text(monkeypatch, text)
+    target = "Ar@1s5"
+    command = ["asd", "Ar", "--assign", target, level_id, "--out", str(tmp_path)]
+    assert main(command) == 0
+    source = tmp_path / "snapshot.yaml"
+    raw = yamlio.load(source.read_bytes())
+    (row,) = raw["records"]
+    assert row["species"] == target
+    assert row["candidate_scope"] == "reference_only"
+    assert row["definition"] == "level_energy_above_ground"
+    assert row["related_state"] == "Ar@ground"
+    declaration = row["source_declaration"]
+    assert declaration["level"]["level_id"] == level_id
+    assert declaration["level"]["J"] == "2"
+    assert declaration["assigned_state"] == target
+    response = (tmp_path / declaration["response_path"]).read_bytes()
+    assert response.decode() == text
+    assert hashlib.sha256(response).hexdigest() == declaration["response_sha256"]
+    assert parse_qs(urlparse(row["source"]["url"]).query)["ids_out"] == ["1"]
+
+    case = Case(
+        "one level",
+        ("Ar",),
+        Conditions(collision_energy_eV=12, collision_energy_frame="com"),
+        limits=Limits(max_depth=1, max_atoms=1),
+        supplies=("e",),
+    )
+    catalog = EvidenceCatalog.load_paths((source,))
+    assert target not in analyze(case, catalog).candidates.states
+    request = RequestedReaction(f"e + Ar -> e + {target}", "excitation")
+    case = replace(case, reactions=(request,))
+    draft = analyze(case, catalog)
+    assert (
+        draft.evaluation.thermochemical_calculations[request.candidate.id][
+            "state_energy_difference_eV"
+        ].value
+        is None
+    )
+    row["status"] = "reviewed"
+    source.write_text(yamlio.dump(raw), encoding="utf-8")
+    reviewed = analyze(case, EvidenceCatalog.load_paths((source,)))
+    assert reviewed.evaluation.thermochemical_calculations[request.candidate.id][
+        "state_energy_difference_eV"
+    ].value == pytest.approx(11.54835442)
+    assert (
+        reviewed.evaluation.reaction_assessments[request.candidate.id]["reaction_evidence"].verdict
+        == "unknown"
+    )
+
+    # Duplicate official rows and a requested charge absent from the fetched spectra
+    # cannot replace any previously published evidence.
+    saved = source.read_bytes()
+    assert main(["asd", "Ar", "--assign", "Ar@v1%3D1", level_id, "--out", str(tmp_path)]) != 0
+    assert source.read_bytes() == saved
+    duplicate = text + "\n" + text.splitlines()[2]
+    response_text(monkeypatch, duplicate)
+    assert main(command) != 0
+    assert source.read_bytes() == saved
+    assert (
+        main(
+            ["asd", "Ar", "--assign", "Ar+@level;kind=electronic", level_id, "--out", str(tmp_path)]
+        )
+        != 0
+    )
+    assert source.read_bytes() == saved
 
 
 def test_old_asd_summary_snapshots_remain_external_properties(tmp_path):
@@ -360,3 +448,60 @@ def test_pyromat_restores_units_and_does_not_hide_an_implementation_failure(monk
     with pytest.raises(RuntimeError, match="implementation failure"):
         ideal_gas.fetch(["O2"])
     assert package.config == units_before
+
+
+def test_asd_uses_shared_transport_and_retains_retry_originals(monkeypatch):
+    text = "\n".join((HEADER, GROUND, "upper\t1P*\t1\t\t1.0\t\t0.1\tL2"))
+    bodies = [IncompleteRead(b"partial", 7), text.encode("utf-8")]
+    requests = []
+
+    class Response:
+        def __init__(self, url, body):
+            self.url, self.body = url, body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self):
+            if isinstance(self.body, Exception):
+                raise self.body
+            return self.body
+
+        def geturl(self):
+            return self.url
+
+        def getcode(self):
+            return 200
+
+    def retrieve(request, **_kwargs):
+        requests.append(request.full_url)
+        return Response(request.full_url, bodies.pop(0))
+
+    monkeypatch.setattr(asd.http, "urlopen", retrieve)
+    monkeypatch.setattr(asd.http.time, "sleep", lambda _delay: None)
+    with asd.http.session():
+        first = asd.fetch(["Ar"])[0]
+        second = asd.fetch(["Ar"])[0]
+    assert first.lowest_eV == 1.0
+    assert first.raw_response == text
+    assert second.response is first.response
+    assert len(requests) == 2
+    assert [attempt.kind for attempt in first.response.attempts] == ["network", "ok"]
+    assert first.response.attempts[0].body == b"partial"
+
+
+def test_assigned_asd_network_failure_is_an_acquisition_outcome(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        asd,
+        "fetch",
+        lambda _: [asd.Levels("Ar", error="response cut off", attempt_status="failed")],
+    )
+    assert main(["asd", "Ar", "--assign", "Ar@1s5", "018001.000002", "--out", str(tmp_path)]) == 1
+    attempts = yamlio.load((tmp_path / "attempts.yaml").read_bytes())["attempts"]
+    assert attempts
+    assert all(attempt["status"] == "failed" for attempt in attempts)
+    assert all(attempt["request"]["target"] == "Ar@1s5" for attempt in attempts)
+    assert yamlio.load((tmp_path / "snapshot.yaml").read_bytes())["records"] == []

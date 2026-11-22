@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: P+
-display_name: P+
 composition:
   P: 1
 charge: 1
@@ -12,50 +11,136 @@ classes:
 state:
   kind: ion
   label: ''
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 30.973213
-    unit: amu
-    source: P atomic mass minus the electron mass
-  enthalpy_formation_eV:
-    value: 13.766977
-    unit: eV
-    source: P enthalpy plus its ionization energy
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic-ion symmetry
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
 metadata:
-  status: literature_supported
   notes:
   - Cation of an acquired ground atom; the ion is the neutral plus IE.
-thermo:
-  high:
-  - 2.9021547
-  - -0.00058878899
-  - 3.1298119e-07
-  - -5.9727539e-11
-  - 3.9304925e-15
-  - 159944.127
-  - 3.83370649
-  low:
-  - 4.3790417
-  - -0.0064666723
-  - 8.9340962e-06
-  - -5.4858021e-09
-  - 1.2098857e-12
-  - 159647.807
-  - -3.29374021
-  source: cantera bundled thermodynamic data, listed as P+ in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic-ion symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic-ion symmetry
+      source_declaration:
+        source: atomic-ion symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: P enthalpy plus its ionization energy
+      review_scope:
+      - enthalpy_formation_eV
+      source: P enthalpy plus its ionization energy
+      source_declaration:
+        source: P enthalpy plus its ionization energy
+        unit: eV
+        value: 13.766977
+      status: imported
+      unit: eV
+      value: 13.766977
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:P+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:P+
+      source_declaration: registry:P+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: P atomic mass minus the electron mass
+      review_scope:
+      - mass_amu
+      source: P atomic mass minus the electron mass
+      source_declaration:
+        source: P atomic mass minus the electron mass
+        unit: amu
+        value: 30.973213
+      status: imported
+      unit: amu
+      value: 30.973213
+      evidence_tier: imported
+  provenance:
+    source_id: registry:P+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:P+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ion
+    label: ''
+  species: P+@resolved;label=
+  state:
+    kind: resolved
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 2.9021547
+    - -0.00058878899
+    - 3.1298119e-07
+    - -5.9727539e-11
+    - 3.9304925e-15
+    - 159944.127
+    - 3.83370649
+    low:
+    - 4.3790417
+    - -0.0064666723
+    - 8.9340962e-06
+    - -5.4858021e-09
+    - 1.2098857e-12
+    - 159647.807
+    - -3.29374021
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as P+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as P+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 2.9021547
+      - -0.00058878899
+      - 3.1298119e-07
+      - -5.9727539e-11
+      - 3.9304925e-15
+      - 159944.127
+      - 3.83370649
+      low:
+      - 4.3790417
+      - -0.0064666723
+      - 8.9340962e-06
+      - -5.4858021e-09
+      - 1.2098857e-12
+      - 159647.807
+      - -3.29374021
+      source: cantera bundled thermodynamic data, listed as P+ in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:7a99fed9e6525be71c36

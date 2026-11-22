@@ -11,13 +11,17 @@ from math import log
 
 import pytest
 
+from reactgen.assessment import evaluate
+from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state
-from reactgen.model import ReactionCandidate, Term
+from reactgen.data_requests import DataRequest
+from reactgen.evidence import EvidenceCatalog
+from reactgen.model import CandidateSet, ReactionCandidate, Term
+from reactgen.quantities import assess as assess_quantity
 from reactgen.records import StateRecord, Thermo
 from reactgen.thermo import (
     AVOGADRO,
     GAS_CONSTANT,
-    thermal_values,
     valid_thermo,
 )
 
@@ -36,6 +40,7 @@ def _species() -> dict[str, StateRecord]:
         tier="reviewed",
         phase="gas",
         standard_pressure_Pa=100000,
+        review_scope=("thermochemical_model",),
     )
     diatomic = replace(
         atomic,
@@ -50,6 +55,30 @@ def _species() -> dict[str, StateRecord]:
     }
 
 
+def _thermal_results(reaction, species, temperature_K):
+    candidates = CandidateSet(
+        states={key: record.candidate for key, record in species.items()},
+        reactions={reaction.id: reaction},
+    )
+    catalog = EvidenceCatalog(state_records=tuple(species.values()))
+    conditions = Conditions(gas_temperature_K=temperature_K)
+    result = evaluate(
+        candidates,
+        catalog,
+        conditions,
+        layers=("thermochemistry",),
+    )
+    for quantity in ("delta_g_eV", "equilibrium_constant_number_density"):
+        assess_quantity(
+            DataRequest(reaction.id, quantity),
+            candidates=candidates,
+            evaluation=result,
+            catalog=catalog,
+            conditions=conditions,
+        )
+    return result.thermochemical_calculations[reaction.id]
+
+
 @pytest.mark.parametrize("direction", [-1, 0, 1])
 def test_number_density_equilibrium_constant_has_the_delta_nu_exponent(direction: int) -> None:
     if direction == 1:
@@ -62,7 +91,9 @@ def test_number_density_equilibrium_constant_has_the_delta_nu_exponent(direction
         )
     temperature = 300.0
     reference_number_density = 100000.0 / (GAS_CONSTANT * temperature) * AVOGADRO
-    gibbs, constant = thermal_values(reaction, _species(), temperature)
+    results = _thermal_results(reaction, _species(), temperature)
+    gibbs = results["delta_g_eV"].value
+    constant = results["equilibrium_constant_number_density"].value
     assert gibbs == pytest.approx(0, abs=1e-12)
     assert constant == pytest.approx(reference_number_density**direction, rel=1e-12, abs=0)
 
@@ -81,7 +112,9 @@ def test_incompatible_phase_reference_or_temperature_is_not_evaluated(change: di
     species = _species()
     record = species["F2@ground"]
     species[record.id] = replace(record, thermo=replace(record.thermo, **change))
-    assert thermal_values(reaction, species, 300) == (None, None)
+    results = _thermal_results(reaction, species, 300)
+    assert results["delta_g_eV"].value is None
+    assert results["equilibrium_constant_number_density"].value is None
 
 
 @pytest.mark.parametrize("midpoint", [200, 6000])
@@ -113,7 +146,9 @@ def test_density_equilibrium_keeps_finite_values_when_its_factors_exceed_float_r
         if density_power < 0
         else replace(association, reactants=association.products, products=association.reactants)
     )
-    gibbs, constant = thermal_values(reaction, species, 300)
+    results = _thermal_results(reaction, species, 300)
+    gibbs = results["delta_g_eV"].value
+    constant = results["equilibrium_constant_number_density"].value
     assert gibbs is not None
     assert constant is not None
     assert constant > 0
@@ -130,6 +165,8 @@ def test_unrepresentable_equilibrium_does_not_remove_finite_gibbs_energy() -> No
         molecule, thermo=replace(molecule.thermo, low=coefficients, high=coefficients)
     )
     reaction = _reaction((Term("F@ground", 2),), (Term("F2@ground"),))
-    gibbs, constant = thermal_values(reaction, species, 300)
+    results = _thermal_results(reaction, species, 300)
+    gibbs = results["delta_g_eV"].value
+    constant = results["equilibrium_constant_number_density"].value
     assert gibbs is not None
     assert constant is None

@@ -17,8 +17,30 @@
 照合成功は科学的承認ではありません。`status: imported`の数値はレビュー前の値として保持し、
 自動でreviewedへ昇格しません。Registryへの所属も個別物性の品質を保証しません。
 収録した科学記録の審査範囲と適用条件は[出典・配布方針](source_license_policy.md)に記録します。
-手元のデータが共通snapshot形式なら、converterを追加せず`ingest`または`--evidence`へ
+手元のデータが共通snapshot形式なら、converterを追加せず`ingest`、`adopt`または`--evidence`へ
 直接渡せます。必要な取得・変換と、すでに共通形式にある記録の読込みを分けてください。
+
+物理対象を同定できるsnapshotは、`rgen adopt SNAPSHOT --registry PATH`で直接保存できます。
+Registryのディレクトリは事前に用意します。空でも構いません。新規の状態・反応には参照専用の
+保存容器を作り、原記録の相・構造・状態・量論・出典・資格・候補範囲を保持します。
+保存だけでは審査済みや探索候補へ昇格しません。未同定の外部名を既存候補へ照合する場合は
+引き続き`ingest`を使います。空のsnapshotは保存対象なしとして拒否します。
+
+取得処理はCLIと`acquire.operation.run(source, inputs, out, requests)`で共有します。
+`operation`は実行を調整し、取得先ごとの入力・科学記録への変換は各adapterが所有します。
+`results`は完全要求との対応、原応答とsnapshotの公開を共通化し、`sources`は取得先台帳、
+`download`は台帳からのファイル取得を担当します。共通runnerは取得先固有の物理項目を解釈しません。
+各取得先のsnapshotに加えて、完全なrequestと結果を`attempts.yaml`へ保存します。
+`produced`は原宣言の取得、`not_found`は照会した資料内の未収録、`not_supported`は取得範囲外、
+`failed`は通信・依存等の失敗、`identity_unresolved`は対象や参照の同定保留です。
+`produced`から数値の利用可否は導かず、追加後の評価で定義・資格・適用条件を確認します。
+
+要求targetと取得宣言の対象が精密化された場合はidentified_targetに残します。独立sourceと照合できたfull SMILESの要求は同じ物理対象へ戻し、PubChemでgraphを検証できた場合は同CIDの物性も同じgraphへ束縛します。元のquery・CID・source_identity・原宣言は保持します。検証不能ならnative対象の物性と生SMILES宣言を分けて保存し、構造はidentity_unresolvedとします。名前・ConnectivitySMILESや不透明なIDへの置換で核種を消しません。InChIの核種宣言を返却SMILESが表さない場合も同定保留にし、原本だけを保存します。
+
+PubChemとdownload等の通信は`acquire.http`へ集約しました。request開始単位の間隔、有限なretry/backoff、有限redirect追跡を行い、HTTP降格は実行しません。404の未収録、通信・HTTP・schemaの失敗を区別します。任意の同義語応答が壊れても主propertyを捨てず、その失敗と応答原本を残します。各試行はacquisition.http_attempts、bodyはhash付き原本として保持し、Registry保存時も検証・コピーします。形式adapterは通信を再実装せず取得bodyを読みます。取得には`acquire.operation.run`、保存済みHTMLにはCCCBDBのparse/recordsを使います。
+ASDも同じHTTP境界を使い、本文途中切断を有限な通信失敗として扱います。割当て済み準位の取得失敗は対象ごとに保持し、他の成功したスペクトルを捨てません。同じ明示run内では成功原応答を再利用します。物理対象や記録化する量が変われば原応答から再投影し、取得の再利用だけで新しい量を利用可能にはしません。
+全取得先での不在は意味しません。取得物が0件の場合、CLIは終了コード1と取得結果を返します。
+既存出力先への再試行で通信が失敗した場合、既存のsnapshotと原本を保ち、部分取得は`partial/`へ保存します。
 
 | 操作 | 決める内容 | 他の操作へ渡す内容 |
 |---|---|---|
@@ -46,6 +68,14 @@
 明示したHTTPS file URLだけを取得し、原本と`acquisition.yaml`へ要求URL・最終URL・取得時刻・
 完全なSHA-256・形式と形式版を保存します。形式版の判別はDBのreleaseや科学的品質の確認ではありません。
 
+`acquire fetch`の成果物の`file`は取得原本、`acquisition`は取得manifestです。
+取得結果の量は`source_file`であり、ファイルの取得だけで科学量を取得済みにはしません。
+台帳に直接URLがない取得先は`not_supported`です。
+LXCat・UMIST・CollisionDB・CHEMKIN・ExoMolの一括導入は独立した取得・変換操作です。
+例えば`acquire umist rate22.rates --out work/umist`、`acquire chemkin thermo.dat --out work/thermo`
+で作ったsnapshotを、configの`evidence`へ指定します。必要量providerは個別の完全要求を受ける取得先を指定します。通常providerの`always`は空要求から一括取得を起動しません。
+原本だけを取得するfetchと、科学記録への変換は引き続き分けて利用できます。
+
 入力ファイルの隣にある`acquisition.yaml`は同じfile名と完全なhashが一致した場合に限り、
 `acquisition.source_manifest`としてsnapshotと科学記録の原宣言へ引き継ぎます。取得URL・時刻・
 明示されたprovider/collection/releaseを保持し、変換先の`raw_path`と元manifest内のpathを
@@ -54,11 +84,11 @@
 WebBookの取得・保存HTML変換も原ページと完全なhashを保存します。複数のページは各記録の
 原宣言に独立した取得情報を持たせ、最後のページの情報を他の種へ流用しません。
 
-新しい成果物の原本と数表は、内容のSHA-256を含む相対パスへ保存します。配置は宣言されたパスで辿り、旧パスの成果物も読めます。変換と原本の記録には同じバイト列を使います。原本・数表の用意が終わってからスナップショットを公開します。中断時に未参照のファイルが残っても、既存のスナップショットが参照するファイルは引き続き利用できます。
+新しい成果物の原本と数表は、内容のSHA-256を含む相対パスへ保存します。配置は宣言されたパスとhashで辿ります。変換と原本の記録には同じバイト列を使います。原本・数表の用意が終わってからスナップショットを公開します。中断時に未参照のファイルが残っても、既存のスナップショットが参照するファイルは引き続き利用できます。
 
 WebBook CLIは変換時の`request`（queryと元target）と原本のパス・hashを併せて保持します。
 
-既存の独自fetch台帳は`--catalog`で指定でき、旧`id`欄も取得用adapterで読みます。
+独自fetch台帳は`--catalog`で指定でき、各取得先を`source_id`で識別します。
 
 ## 同定と存在根拠
 
@@ -69,7 +99,7 @@ WebBook CLIは変換時の`request`（queryと元target）と原本のパス・h
 新しい状態snapshotの`record_id`または`source.record_id`は原IDとして、provider・collection・
 release・source_idとともに`source-state` IDを生成します。原IDがなければ科学宣言と出典から
 `local-state` IDを生成します。保存済み`state_records`とRegistryの`records`では`record_id`を
-正規IDとして保持します。同じ原ID・出典の旧記録へ追加する場合も、既存IDを維持します。
+正規IDとして保持します。原資料のIDはprovenanceと原宣言で追跡します。
 
 組成、電荷、相、構造、状態の指定を照合します。異相をexact照合せず、構造固有値を
 化学式だけの候補へexact転記しません。相を記さないsnapshotの物性は相不明の関連証拠です。
@@ -100,9 +130,9 @@ Registry種では`records`配列に保存します。物性値の不一致は量
 
 複数snapshotを同じoverlayへ順次`ingest`できます。`review_queue.yaml`は
 `queue_version: 1`と`review`配列で、各entryへ原record・source・kind・snapshotを保存します。
-旧queueの共通source・snapshotも各entryへ移します。前の未解決入力を次のimportで消さず、
+各entryのcontextとqueue_versionの省略は入力エラーです。前の未解決入力を次のimportで消さず、
 同じ原入力の再実行で重複を増やしません。同じ原入力が候補の整備後に対応・採用できた場合は、
-そのentryだけを除きます。原値・同定等を変更した入力は別宣言で、旧保留の訂正・削除は明示作業です。
+そのentryだけを除きます。原値・同定等を変更した入力は別宣言で、既存の保留の訂正・削除は明示作業です。
 CLIは今回入力の保留数と保存queue累計を別に表示します。overlayとqueueを同時に保存し、
 通常のIO失敗では両方の変更を復旧します。復旧失敗時は回復用backupを保持して場所を報告します。
 
@@ -153,7 +183,7 @@ IDの化学式部の順で使います。元の検索名・要求対象・その
 `source_identity`に取得元の組成・構造識別子・名前を保持し、検索queryを同定根拠にしません。
 CCCBDBは同じ組成の複数の依頼対象を保持し、構造・状態が競合する出典には明示した検索名を使います。
 
-特定構造の値は取得元の構造付き対象として保存し、式だけの候補には関連証拠として残します。
+取得元が特定構造を返す場合は、その構造付き対象に値を保存します。原資料を後からRegistryに記入する場合も、特定異性体の値は構造と出典が対応する記録に置きます。
 通常Caseでは明示SMILESを入力でき、同じ構造表現を検証できる記録へ照合します。取得元が
 別の識別体系を使う場合は、出典を示して対応関係を確認する必要があります。
 同梱RegistryのO₂・F₂には、確認済みの名目種とグラフの対応を持たせています。照合範囲は
@@ -176,6 +206,9 @@ PubChemは未同定のnative別名も`identity.yaml`へ`identity_only`として�
 対象が未同定のまま物性記録を作らず、同定済みの対象に対する質量値は検索名と対象を分けて保存します。
 HTTP 404は該当entryなし、500/429・通信失敗・壊れたJSON等は取得失敗として区別します。
 補助的なsynonym取得の失敗はその理由を残し、すでに取得したCIDや質量を消しません。
+
+照合できた完全SMILESは、質量の補充とは独立に `review_scope: [structure_identity]` の状態記録を出力します。例えば `[{id: SF5, query: '10546-01-7'}]` を `acquire pubchem` に渡せます。
+元の表示名、CIDと検証した構造を確認し、`rgen ingest` で構造付き状態の参照記録として取り込みます。解析での利用方法は[状態と物性](registry_data_guide.md#状態と物性)を参照してください。
 
 値が未掲載であること、対象の不適用、通信・元応答解析の失敗、依存packageや実装の異常は
 異なる理由です。molecularの値読込みで予期しない例外を`None`へ変換せず、Cantera元ファイルの
@@ -306,21 +339,33 @@ unknownです。`ELASTIC`だけではtotalかmomentum transferかを決めず、
   未確定の絶対基準、重複した準位名は原資料で確認できます。ASDの既定Hは¹Hを指すため、
   同位体未指定のHへの実準位の取り込みは保留します。出力は `imported` として保持し、計算に
   使う量だけを確認して審査してください。[ASDのスペクトル・準位仕様](https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html)
+
+  既存の候補へ一件ずつ照合する場合は、ASDのLevels Formで「Level IDs」を表示し、配位・項・Jと合わせて対象行を確認します。例えばAr Iの1s5は行ID `018001.000002` です。
+
+  ```powershell
+  acquire asd Ar --assign 'Ar@1s5' 018001.000002 --out work/ar-1s5
+  ```
+
+  `--assign` は入力の状態IDにASDの行を対応づけます。絶対準位、J、同じ電荷段階の基底、電離限界を照合します。選んだ行、基底と限界の根拠、元TSVを保持し、参照専用の未審査値として出力します。入力された名前の分光学的な帰属は、行の配位・項・Jを用いて審査します。 [NIST ASDのLevels Form](https://physics.nist.gov/PhysRefData/ASD/levels_form.html)
 - ExoMolの分子準位は、保存済みの同一同位体・同一データセットの公式 `.def.json` と
-  `.states` または `.states.bz2` を対にして変換します。現行の対象は `dcs` の中性二原子分子で、
-  `ID/E/gtot/J/v` と任意の `e/f` を持つ基底電子状態の回転振動表です。既存のoptional RDKitで
-  入力SMILESを照合し、定義の核種と一致する気相基底、参照行のID、取得する励起行のIDを指定します。
-  [ExoMolデータ仕様](https://exomol.com/data/)・[¹H₂ RACPPK](https://exomol.com/data/data-types/linelist/H2/1H2/RACPPK/)
+  `.states` または `.states.bz2` を対にして変換します。閉殻二原子分子の `dcs` と、
+  電子状態・角運動量成分が列定義にある二原子分子の `dos` に対応します。
+  入力SMILESをRDKitで照合し、定義の核種と一致する気相基底、参照行と必要な準位の行IDを指定します。
+  [ExoMolデータ仕様](https://exomol.com/data/)・[¹H₂ RACPPK](https://exomol.com/data/data-types/linelist/H2/1H2/RACPPK/)・[¹⁶O₂ SWYT](https://www.exomol.com/data/molecules/O2/16O2/SWYT/)・[¹⁴N¹⁶O XABC](https://www.exomol.com/data/molecules/NO/14N-16O/XABC/)
 
   ```powershell
   acquire exomol 1H2__RACPPK.def.json 1H2__RACPPK.states.bz2 --ground 'H2@ground;structure=smiles:[1H][1H]' --ground-row 1 --rows 2 --out work/exomol
+  acquire exomol 16O2__SWYT.def.json 16O2__SWYT.states.bz2 --ground 'O2@ground;structure=smiles:[16O]=[16O]' --ground-row 1 --rows 10 104 116 --out work/o2-swyt
+  acquire exomol 14N-16O__XABC.def.json 14N-16O__XABC.states.bz2 --ground 'NO@ground;structure=smiles:[14N]=[16O]' --ground-row 1 --rows 32 172 332 --out work/no-xabc
   ```
 
-  参照行は読み込んだ表の一意な `E=0, v=0, J=0` で、対応する物理基底はデータセットの説明と
-  照合してください。選択した行、参照行、版、元ファイル名、SHA-256、宣言行数と読込行数を保持します。
-  行数の差は表示し、読めた行の範囲だけを対象にします。出力は量ごとの審査前の `imported` です。
-  ¹H₂では解析入力の `structures: {H2: '[1H][1H]'}` と `supplies: [e]` に対応し、審査した
-  量は既存の `excitation_energy_eV` として利用できます。元ファイルは取得先とともに保管してください。
+  参照行は `dcs` では一意な `E=0, v=0, J=0`、`dos` では全表で一意な `E=0, v=0` です。
+  `dos` ではNOの `J=1/2` のような基底も使います。必要な電子項、振動、J、パリティ、
+  Hund結合の場合に応じた追加量子数と行の由来を保持します。MARVEL・有効ハミルトニアン・
+  計算由来は元表の区分に従います。選択した行、参照行、版、元ファイル名、SHA-256、宣言行数と
+  読込行数を保存します。`dos` では行数の不一致や同じ量子数の競合を検出するとスナップショットを出力しません。
+  審査した `excitation_energy_eV` を利用する際は、結果の状態IDをそのまま明示反応などに指定します。
+  `dos` の出力は未審査・参照専用です。電子帯原点や同位体未指定の化学式での値は、それぞれの対象に対応する資料を使います。
 - 原子IE/EAの取得はatomic量の名目値です。CLIのEA表示は有限な名目EAの符号を示します。
   不確かさを含む電子束縛、付着反応の安定化・速度は別の量と判定です。
 - PyroMatは`h(300 K)`を`enthalpy_eV`（model_enthalpy）として保存します。温度、Tref、pref、ho、
@@ -353,13 +398,14 @@ unknownです。`ELASTIC`だけではtotalかmomentum transferかを決めず、
   独立した近似計算へ渡します。拒否・競合中の親記録、その量のreview_scope外や未解釈注記付きの
   点値を、tierだけでderivedへ昇格させません。massは励起energyの不足と独立に導出でき、
   組成和では化学結合のmass欠損、励起へのmass転記ではE/c²を無視する近似を明示します。
+  組成和では、元素の標準原子量と明示核種の質量を別の入力として扱います。必要な核種の質量が揃えば導出し、元素平均を明示核種の質量へ流用しません。
   使った原子mass・親Propertyと準位Property全体を`source_declaration`へ保存します。
   有限・非負の適格energyと共通0 K参照の形成量から名目offsetを求め、
   不確かさ伝播・有限温度の熱寄与・人口を補いません。polarizability、dipole、collision radius、
   well depthも基底からコピーしません。
 
 deriveのoverlay保存は内容を確定・読込み検証した隣接一時ファイルからreplaceします。同一入出力の
-書込み・置換失敗では旧ファイルを保持します。別ディレクトリへ出力する場合は元overlayを基準に
+書込み・置換失敗では変更前のファイルを保持します。別ディレクトリへ出力する場合は元overlayを基準に
 asset参照を再配置し、元の解決先・観測hash・宣言hashを保ちます。参照先の欠落・改変を修復したり、
 利用資格を昇格したりしません。
 

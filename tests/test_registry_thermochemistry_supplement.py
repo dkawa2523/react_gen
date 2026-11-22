@@ -4,6 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from reactgen.assessment import assess_state
+from reactgen.evidence import StateEvidence, registry_state_candidate
+from reactgen.model import CandidateSet
 from reactgen.records import Thermo
 from reactgen.registry import Registry
 from reactgen.thermo import (
@@ -18,10 +21,10 @@ REGISTRY = Path(__file__).resolve().parents[1] / "registry"
 
 
 def nasa_fit(registry: Registry, species_id: str) -> Thermo:
-    species = registry.species[species_id]
-    fits = [species.thermo, *(record.thermo for record in species.records)]
     return next(
-        fit for fit in fits if fit is not None and fit.provenance.collection == "NASA_TM_4513_gas"
+        record.thermo
+        for record in registry.species[species_id].records
+        if record.thermo is not None and record.thermo.provenance.collection == "NASA_TM_4513_gas"
     )
 
 
@@ -58,8 +61,8 @@ def test_formation_model_reproduces_primary_report_reference(
 def test_nasa_model_review_keeps_domain_and_other_claims_independent() -> None:
     registry = Registry.load(REGISTRY)
     for species in registry.species.values():
-        fits = [species.thermo, *(record.thermo for record in species.records)]
-        for fit in fits:
+        for record in species.records:
+            fit = record.thermo
             if fit is None or fit.provenance.collection != "NASA_TM_4513_gas":
                 continue
             assert fit.standard_pressure_Pa == 100000
@@ -86,8 +89,8 @@ def test_nasa_model_review_keeps_domain_and_other_claims_independent() -> None:
 def test_nasa_ions_and_outside_reference_temperature_are_not_promoted() -> None:
     registry = Registry.load(REGISTRY)
     for species in registry.species.values():
-        fits = [species.thermo, *(record.thermo for record in species.records)]
-        for fit in fits:
+        for record in species.records:
+            fit = record.thermo
             if fit is None or fit.provenance.collection != "NASA_TM_4513_gas":
                 continue
             if species.charge:
@@ -101,5 +104,9 @@ def test_nasa_ions_and_outside_reference_temperature_are_not_promoted() -> None:
                 assert species.charge == 0
                 fit = prop.source_declaration["parent_thermo"]
                 assert fit["t_min"] <= 298.15 <= fit["t_max"]
-    assert registry.species["H2O"].state.existence == "unknown"
-    assert registry.species["OH"].state.existence == "unknown"
+    for species_id in ("H2O", "OH"):
+        species = registry.species[species_id]
+        candidate = registry_state_candidate(species)
+        generated = CandidateSet(states={candidate.id: candidate})
+        evidence = StateEvidence("exact", species.records)
+        assert assess_state(candidate, evidence, generated).verdict == "unknown"

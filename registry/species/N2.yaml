@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: N2
-display_name: N2
 composition:
   N: 2
 charge: 0
@@ -12,88 +11,326 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
 metadata:
-  status: literature_supported
   notes:
   - Semiconductor feedstock identity; reaction acquisition remains explicit.
-properties:
-  enthalpy_formation_eV:
-    value: 0.0
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula verified against the
-      registry
-  entropy_J_mol_K:
-    value: 191.6
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula verified against the
-      registry
-  vibrational_quantum_eV:
-    value: 0.2835
-    unit: eV
-    source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500 K
-  collision_radius_A:
-    source: chemicals package bundled molecular property tables, CAS 7727-37-9
-    unit: A
-    value: 1.899
-  dipole_moment_D:
-    source: chemicals package bundled molecular property tables, CAS 7727-37-9
-    unit: D
-    value: 0.0
-  well_depth_K:
-    source: chemicals package bundled molecular property tables, CAS 7727-37-9
-    unit: K
-    value: 71.4
-  polarizability_A3:
-    source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp; Nitrogen
-      diatomic listed as N2, 1997Oln/Can:59
-    unit: A3
-    value: 1.71
-thermo:
-  high:
-  - 2.95257637
-  - 0.0013969004
-  - -4.92631603e-07
-  - 7.86010195e-11
-  - -4.60755204e-15
-  - -923.948688
-  - 5.87188762
-  low:
-  - 3.53100528
-  - -0.000123660988
-  - -5.02999433e-07
-  - 2.43530612e-09
-  - -1.40881235e-12
-  - -1046.97628
-  - 2.96747038
-  source: cantera bundled thermodynamic data, listed as N2 in SiF4_NH3_mec.yaml
-  t_max: 6000.0
-  t_mid: 1000.0
-  t_min: 200.0
 records:
-- record_id: NASA_TM4513_Cantera_3.2.0:N2
-  species: N2
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: N2
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, N2, TPIS78
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  status: imported
-  tier: imported
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7727-37-9
+      review_scope:
+      - collision_radius_A
+      source: chemicals package bundled molecular property tables, CAS 7727-37-9
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7727-37-9
+        unit: A
+        value: 1.899
+      status: imported
+      unit: A
+      value: 1.899
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7727-37-9
+      review_scope:
+      - dipole_moment_D
+      source: chemicals package bundled molecular property tables, CAS 7727-37-9
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7727-37-9
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula
+          verified against the registry
+      review_scope:
+      - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula
+          verified against the registry
+        unit: eV
+        value: 0.0
+      status: imported
+      unit: eV
+      value: 0.0
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7727-37-9, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 191.6
+      status: imported
+      unit: J/mol/K
+      value: 191.6
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:N2
+      review_scope:
+      - excitation_energy_eV
+      source: registry:N2
+      source_declaration: registry:N2
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Nitrogen diatomic listed as N2, 1997Oln/Can:59
+      review_scope:
+      - polarizability_A3
+      source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+        Nitrogen diatomic listed as N2, 1997Oln/Can:59
+      source_declaration:
+        source: NIST CCCBDB experimental polarizability list, https://cccbdb.nist.gov/pollistx.asp;
+          Nitrogen diatomic listed as N2, 1997Oln/Can:59
+        unit: A3
+        value: 1.71
+      status: imported
+      unit: A3
+      value: 1.71
+      evidence_tier: imported
+    vibrational_quantum_eV:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - vibrational_quantum_eV
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.2835
+      status: imported
+      unit: eV
+      value: 0.2835
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7727-37-9
+      review_scope:
+      - well_depth_K
+      source: chemicals package bundled molecular property tables, CAS 7727-37-9
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7727-37-9
+        unit: K
+        value: 71.4
+      status: imported
+      unit: K
+      value: 71.4
+      evidence_tier: imported
+  provenance:
+    source_id: registry:N2
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:N2
   source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: N2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 2.95257637
+    - 0.0013969004
+    - -4.92631603e-07
+    - 7.86010195e-11
+    - -4.60755204e-15
+    - -923.948688
+    - 5.87188762
+    low:
+    - 3.53100528
+    - -0.000123660988
+    - -5.02999433e-07
+    - 2.43530612e-09
+    - -1.40881235e-12
+    - -1046.97628
+    - 2.96747038
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as N2 in SiF4_NH3_mec.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as N2 in SiF4_NH3_mec.yaml
+    source_declaration:
+      high:
+      - 2.95257637
+      - 0.0013969004
+      - -4.92631603e-07
+      - 7.86010195e-11
+      - -4.60755204e-15
+      - -923.948688
+      - 5.87188762
+      low:
+      - 3.53100528
+      - -0.000123660988
+      - -5.02999433e-07
+      - 2.43530612e-09
+      - -1.40881235e-12
+      - -1046.97628
+      - 2.96747038
+      source: cantera bundled thermodynamic data, listed as N2 in SiF4_NH3_mec.yaml
+      t_max: 6000.0
+      t_mid: 1000.0
+      t_min: 200.0
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:3a07d9b1d718255cdd37
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
+        temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          N2, TPIS78
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: N2
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        N2, TPIS78
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: TPIS78
+        parent_thermo:
+          high:
+          - 2.95257626
+          - 0.00139690057
+          - -4.92631691e-07
+          - 7.86010367e-11
+          - -4.60755321e-15
+          - -923.948645
+          - 5.87189252
+          low:
+          - 3.53100528
+          - -0.000123660987
+          - -5.02999437e-07
+          - 2.43530612e-09
+          - -1.40881235e-12
+          - -1046.97628
+          - 2.96747468
+          phase: gas
+          source:
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, N2, TPIS78
+            collection: NASA_TM_4513_gas
+            provider: NASA
+            record_id: N2
+            release: Cantera-3.2.0
+            url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, N2, TPIS78
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: N2
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: 4.726129668547174e-11
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      N2, TPIS78
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: N2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:N2
+  review_scope: []
+  source:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      N2, TPIS78
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: N2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
     source_entry:
-      name: N2
       composition:
         N: 2
+      name: N2
       thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
         data:
         - - 3.53100528
           - -0.000123660987
@@ -109,38 +346,29 @@ records:
           - -4.60755321e-15
           - -923.948645
           - 5.87189252
+        model: NASA7
         note: TPIS78
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
     thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
       element_basis: elements_standard_states
       formation_temperature_K: 298.15
       primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
       software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
+      standard_pressure_Pa: 100000.0
+  species: N2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
   thermo:
-    low:
-    - 3.53100528
-    - -0.000123660987
-    - -5.02999437e-07
-    - 2.43530612e-09
-    - -1.40881235e-12
-    - -1046.97628
-    - 2.96747468
     high:
     - 2.95257626
     - 0.00139690057
@@ -149,28 +377,54 @@ records:
     - -4.60755321e-15
     - -923.948645
     - 5.87189252
-    t_min: 200.0
-    t_mid: 1000.0
-    t_max: 6000.0
-    phase: gas
-    standard_pressure_Pa: 100000.0
-    source: *id001
+    low:
+    - 3.53100528
+    - -0.000123660987
+    - -5.02999437e-07
+    - 2.43530612e-09
+    - -1.40881235e-12
+    - -1046.97628
+    - 2.96747468
     method: calculated
-    evidence_tier: reviewed
-    status: reviewed
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        N2, TPIS78
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: N2
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
     review_scope:
     - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      N2, TPIS78
     source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      snapshot_source:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          N2, TPIS78
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: N2
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
       source_entry:
-        name: N2
         composition:
           N: 2
+        name: N2
         thermo:
-          model: NASA7
-          temperature-ranges:
-          - 200.0
-          - 1000.0
-          - 6000.0
           data:
           - - 3.53100528
             - -0.000123660987
@@ -186,83 +440,25 @@ records:
             - -4.60755321e-15
             - -923.948645
             - 5.87189252
+          model: NASA7
           note: TPIS78
-      acquisition:
-        file: nasa_gas.yaml
-        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-        bytes: 276140
+          temperature-ranges:
+          - 200.0
+          - 1000.0
+          - 6000.0
       thermodynamic_reference:
-        standard_pressure_Pa: 100000.0
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
         element_basis: elements_standard_states
         formation_temperature_K: 298.15
         primary_report: https://ntrs.nasa.gov/citations/19940013151
-        section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy
-          Values and Heats of Formation (p.3)
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
         software_default_reference_pressure_Pa: 101325.0
-        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-          YAML does not redefine the numerical source fit.
-      review:
-        date: '2026-10-13'
-        scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-          standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-          occurrence.
-  properties:
-    enthalpy_formation_eV:
-      value: 4.726129668547174e-11
-      unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
         standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
-      review_scope:
-      - enthalpy_formation_eV
-      source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
-        temperature_K: 298.15
-        parent_thermo:
-          low:
-          - 3.53100528
-          - -0.000123660987
-          - -5.02999437e-07
-          - 2.43530612e-09
-          - -1.40881235e-12
-          - -1046.97628
-          - 2.96747468
-          high:
-          - 2.95257626
-          - 0.00139690057
-          - -4.92631691e-07
-          - 7.86010367e-11
-          - -4.60755321e-15
-          - -923.948645
-          - 5.87189252
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
-          phase: gas
-          standard_pressure_Pa: 100000.0
-          source:
-            provider: NASA
-            collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
-            record_id: N2
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, N2,
-              TPIS78
-            url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: TPIS78
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed

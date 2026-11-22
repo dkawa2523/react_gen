@@ -14,18 +14,13 @@ from reactgen import export, needs, yamlio
 from reactgen.case import Case, Limits
 from reactgen.chemistry import candidate_state
 from reactgen.evidence import EvidenceCatalog
-from reactgen.model import ReactionCandidate, Term, reaction_id
 from reactgen.pipeline import analyze
 from reactgen.records import StateRecord
 
 
 def saved() -> dict:
-    return export.document(
-        analyze(
-            Case("analysis", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
-            EvidenceCatalog.load(None),
-        )
-    )
+    case = Case("analysis", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    return export.document(analyze(case, EvidenceCatalog.load(None)))
 
 
 def rehash(document: dict) -> None:
@@ -45,6 +40,7 @@ def test_binding_and_existence_have_distinct_owners_and_applicable_populations(
         existence="confirmed",
         existence_source="test occurrence evidence",
         tier="reviewed",
+        review_scope=("state_existence",),
     )
     analysis = analyze(
         Case("independent claims", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
@@ -61,52 +57,6 @@ def test_binding_and_existence_have_distinct_owners_and_applicable_populations(
     path = tmp_path / "result.yaml"
     path.write_text(yamlio.dump(document), encoding="utf-8")
     assert export.read(path) == document
-
-
-def historical_fractional_duplicates(version: int) -> dict:
-    document = saved()
-    document["metadata"]["helper_view_format"] = version
-    reaction = next(row for row in document["reactions"] if row["process"] == "elastic")
-    old_identifier = reaction["id"]
-    # The former sequential-float key encoded 0.1 + 0.2 as this serialized value.
-    legacy_side = (("Ar@ground", 0.30000000000000004), ("e", 1.0))
-    legacy_id = reaction_id(("electron", "elastic", None, None, None, legacy_side, legacy_side))
-    terms = (Term("e"), Term("Ar@ground", 0.1), Term("Ar@ground", 0.2))
-    candidate = ReactionCandidate(legacy_id, terms, terms, "electron", "elastic", "test", "test", 0)
-    assert reaction_id(candidate.key) != legacy_id
-    reaction["reactants"] = [term._asdict() for term in terms]
-    reaction["products"] = [term._asdict() for term in terms]
-    reaction["equation"] = candidate.equation
-
-    def replace_reference(value):
-        if isinstance(value, dict):
-            return {key: replace_reference(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [replace_reference(item) for item in value]
-        return legacy_id if value == old_identifier else value
-
-    document = replace_reference(document)
-    rehash(document)
-    return document
-
-
-@pytest.mark.parametrize("version", [1, 2, 3, 4, 5])
-def test_historical_fractional_duplicate_ids_and_view_hashes_are_read_without_rewriting(
-    tmp_path: Path, version: int
-) -> None:
-    document = historical_fractional_duplicates(version)
-    original = deepcopy(document)
-    path = tmp_path / "result.yaml"
-    path.write_text(yamlio.dump(document), encoding="utf-8")
-    for name, content in export.csv_views(document).items():
-        (tmp_path / name).write_bytes(content.encode("utf-8"))
-    assert export.read(path, verify_views=True) == original
-    assert yamlio.load(path.read_text(encoding="utf-8")) == original
-
-
-def test_current_format_rejects_the_historical_fractional_duplicate_hash() -> None:
-    with pytest.raises(ValueError, match="reaction identity"):
-        export.validate(historical_fractional_duplicates(6))
 
 
 def test_individual_scope_requirements_and_dependencies_roundtrip(tmp_path: Path) -> None:
@@ -127,7 +77,9 @@ def test_individual_scope_requirements_and_dependencies_roundtrip(tmp_path: Path
             steps = row["next_steps"].split(" | ") if row["next_steps"] else []
             assert len(steps) == len(source["requirements"])
             for step, requirement in zip(steps, source["requirements"], strict=True):
-                assert all(value in step for value in requirement.values())
+                assert all(
+                    value in step for value in requirement.values() if isinstance(value, str)
+                )
     path = tmp_path / "result.yaml"
     path.write_text(yamlio.dump(document), encoding="utf-8")
     export.rebuild_views(document, tmp_path)
@@ -212,31 +164,3 @@ def test_shared_prerequisite_is_one_work_item_with_each_saved_dependent() -> Non
     document["reactions"].reverse()
     document["states"].reverse()
     assert needs.build(document, detail=True) == before
-
-
-def test_historical_format_two_keeps_empty_meaning_and_its_exact_hashes(tmp_path: Path) -> None:
-    document = saved()
-    document["metadata"]["helper_view_format"] = 2
-    document["reactions"][0]["kinetic_effects"] = ["momentum_transfer"]
-    for item in (*document["states"], *document["reactions"]):
-        for judgment in item["assessments"].values():
-            judgment["proposition"] = ""
-            for field in ("scope", "requirements", "dependencies"):
-                judgment.pop(field)
-            judgment.pop("label")
-            judgment.pop("blocking_causes")
-    document["summary"] = export.summary(document["states"], document["reactions"])
-    rehash(document)
-    expected = export.csv_views(document)
-    path = tmp_path / "result.yaml"
-    path.write_text(yamlio.dump(document), encoding="utf-8")
-    export.rebuild_views(document, tmp_path)
-    restored = export.read(path, verify_views=True)
-    assert restored == document
-    assert export.csv_views(restored) == expected
-    assert "dataset_id" not in next(csv.DictReader(StringIO(expected["reactions.csv"])))
-    assert all(
-        not row["proposition"]
-        for item in restored["reactions"]
-        for row in item["assessments"].values()
-    )

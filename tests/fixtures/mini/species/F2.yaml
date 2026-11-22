@@ -1,14 +1,78 @@
 phase: gas
 id: F2
-aliases: [fluorine]
-composition: {F: 2}
+composition:
+  F: 2
 charge: 0
-classes: [neutral, molecule]
-thermo:
-  t_min: 200.0
-  t_mid: 1000.0
-  t_max: 6000.0
-  source: fixture polynomial
-  low:  [3.5, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0]
-  high: [3.5, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0]
-metadata: {status: curated}
+classes:
+- neutral
+- molecule
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties: {}
+  provenance:
+    source_id: registry:F2
+  review_scope: []
+  source:
+    source_id: registry:F2
+  source_declaration: {}
+  species: F2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: curated
+  thermo:
+    high:
+    - 3.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 5.0
+    low:
+    - 3.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 5.0
+    method: unknown
+    provenance:
+      citation: fixture polynomial
+    review_scope:
+    - thermochemical_model
+    source: fixture polynomial
+    source_declaration:
+      high:
+      - 3.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 5.0
+      low:
+      - 3.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 5.0
+      source: fixture polynomial
+      t_max: 6000.0
+      t_mid: 1000.0
+      t_min: 200.0
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:2aa977722099151f8386
+state: {}

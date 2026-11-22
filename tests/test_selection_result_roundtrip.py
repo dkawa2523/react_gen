@@ -34,8 +34,9 @@ def selected_result(equal_values: bool = False, mode: str = "prefer"):
         "constant",
         unit="m3/s",
         observable="reaction_rate",
-        params={"value": 1e-16},
+        parameters={"value": 1e-16},
         tier="reviewed",
+        review_scope=("rate_coefficient",),
         validity=Validity("gas_temperature", 200, 400, "K"),
         provenance=SourceRef(provider="lab_a"),
         method="measured",
@@ -43,7 +44,7 @@ def selected_result(equal_values: bool = False, mode: str = "prefer"):
     second = replace(
         first,
         id="lab-b-rate",
-        params={"value": 1e-16 if equal_values else 2e-16},
+        parameters={"value": 1e-16 if equal_values else 2e-16},
         provenance=SourceRef(provider="lab_b"),
     )
     request = DataSelection.from_document(
@@ -75,7 +76,12 @@ def test_cli_api_shape_and_saved_number_share_the_selection(
     use = reaction["data_use"]
     assert use["dataset_id"] == "lab-a-rate"
     assert use["value"] == pytest.approx(1e-16)
-    assert use["selection"] == request
+    quantity = next(
+        item
+        for item in document["quantity_results"].values()
+        if item["target"] == target and item["quantity"] == "rate_coefficient"
+    )
+    assert quantity["selection_policy"] == request["quantities"]["rate_coefficient"]
     assert use["disagreements"] == ["lab-b-rate"]
     assert reaction["assessments"]["reaction_evidence"]["verdict"] == "unknown"
     assert reaction["assessments"]["kinetics"]["verdict"] == "pass"
@@ -99,15 +105,6 @@ def test_saved_disagreement_must_refer_to_a_dataset() -> None:
     reaction = next(item for item in document["reactions"] if item["id"] == target)
     reaction["data_use"]["disagreements"] = ["not-a-dataset"]
     with pytest.raises(ValueError, match="disagreement"):
-        export.validate(document)
-
-
-def test_saved_selection_must_match_the_analysis_request() -> None:
-    target, result = selected_result()
-    document = export.document(result)
-    reaction = next(item for item in document["reactions"] if item["id"] == target)
-    reaction["data_use"]["selection"] = {}
-    with pytest.raises(ValueError, match="selection contradicts analysis request"):
         export.validate(document)
 
 

@@ -68,35 +68,44 @@ def test_oxygen_ground_ionization_energies_keep_their_own_target_and_errors(
     reviewed_states,
 ) -> None:
     registry, _ = reviewed_states
-    first = registry.species["O"].properties["ionization_energy_eV"]
-    second = registry.species["O+"].properties["ionization_energy_eV"]
+    first_record = next(
+        record for record in registry.species["O"].records if record.existence == "confirmed"
+    )
+    second_record = next(
+        record for record in registry.species["O+"].records if record.existence == "confirmed"
+    )
+    first = first_record.properties["ionization_energy_eV"]
+    second = second_record.properties["ionization_energy_eV"]
     assert (first.value, first.unit, first.uncertainty.absolute) == (13.618055, "eV", 0.000007)
     assert (second.value, second.unit, second.uncertainty.absolute) == (35.12112, "eV", 0.00006)
     assert "O I ground to O II ground" in first.source
     assert "O II ground to O III ground" in second.source
     assert first.tier == second.tier == "reviewed"
-    assert registry.species["O"].properties["electron_affinity_eV"].tier == "imported"
+    assert first_record.properties["electron_affinity_eV"].tier == "imported"
 
 
 def test_oxygen_1d_energy_is_relative_to_3p2_without_an_invented_error(reviewed_states) -> None:
     registry, _ = reviewed_states
     species = registry.species["O_1D"]
-    prop = species.properties["excitation_energy_eV"]
+    record = next(
+        record for record in species.records if "excitation_energy_eV" in record.properties
+    )
+    prop = record.properties["excitation_energy_eV"]
     # E = h c (100 * wavenumber_cm-1) / e, with exact SI h, c and e.
     converted_eV = 6.62607015e-34 * 299792458 * 100 * 15867.862 / 1.602176634e-19
-    assert prop.value == species.state.energy_eV == 1.9673642
+    assert prop.value == 1.9673642
     assert prop.value == pytest.approx(converted_eV, abs=5e-8)
     assert prop.tier == "reviewed"
     assert prop.unit == "eV"
     assert prop.uncertainty is not None
     assert prop.uncertainty.absolute is prop.uncertainty.relative is prop.uncertainty.factor is None
     assert "blank" in prop.uncertainty.note
-    # The legacy fit remains visible, independently imported and ineligible.
-    assert species.thermo is not None
-    assert species.thermo.tier == "imported"
-    assert not valid_thermo(species.thermo)
-    assert "enthalpy-only shift" in species.thermo.source
-    assert species.properties["ionization_energy_eV"].value is None
+    # An unreviewed reference fit cannot borrow the level declaration's review.
+    thermo = next(record.thermo for record in species.records if record.thermo is not None)
+    assert thermo.tier == "imported"
+    assert not valid_thermo(thermo)
+    assert "enthalpy-only shift" in thermo.source
+    assert "ionization_energy_eV" not in record.properties
 
 
 def test_oxygen_nasa_fit_review_does_not_approve_all_molecular_properties(reviewed_states) -> None:
@@ -109,7 +118,7 @@ def test_oxygen_nasa_fit_review_does_not_approve_all_molecular_properties(review
         == "pass"
     )
     assert assess_state_thermochemistry(candidate, evidence).verdict == "pass"
-    thermo = species.thermo
+    thermo = next(record.thermo for record in species.records if record.thermo is not None)
     assert thermo is not None
     assert valid_thermo(thermo)
     assert (thermo.t_min, thermo.t_mid, thermo.t_max) == (200, 1000, 3500)
@@ -119,23 +128,34 @@ def test_oxygen_nasa_fit_review_does_not_approve_all_molecular_properties(review
     assert "TPIS89" in thermo.source
     # The IE has its own SRD 69 review. The Cantera fit cannot qualify this
     # scalar, the separate affinity or the formation enthalpy.
-    ionization = species.properties["ionization_energy_eV"]
+    record = next(record for record in species.records if record.existence == "confirmed")
+    ionization = record.properties["ionization_energy_eV"]
     assert ionization.tier == "reviewed"
     assert ionization.provenance.collection == "SRD69"
     assert ionization.review_scope == ("ionization_energy_eV",)
-    assert species.properties["electron_affinity_eV"].tier == "imported"
-    assert species.properties["enthalpy_formation_eV"].tier == "imported"
+    assert record.properties["electron_affinity_eV"].tier == "imported"
+    assert record.properties["enthalpy_formation_eV"].tier == "imported"
     for excited_id in ("O2_a1Delta", "O2_b1Sigma"):
         excited = registry.species[excited_id]
-        assert excited.thermo is not None
-        assert excited.thermo.tier == "imported"
+        assert all(record.thermo is None for record in excited.records)
+        assert all("enthalpy_formation_eV" not in record.properties for record in excited.records)
+        level = next(
+            record.properties["excitation_energy_eV"]
+            for record in excited.records
+            if "excitation_energy_eV" in record.properties
+        )
+        assert level.related_state == "O2@ground"
+        assert level.definition == "level_energy_above_ground"
+        assert level.reviewed_for("excitation_energy_eV")
 
 
 def test_oxygen_nasa_fit_has_the_standard_enthalpy_and_thermal_diatomic_limit(
     reviewed_states,
 ) -> None:
     registry, _ = reviewed_states
-    thermo = registry.species["O2"].thermo
+    thermo = next(
+        record.thermo for record in registry.species["O2"].records if record.thermo is not None
+    )
     # Elemental O2 has zero standard formation enthalpy at 298.15 K. This
     # particular fit differs from zero only by its coefficient rounding.
     assert enthalpy_RT(thermo, 298.15) * GAS_CONSTANT * 298.15 == pytest.approx(0, abs=1e-3)

@@ -1,11 +1,52 @@
 schema_version: 1
 phase: gas
 id: C2F3+
-display_name: C2F3+
-composition: {C: 2, F: 3}
+composition:
+  C: 2
+  F: 3
 charge: 1
-classes: [positive_ion, molecular_ion]
-state: {kind: ground, label: X, excitation_energy_eV: 0.0}
+classes:
+- positive_ion
+- molecular_ion
+state:
+  kind: ground
+  label: X
 metadata:
+  notes:
+  - Dissociative-ionization product in the CF4/O2 volume mechanism.
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:C2F3+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:C2F3+
+      source_declaration: registry:C2F3+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+  provenance:
+    source_id: registry:C2F3+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:C2F3+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: C2F3+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
   status: literature_supported
-  notes: [Dissociative-ionization product in the CF4/O2 volume mechanism.]
+  record_id: local-state:f3c43ea585222dfed52d

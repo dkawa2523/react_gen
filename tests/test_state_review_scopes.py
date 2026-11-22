@@ -12,16 +12,16 @@ from reactgen.assessment import (
     _preferred_state,
     assess_state,
     assess_state_thermochemistry,
-    assess_thermochemistry,
+    evaluate,
 )
 from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state
-from reactgen.evidence import EvidenceCatalog, ReactionEvidence
+from reactgen.data_requests import DataRequest
+from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
+from reactgen.quantities import assess
 from reactgen.records import (
     Property,
-    RegistryState,
-    Species,
     StateRecord,
     Thermo,
     normalized_property,
@@ -34,7 +34,7 @@ from reactgen.records import (
 @pytest.mark.parametrize(
     ("scopes", "verdict"),
     [
-        ((), "pass"),
+        ((), "unknown"),
         (("state_existence",), "pass"),
         (("rate_coefficient",), "unknown"),
         (("ionization_energy_eV",), "unknown"),
@@ -136,7 +136,11 @@ def test_rejected_property_is_preserved_but_cannot_conflict_with_a_qualified_val
     qualified = StateRecord(
         "qualified",
         state,
-        properties={"ionization_energy_eV": Property(1.0, "eV", tier="reviewed")},
+        properties={
+            "ionization_energy_eV": Property(
+                1.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)
+            )
+        },
     )
     invalid = replace(
         qualified,
@@ -163,15 +167,21 @@ def test_scoped_property_conflict_only_excludes_its_qualified_quantity() -> None
         "first",
         state,
         properties={
-            "ionization_energy_eV": Property(1.0, "eV", tier="reviewed"),
-            "electron_affinity_eV": Property(2.0, "eV", tier="reviewed"),
+            "ionization_energy_eV": Property(
+                1.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)
+            ),
+            "electron_affinity_eV": Property(
+                2.0, "eV", tier="reviewed", review_scope=("electron_affinity_eV",)
+            ),
         },
     )
     another = replace(
         first,
         id="another",
         properties={
-            "ionization_energy_eV": Property(3.0, "eV", tier="reviewed"),
+            "ionization_energy_eV": Property(
+                3.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)
+            ),
             "electron_affinity_eV": Property(
                 4.0, "eV", tier="curated", review_scope=("rate_coefficient",)
             ),
@@ -196,6 +206,7 @@ def thermal_records() -> tuple[ReactionCandidate, tuple[StateRecord, StateRecord
         tier="reviewed",
         phase="gas",
         standard_pressure_Pa=100000,
+        review_scope=("thermochemical_model",),
     )
     reaction = ReactionCandidate(
         "split",
@@ -220,20 +231,26 @@ def thermal_values(reaction: ReactionCandidate, records: tuple[StateRecord, ...]
     availability = assess_state_thermochemistry(
         states[reaction.reactants[0].species], evidence[reaction.reactants[0].species]
     )
-    _, values = assess_thermochemistry(
-        reaction,
-        CandidateSet(states=states),
-        evidence,
-        ReactionEvidence(),
-        Conditions(gas_temperature_K=300),
-    )
+    candidates = CandidateSet(states=states, reactions={reaction.id: reaction})
+    conditions = Conditions(gas_temperature_K=300)
+    evaluation = evaluate(candidates, catalog, conditions)
+    values = {
+        quantity: assess(
+            DataRequest(reaction.id, quantity),
+            candidates=candidates,
+            evaluation=evaluation,
+            catalog=catalog,
+            conditions=conditions,
+        )
+        for quantity in ("delta_g_eV", "equilibrium_constant_number_density")
+    }
     return availability, values
 
 
 @pytest.mark.parametrize(
     ("scopes", "usable"),
     [
-        ((), True),
+        ((), False),
         (("thermochemical_model",), True),
         (("rate_coefficient",), False),
         (("state_existence",), False),
@@ -247,9 +264,10 @@ def test_nasa_availability_and_all_calculated_outputs_share_model_qualification(
     molecule = replace(molecule, thermo=replace(molecule.thermo, review_scope=scopes))
     availability, values = thermal_values(reaction, (atom, molecule))
     assert (availability.verdict == "pass") is usable
-    assert ("delta_g_eV" in values) is usable
-    assert ("equilibrium_constant_number_density" in values) is usable
-    assert ("standard_pressure_Pa" in values) is usable
+    assert (values["delta_g_eV"]["status"] == "available") is usable
+    assert (values["equilibrium_constant_number_density"]["status"] == "available") is usable
+    if usable:
+        assert values["delta_g_eV"]["conditions"]["standard_pressure_Pa"] == 100000
 
 
 @pytest.mark.parametrize("status", ["rejected", "conflicting"])
@@ -270,54 +288,11 @@ def test_rejected_nasa_does_not_qualify_or_mask_an_independent_model(status) -> 
     assert reread.status == status
 
 
-@pytest.mark.parametrize("registry", [False, True])
-@pytest.mark.parametrize(
-    ("scopes", "usable"),
-    [((), True), (("excitation_energy_eV",), True), (("state_existence",), False)],
-)
-def test_legacy_excitation_scalar_inherits_its_parent_scope_in_both_adapters(
-    registry, scopes, usable
-) -> None:
-    state = candidate_state({"F": 1}, 0, "electronic", label="level", resolution="resolved")
-    if registry:
-        species = Species(
-            "F_level",
-            state.composition,
-            0,
-            frozenset(),
-            state=RegistryState(
-                kind="electronic", label="level", energy_eV=1.0, review_scope=scopes
-            ),
-            status="reviewed",
-            phase="gas",
-        )
-        record = StateRecord(
-            "legacy",
-            state,
-            properties=species.properties,
-            energy_eV=1.0,
-            tier="reviewed",
-            review_scope=scopes,
-        )
-    else:
-        record = StateRecord("legacy", state, energy_eV=1.0, tier="reviewed", review_scope=scopes)
-    prop = record.properties["excitation_energy_eV"]
-    assert prop.review_scope == scopes
-    assert prop.reviewed_for("excitation_energy_eV") is usable
-    assert (
-        normalized_state_record(state_record_payload(record), state).properties[
-            "excitation_energy_eV"
-        ]
-        == prop
-    )
-
-
 def test_explicit_energy_property_has_its_own_review_despite_parent_existence_scope() -> None:
     state = candidate_state({"F": 1}, 0, "electronic", label="level", resolution="resolved")
     record = StateRecord(
         "independent quantity",
         state,
-        energy_eV=1.0,
         tier="reviewed",
         review_scope=("state_existence",),
         properties={

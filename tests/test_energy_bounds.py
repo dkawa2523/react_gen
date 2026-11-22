@@ -4,14 +4,9 @@ from dataclasses import replace
 
 import pytest
 
-from reactgen.assessment import (
-    _preferred_state,
-    assess_consistency,
-    assess_state,
-    assess_thermochemistry,
-)
+from reactgen.assessment import _preferred_state, assess_state, assess_thermochemistry
 from reactgen.case import Conditions
-from reactgen.chemistry import candidate_state
+from reactgen.chemistry import candidate_state, electron_state
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import (
     Assessment,
@@ -20,6 +15,12 @@ from reactgen.model import (
     ReactionCandidate,
     StateCandidate,
     Term,
+)
+from reactgen.process import (
+    assess_consistency,
+    checked_balance,
+    conservation_assessment,
+    equation_assessment,
 )
 from reactgen.records import Property, ReactionRecord, StateRecord, Uncertainty
 from reactgen.units import AVOGADRO, EV_PER_K, JOULE_PER_EV, quantity_value
@@ -62,7 +63,11 @@ def _ionization(
         reaction.family,
         reaction.process,
         (parent, ion),
-        energy_properties={"threshold_eV": Property(threshold, "eV", tier="reviewed")},
+        energy_properties={
+            "threshold_eV": Property(
+                threshold, "eV", tier="reviewed", review_scope=("threshold_eV",)
+            )
+        },
         tier="reviewed",
         source={"citation": "threshold declaration"},
     )
@@ -75,17 +80,26 @@ def _ionization(
                 record,
                 id="another-threshold",
                 energy_properties={
-                    "threshold_eV": Property(extra_threshold, "eV", tier="reviewed")
+                    "threshold_eV": Property(
+                        extra_threshold, "eV", tier="reviewed", review_scope=("threshold_eV",)
+                    )
                 },
             ),
         )
     )
+    relation_candidates = CandidateSet(
+        states={state.id: state for state in (parent, ion, electron_state())}
+    )
+    reaction_balance = checked_balance(reaction, relation_candidates.states)
+    _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
     return assess_thermochemistry(
         reaction,
-        CandidateSet(states={state.id: state for state in (parent, ion)}),
+        relation_candidates,
         states,
         ReactionEvidence(records),
         Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
 
 
@@ -111,6 +125,7 @@ def test_absolute_ie_range_is_converted_with_its_property_unit(
         source="unit-specific IE source",
         uncertainty=Uncertainty(absolute=0.2 * scale),
         tier="reviewed",
+        review_scope=("ionization_energy_eV",),
     )
     result, values = _ionization(threshold, prop)
     assert result.verdict == verdict
@@ -126,13 +141,25 @@ def test_absolute_ie_range_is_converted_with_its_property_unit(
 def test_ie_interval_boundaries_do_not_use_its_central_value(
     threshold: float, verdict: str
 ) -> None:
-    prop = Property(10.0, "eV", uncertainty=Uncertainty(absolute=0.2), tier="reviewed")
+    prop = Property(
+        10.0,
+        "eV",
+        uncertainty=Uncertainty(absolute=0.2),
+        tier="reviewed",
+        review_scope=("ionization_energy_eV",),
+    )
     assert _ionization(threshold, prop)[0].verdict == verdict
 
 
 def test_nist_argon_ion_uncertainty_does_not_falsely_exclude_a_threshold_point() -> None:
     # NIST ASD Ar II: 27.62967 +/- 0.00012 eV, not an exact 27.62967 eV bound.
-    prop = Property(27.62967, "eV", uncertainty=Uncertainty(absolute=0.00012), tier="reviewed")
+    prop = Property(
+        27.62967,
+        "eV",
+        uncertainty=Uncertainty(absolute=0.00012),
+        tier="reviewed",
+        review_scope=("ionization_energy_eV",),
+    )
     result, _ = _ionization(27.62960, prop)
     assert result.verdict == "unknown"
     assert "27.62955" in result.message
@@ -154,7 +181,9 @@ def test_nist_argon_ion_uncertainty_does_not_falsely_exclude_a_threshold_point()
 def test_supported_uncertainty_declarations_determine_the_reported_ie_range(
     uncertainty: Uncertainty, threshold: float, verdict: str
 ) -> None:
-    prop = Property(10.0, "eV", uncertainty=uncertainty, tier="reviewed")
+    prop = Property(
+        10.0, "eV", uncertainty=uncertainty, tier="reviewed", review_scope=("ionization_energy_eV",)
+    )
     assert _ionization(threshold, prop)[0].verdict == verdict
 
 
@@ -171,14 +200,22 @@ def test_supported_uncertainty_declarations_determine_the_reported_ie_range(
 def test_invalid_or_nonquantitative_ie_uncertainty_cannot_support_a_precision_claim(
     uncertainty: Uncertainty,
 ) -> None:
-    prop = Property(10.0, "eV", uncertainty=uncertainty, tier="reviewed")
+    prop = Property(
+        10.0, "eV", uncertainty=uncertainty, tier="reviewed", review_scope=("ionization_energy_eV",)
+    )
     result, values = _ionization(20.0, prop)
     assert result.verdict == "unknown"
     assert values["ionization_energy_eV"] == 10.0
 
 
 def test_same_ie_value_does_not_select_a_narrower_uncertainty_by_source_order() -> None:
-    narrow = Property(10.0, "eV", uncertainty=Uncertainty(absolute=0.1), tier="reviewed")
+    narrow = Property(
+        10.0,
+        "eV",
+        uncertainty=Uncertainty(absolute=0.1),
+        tier="reviewed",
+        review_scope=("ionization_energy_eV",),
+    )
     wide = replace(narrow, uncertainty=Uncertainty(absolute=0.2))
     first, second = _ionization(9.85, narrow, wide), _ionization(9.85, wide, narrow)
     assert first == second
@@ -187,33 +224,45 @@ def test_same_ie_value_does_not_select_a_narrower_uncertainty_by_source_order() 
 
 
 def test_conflicting_reviewed_threshold_points_remain_unknown() -> None:
-    prop = Property(10.0, "eV", uncertainty=Uncertainty(absolute=0.2), tier="reviewed")
+    prop = Property(
+        10.0,
+        "eV",
+        uncertainty=Uncertainty(absolute=0.2),
+        tier="reviewed",
+        review_scope=("ionization_energy_eV",),
+    )
     result, values = _ionization(10.5, prop, extra_threshold=11.0)
     assert result.verdict == "unknown"
     assert "threshold_eV" not in values
 
 
 def test_conflicting_reviewed_ie_values_remain_unknown() -> None:
-    first = Property(10.0, "eV", uncertainty=Uncertainty(absolute=0.2), tier="reviewed")
+    first = Property(
+        10.0,
+        "eV",
+        uncertainty=Uncertainty(absolute=0.2),
+        tier="reviewed",
+        review_scope=("ionization_energy_eV",),
+    )
     result, values = _ionization(20.0, first, replace(first, value=11.0))
     assert result.verdict == "unknown"
     assert "ionization_energy_eV" not in values
 
 
 def test_unreviewed_ie_does_not_gain_support_from_a_reviewed_threshold() -> None:
-    result, values = _ionization(20.0, Property(10.0, "eV"))
+    result, values = _ionization(20.0, Property(10.0, "eV", review_scope=("ionization_energy_eV",)))
     assert result.verdict == "unknown"
     assert "ionization_energy_eV" not in values
 
 
 def test_point_declarations_do_not_invent_a_one_microelectronvolt_tolerance() -> None:
-    prop = Property(10.0, "eV", tier="reviewed")
+    prop = Property(10.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",))
     assert _ionization(10.0 - 5e-7, prop)[0].verdict == "fail"
     assert _ionization(10.0, prop)[0].verdict == "pass"
 
 
 def test_unit_conversion_roundoff_does_not_create_a_hard_exclusion() -> None:
-    prop = Property(10.0, "eV", tier="reviewed")
+    prop = Property(10.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",))
     assert _ionization(10.0 - 1e-14, prop)[0].verdict == "unknown"
 
 
@@ -223,18 +272,26 @@ def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_s
 ) -> None:
     state = candidate_state({"Ar": 1}, 0, "electronic", label="level", resolution="resolved")
     imported = StateRecord(
-        "legacy",
+        "unreviewed-energy",
         state,
-        energy_eV=20.0,
         existence=existence,
         existence_source="independent existence support" if existence == "confirmed" else None,
         tier="reviewed",
-        properties={"excitation_energy_eV": Property(20.0, "eV", tier="imported")},
+        review_scope=("state_existence",),
+        properties={
+            "excitation_energy_eV": Property(
+                20.0, "eV", tier="imported", review_scope=("excitation_energy_eV",)
+            )
+        },
     )
     reviewed = StateRecord(
         "reviewed-energy",
         state,
-        properties={"excitation_energy_eV": Property(21.0, "eV", tier="reviewed")},
+        properties={
+            "excitation_energy_eV": Property(
+                21.0, "eV", tier="reviewed", review_scope=("excitation_energy_eV",)
+            )
+        },
     )
     candidates = CandidateSet(states={state.id: state})
     before = EvidenceCatalog(state_records=(imported,)).state(state)
@@ -243,12 +300,10 @@ def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_s
         assert evidence.match == "exact"
         selected = _preferred_state(state.id, {state.id: evidence})
         assert selected is not None
-        assert selected.energy_eV is None
         assert (
             selected.properties["excitation_energy_eV"]
             == reviewed.properties["excitation_energy_eV"]
         )
-        assert imported.energy_eV == 20.0
         assert imported.properties["excitation_energy_eV"].value == 20.0
         assert len(evidence.records) == len(records)
         assert all(original in evidence.records for original in records)
@@ -260,15 +315,15 @@ def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_s
 
 
 @pytest.mark.parametrize(
-    ("tier", "energy_unit", "energy", "legacy_energy", "verdict"),
+    ("tier", "energy_unit", "energy", "verdict"),
     [
-        ("imported", "eV", 12.0, 12.0, "unknown"),
-        ("reviewed", "J", 12.0 * JOULE_PER_EV, None, "pass"),
-        ("reviewed", "A3", 12.0, 12.0, "unknown"),
+        ("imported", "eV", 12.0, "unknown"),
+        ("reviewed", "J", 12.0 * JOULE_PER_EV, "pass"),
+        ("reviewed", "A3", 12.0, "unknown"),
     ],
 )
 def test_penning_uses_energy_property_qualification_instead_of_state_qualification(
-    tier: str, energy_unit: str, energy: float, legacy_energy: float | None, verdict: str
+    tier: str, energy_unit: str, energy: float, verdict: str
 ) -> None:
     excited = candidate_state({"Ar": 1}, 0, "electronic", label="level", resolution="resolved")
     ground = candidate_state({"Ar": 1}, 0)
@@ -290,11 +345,15 @@ def test_penning_uses_energy_property_qualification_instead_of_state_qualificati
                 StateRecord(
                     excited.id,
                     excited,
-                    energy_eV=legacy_energy,
                     tier="reviewed",
+                    review_scope=("state_existence",),
                     existence="confirmed",
                     existence_source="existence review only",
-                    properties={"excitation_energy_eV": Property(energy, energy_unit, tier=tier)},
+                    properties={
+                        "excitation_energy_eV": Property(
+                            energy, energy_unit, tier=tier, review_scope=("excitation_energy_eV",)
+                        )
+                    },
                 ),
             ),
         ),
@@ -306,19 +365,30 @@ def test_penning_uses_energy_property_qualification_instead_of_state_qualificati
                     target,
                     properties={
                         "ionization_energy_eV": Property(
-                            10.0, "eV", tier="reviewed", definition="adiabatic"
+                            10.0,
+                            "eV",
+                            tier="reviewed",
+                            definition="adiabatic",
+                            review_scope=("ionization_energy_eV",),
                         )
                     },
                 ),
             ),
         ),
     }
+    relation_candidates = CandidateSet(
+        states={state.id: state for state in (excited, ground, target, ion, electron_state())}
+    )
+    reaction_balance = checked_balance(reaction, relation_candidates.states)
+    _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
     result, values = assess_thermochemistry(
         reaction,
-        CandidateSet(states={state.id: state for state in (excited, ground, target, ion)}),
+        relation_candidates,
         states,
         ReactionEvidence(),
         Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert result.verdict == verdict
     if verdict == "pass":
@@ -354,15 +424,31 @@ def _affinity_inference(*properties: Property) -> tuple[Assessment, Assessment]:
         "test",
         0,
     )
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     return (
         assess_state(anion, StateEvidence("none", ()), candidates, evidence),
-        assess_thermochemistry(reaction, candidates, evidence, ReactionEvidence(), Conditions())[0],
+        assess_thermochemistry(
+            reaction,
+            candidates,
+            evidence,
+            ReactionEvidence(),
+            Conditions(),
+            conservation=conservation_assessment(reaction, reaction_balance),
+            process=matched_process,
+        )[0],
     )
 
 
 @pytest.mark.parametrize("value", [-0.5, 0.5])
 def test_note_only_affinity_uncertainty_is_not_an_exact_binding_energy(value: float) -> None:
-    prop = Property(value, "eV", tier="reviewed", uncertainty=Uncertainty(note="unspecified"))
+    prop = Property(
+        value,
+        "eV",
+        tier="reviewed",
+        uncertainty=Uncertainty(note="unspecified"),
+        review_scope=("electron_affinity_eV",),
+    )
     state, attachment = _affinity_inference(prop)
     assert state.verdict == attachment.verdict == "unknown"
 
@@ -370,7 +456,12 @@ def test_note_only_affinity_uncertainty_is_not_an_exact_binding_energy(value: fl
 @pytest.mark.parametrize("value", [-0.5, 0.5])
 def test_affinity_range_retains_all_declared_errors_and_sources(value: float) -> None:
     narrow = Property(
-        value, "eV", source="narrow", tier="reviewed", uncertainty=Uncertainty(absolute=0.1)
+        value,
+        "eV",
+        source="narrow",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.1),
+        review_scope=("electron_affinity_eV",),
     )
     wide = replace(narrow, source="wide", uncertainty=Uncertainty(absolute=1.0))
     first, second = _affinity_inference(narrow, wide), _affinity_inference(wide, narrow)
@@ -451,12 +542,16 @@ def _penning_ranges(
         if misidentify_donor:
             expected = "fail"
         assert assess_consistency(reaction, candidates).verdict == expected
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     return assess_thermochemistry(
         reaction,
         candidates,
         evidence,
         ReactionEvidence(),
         Conditions(collision_energy_eV=collision, collision_energy_frame="com"),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
 
 
@@ -466,8 +561,10 @@ def test_penning_does_not_consume_free_energy_qualifiers_as_declared_points(
     quantity: str,
     qualifier: str,
 ) -> None:
-    excitation = Property(12, "eV", tier="reviewed")
-    ionization = Property(10, "eV", tier="reviewed", definition="adiabatic")
+    excitation = Property(12, "eV", tier="reviewed", review_scope=("excitation_energy_eV",))
+    ionization = Property(
+        10, "eV", tier="reviewed", definition="adiabatic", review_scope=("ionization_energy_eV",)
+    )
     if quantity == "excitation_energy_eV":
         excitation = replace(excitation, qualifier=qualifier)
     else:
@@ -491,9 +588,15 @@ def test_penning_error_overlap_cannot_decide_an_energy_requirement(
         source="level source",
         tier="reviewed",
         uncertainty=Uncertainty(absolute=0.2),
+        review_scope=("excitation_energy_eV",),
     )
     ie = Property(
-        10.0, "eV", source="IE source", tier="reviewed", uncertainty=Uncertainty(absolute=0.2)
+        10.0,
+        "eV",
+        source="IE source",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.2),
+        review_scope=("ionization_energy_eV",),
     )
     verdict, values = _penning_ranges(energy, ie, collision=collision)
     assert verdict.verdict == "unknown"
@@ -509,8 +612,20 @@ def test_penning_error_overlap_cannot_decide_an_energy_requirement(
 def test_penning_decides_only_when_the_entire_declared_budget_agrees(
     excitation: float, collision: float | None, verdict: str
 ) -> None:
-    energy = Property(excitation, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=0.2))
-    ie = Property(10.0, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=0.2))
+    energy = Property(
+        excitation,
+        "eV",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.2),
+        review_scope=("excitation_energy_eV",),
+    )
+    ie = Property(
+        10.0,
+        "eV",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.2),
+        review_scope=("ionization_energy_eV",),
+    )
     result, _ = _penning_ranges(energy, ie, collision=collision)
     assert result.verdict == verdict
     assert "occurrence are undetermined" in result.message
@@ -523,14 +638,22 @@ def test_penning_decides_only_when_the_entire_declared_budget_agrees(
 def test_penning_invalid_or_unspecified_errors_do_not_support_a_point_relation(
     uncertainty: Uncertainty,
 ) -> None:
-    energy = Property(12.0, "eV", tier="reviewed", uncertainty=uncertainty)
-    ie = Property(10.0, "eV", tier="reviewed")
+    energy = Property(
+        12.0, "eV", tier="reviewed", uncertainty=uncertainty, review_scope=("excitation_energy_eV",)
+    )
+    ie = Property(10.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",))
     assert _penning_ranges(energy, ie)[0].verdict == "unknown"
 
 
 def test_penning_equal_centers_keep_the_wider_error_and_conflicting_centers_are_unknown() -> None:
-    energy = Property(10.1, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=0.01))
-    ie = Property(10.0, "eV", tier="reviewed")
+    energy = Property(
+        10.1,
+        "eV",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.01),
+        review_scope=("excitation_energy_eV",),
+    )
+    ie = Property(10.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",))
     wide = replace(energy, uncertainty=Uncertainty(absolute=0.2))
     for first, second in ((energy, wide), (wide, energy)):
         assert _penning_ranges(first, ie, additional_excitation=second)[0].verdict == "unknown"
@@ -550,7 +673,18 @@ def test_penning_equal_centers_keep_the_wider_error_and_conflicting_centers_are_
     ],
 )
 def test_penning_ground_energy_model_cannot_decide_different_actual_products(changes: dict) -> None:
-    energy, ie = (Property(value, "eV", tier="reviewed") for value in (12.0, 10.0))
+    energy, ie = (
+        Property(
+            value,
+            "eV",
+            tier="reviewed",
+            review_scope=(
+                "excitation_energy_eV",
+                "ionization_energy_eV",
+            ),
+        )
+        for value in (12.0, 10.0)
+    )
     result, values = _penning_ranges(energy, ie, **changes)
     if changes.get("ion_product_charge") == 2:
         assert result.verdict == "not_applicable"
@@ -571,15 +705,25 @@ def test_energy_axis_conversion_cannot_return_a_nonfinite_temperature() -> None:
 )
 def test_penning_declared_budget_is_invariant_under_energy_units(unit: str, scale: float) -> None:
     excitation = Property(
-        10.1 * scale, unit, tier="reviewed", uncertainty=Uncertainty(absolute=0.2 * scale)
+        10.1 * scale,
+        unit,
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.2 * scale),
+        review_scope=("excitation_energy_eV",),
     )
-    ie = Property(10.0, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=0.2))
+    ie = Property(
+        10.0,
+        "eV",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=0.2),
+        review_scope=("ionization_energy_eV",),
+    )
     assert _penning_ranges(excitation, ie, collision=0.0)[0].verdict == "unknown"
 
 
 def test_penning_budget_overflow_does_not_become_an_energy_pass() -> None:
-    excitation = Property(1e308, "eV", tier="reviewed")
-    ie = Property(10.0, "eV", tier="reviewed")
+    excitation = Property(1e308, "eV", tier="reviewed", review_scope=("excitation_energy_eV",))
+    ie = Property(10.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",))
     result, _ = _penning_ranges(excitation, ie, collision=1e308)
     assert result.verdict == "unknown"
     assert "not finite" in result.message
@@ -598,7 +742,11 @@ def test_affinity_parent_selection_respects_the_actual_phase_and_structure(phase
                 StateRecord(
                     "wrong",
                     wrong_parent,
-                    properties={"electron_affinity_eV": Property(1.0, "eV", tier="reviewed")},
+                    properties={
+                        "electron_affinity_eV": Property(
+                            1.0, "eV", tier="reviewed", review_scope=("electron_affinity_eV",)
+                        )
+                    },
                 ),
             ),
         )
@@ -621,7 +769,11 @@ def test_parent_affinity_does_not_exclude_attachment_into_an_excited_anion() -> 
                     parent,
                     properties={
                         "electron_affinity_eV": Property(
-                            -1.0, "eV", qualifier="unbound", tier="reviewed"
+                            -1.0,
+                            "eV",
+                            qualifier="unbound",
+                            tier="reviewed",
+                            review_scope=("electron_affinity_eV",),
                         )
                     },
                 ),
@@ -639,15 +791,32 @@ def test_parent_affinity_does_not_exclude_attachment_into_an_excited_anion() -> 
         0,
     )
     assert assess_consistency(reaction, candidates).verdict == "pass"
+    reaction_balance = checked_balance(reaction, candidates.states)
+    _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     verdict, _ = assess_thermochemistry(
-        reaction, candidates, evidence, ReactionEvidence(), Conditions()
+        reaction,
+        candidates,
+        evidence,
+        ReactionEvidence(),
+        Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert verdict.verdict == "unknown"
 
 
 @pytest.mark.parametrize("value", [0.1, 27.62967])
 def test_energy_source_centers_are_invariant_under_unit_conversion_roundoff(value: float) -> None:
-    ev = Property(value, "eV", source="eV source", tier="reviewed")
+    ev = Property(
+        value,
+        "eV",
+        source="eV source",
+        tier="reviewed",
+        review_scope=(
+            "electron_affinity_eV",
+            "ionization_energy_eV",
+        ),
+    )
     joule = replace(ev, value=value * JOULE_PER_EV, unit="J", source="joule source")
     first, second = _affinity_inference(ev, joule), _affinity_inference(joule, ev)
     assert first == second
@@ -659,7 +828,15 @@ def test_energy_source_centers_are_invariant_under_unit_conversion_roundoff(valu
 
 
 def test_roundoff_matching_does_not_merge_different_same_unit_declarations() -> None:
-    original = Property(0.1, "eV", tier="reviewed")
+    original = Property(
+        0.1,
+        "eV",
+        tier="reviewed",
+        review_scope=(
+            "electron_affinity_eV",
+            "ionization_energy_eV",
+        ),
+    )
     different = replace(original, value=0.1 + 1e-14)
     assert _affinity_inference(original, different)[0].verdict == "unknown"
     result, values = _ionization(1.0, original, different)

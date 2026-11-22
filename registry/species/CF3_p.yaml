@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: CF3+
-display_name: CF3+
 composition:
   C: 1
   F: 3
@@ -12,88 +11,221 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 69.0053514
-    unit: amu
-    source: CF3 mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: null
-    unit: D
-    source: null
-  enthalpy_formation_eV:
-    value: 4.17589126605252
-    unit: eV
-    source: derived from CF3 ΔfH° and IE=9.05 eV
-    quality: estimated
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: estimated
   notes:
   - CF3+ is a major positive ion in CF4-containing discharges and Ar+ + CF4 chemistry.
-thermo:
-  high:
-  - 7.0225406
-  - 0.0032441271
-  - -1.3864875e-06
-  - 2.6323637e-10
-  - -1.8464402e-14
-  - 48022.318
-  - -11.2065339
-  low:
-  - 2.2605576
-  - 0.015422323
-  - -9.8956674e-06
-  - -7.8345046e-10
-  - 2.1211892e-12
-  - 49365.338
-  - 13.5784551
-  source: cantera bundled thermodynamic data, listed as CF3+ in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
 records:
-- record_id: ATcT_1.228:18851-76-8*0
-  species: CF3+
+- evidence_tier: estimated
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
-  source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 18851-76-8*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=310
-  status: imported
-  tier: imported
   properties:
     enthalpy_formation_eV:
-      value: 409.85
-      unit: kJ/mol
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 0.0
-        basis: standard_elements
-      method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
+      method: unknown
+      provenance:
+        citation: derived from CF3 ΔfH° and IE=9.05 eV
       review_scope:
       - enthalpy_formation_eV
+      source: derived from CF3 ΔfH° and IE=9.05 eV
+      source_declaration:
+        quality: estimated
+        source: derived from CF3 ΔfH° and IE=9.05 eV
+        unit: eV
+        value: 4.17589126605252
+      status: imported
+      unit: eV
+      value: 4.17589126605252
+      evidence_tier: estimated
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:CF3+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:CF3+
+      source_declaration: registry:CF3+
+      status: estimated
+      unit: eV
+      value: 0.0
+      evidence_tier: estimated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: CF3 mass minus electron mass
+      review_scope:
+      - mass_amu
+      source: CF3 mass minus electron mass
+      source_declaration:
+        source: CF3 mass minus electron mass
+        unit: amu
+        value: 69.0053514
+      status: imported
+      unit: amu
+      value: 69.0053514
+      evidence_tier: imported
+  provenance:
+    source_id: registry:CF3+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:CF3+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: CF3+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: estimated
+  thermo:
+    high:
+    - 7.0225406
+    - 0.0032441271
+    - -1.3864875e-06
+    - 2.6323637e-10
+    - -1.8464402e-14
+    - 48022.318
+    - -11.2065339
+    low:
+    - 2.2605576
+    - 0.015422323
+    - -9.8956674e-06
+    - -7.8345046e-10
+    - 2.1211892e-12
+    - 49365.338
+    - 13.5784551
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as CF3+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as CF3+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 7.0225406
+      - 0.0032441271
+      - -1.3864875e-06
+      - 2.6323637e-10
+      - -1.8464402e-14
+      - 48022.318
+      - -11.2065339
+      low:
+      - 2.2605576
+      - 0.015422323
+      - -9.8956674e-06
+      - -7.8345046e-10
+      - 2.1211892e-12
+      - 49365.338
+      - 13.5784551
+      source: cantera bundled thermodynamic data, listed as CF3+ in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:6f1120514e1941e4eedb
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
+      method: evaluated
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 18851-76-8*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=310
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
         atct_formula: '[CF3]+ (g)'
         published_uncertainty:
           absolute: 0.41
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 18851-76-8*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=310
+      status: reviewed
+      unit: kJ/mol
+      value: 409.85
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 18851-76-8*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=310
+  record_id: ATcT_1.228:18851-76-8*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 18851-76-8*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=310
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: '[CF3]+ (g)'
+          published_uncertainty:
+            absolute: 0.41
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 409.85
+    record_id: ATcT_1.228:18851-76-8*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 18851-76-8*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=310
+    species: CF3+
+    status: imported
+    tier: imported
+  species: CF3+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

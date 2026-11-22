@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from reactgen.model import reaction_scope_processes
 from reactgen.pathway import (
     LATER_PRODUCER_CONTEXT,
     MINIMUM_DEPTH_ALTERNATIVE,
@@ -25,7 +26,9 @@ from reactgen.presentation import (
     missing_collision_state_notes,
     numerical_records,
     reaction_equation,
+    reaction_observable_rows,
     saved_requirement_summary,
+    screening_scope_lines,
 )
 from reactgen.reaction_tables import energy_values
 from reactgen.records import calculation_record_reference
@@ -35,17 +38,19 @@ def network_explorer_html(
     *,
     case_name: str,
     document: dict,
+    reactions: list[dict],
     state_names: dict[str, str],
     state_meanings: dict[str, str],
     views: list[dict],
     pathways: dict,
     exploration_status: str,
+    selection: str = "",
     target: str | None = None,
     mode: str = "conditioned",
     selected: ProducerPathway | None = None,
     skipped_requested_expansions: dict[str, dict] | None = None,
 ) -> str:
-    """Return an offline HTML explorer containing every reaction exactly once."""
+    """Return an offline HTML explorer containing each selected reaction once."""
 
     records = calculation_record_index(document)
     used_records: dict[str, dict[str, dict]] = {}
@@ -55,15 +60,24 @@ def network_explorer_html(
         "missing_collision_states": missing_collision_state_notes(document),
         "exploration_status": exploration_status,
         "exploration_complete": document["metadata"]["generation"].get("complete"),
+        "analysis_options": screening_scope_lines(document["input"]),
+        "reaction_selection": selection,
         "states": [
             _state_payload(state, state_names, state_meanings, records, used_records)
             for state in document["states"]
         ],
         "reactions": [
-            _reaction_payload(
-                reaction, state_names, records, used_records, energy_values(document, reaction)
-            )
-            for reaction in document["reactions"]
+            _reaction_payload(reaction, state_names, records, used_records, energy_values(reaction))
+            | {
+                "quantity_policies": [
+                    {"request": value["request"], "selection_policy": value["selection_policy"]}
+                    for value in document["quantity_results"].values()
+                    if value["target"] == reaction["id"]
+                    and value["quantity"]
+                    in {"rate_coefficient", "cross_section", "sticking_coefficient"}
+                ]
+            }
+            for reaction in reactions
         ],
         "calculation_sources": used_records,
         "views": views,
@@ -82,7 +96,7 @@ def network_explorer_html(
         if selected
         else None,
         "pathways": pathways,
-        "pathway_context": pathway_context(document["reactions"]),
+        "pathway_context": pathway_context(reactions),
         "pathway_minimum_producers": {
             key: minimum_pathway_producers(pathways[key])
             for key in ("candidate", "conditioned", "checked")
@@ -139,12 +153,18 @@ def _reaction_payload(
             record_ref = term.get("record_ref") or calculation_record_reference(record)
             used_records.setdefault(term["target"], {})[record_ref] = record
             uses.append(use | {"record_id": record_id, "record_ref": record_ref})
+    classification = reaction.get("transformation", {}).get("process_classification")
     return {
         "id": reaction["id"],
         "equation": reaction_equation(reaction, state_names),
-        "reaction_type": reaction["reaction_type"],
+        "reaction_type": classification or reaction["reaction_type"],
         "family": reaction["family"],
         "process": reaction["process"],
+        "process_scope": sorted(
+            reaction_scope_processes(
+                reaction["process"], classification, reaction.get("transformation")
+            )
+        ),
         "origin": reaction["origin"],
         "generation_rule": reaction["generation_rule"],
         "depth": reaction["depth"],
@@ -162,14 +182,17 @@ def _reaction_payload(
         "surface": reaction.get("surface"),
         "stabilization": reaction.get("stabilization"),
         "assessments": reaction["assessments"],
-        "thermochemistry": reaction.get("thermochemistry", {}),
+        "level_resolution": reaction.get("level_resolution", []),
         "collision_energy": collision_energy,
         "thermochemical_calculations": reaction.get("thermochemical_calculations", {}),
+        "reaction_quantities": list(reaction_observable_rows(reaction)),
         "calculation_uses": uses,
         "data_use": reaction.get("data_use", {}),
         "evidence": reaction.get("evidence", {}),
         "numerical_records": numerical_records(reaction),
-        "numerical_requirements": saved_requirement_summary(reaction.get("data_use", {})),
+        "numerical_requirements": saved_requirement_summary(
+            reaction.get("data_use", {"requirements": []})
+        ),
     }
 
 
@@ -220,7 +243,7 @@ main.pathway-mode{grid-template-columns:minmax(0,1fr)}main.pathway-mode .browser
 </style>
 </head>
 <body>
-<header><h1 id="title">Reaction-network explorer</h1><p>Find a reaction, inspect its saved judgments, or trace a path to a state.</p><p><strong id="exploration-status"></strong></p><details><summary>Analysis scope</summary><p id="scope-note"></p></details><div class="counts"><span class="count" id="state-count"></span><span class="count" id="reaction-count"></span><button class="count" id="state-filter" type="button" hidden></button></div></header>
+<header><h1 id="title">Reaction-network explorer</h1><p>Find a reaction, inspect its saved judgments, or trace a path to a state.</p><p><strong id="exploration-status"></strong></p><p id="reaction-selection" hidden></p><details><summary>Analysis scope</summary><p id="scope-note"></p><div id="analysis-options"></div></details><div class="counts"><span class="count" id="state-count"></span><span class="count" id="reaction-count"></span><button class="count" id="state-filter" type="button" hidden></button></div></header>
 <section class="controls" id="list-controls">
 <label>Assessment layer to display<select id="view"></select></label>
 <label>Reaction, state, type, or ID<input id="search" type="search" placeholder="e.g. SF6, charge exchange, rxn_..."></label>
@@ -322,20 +345,23 @@ function populateControls(){
   el('state-count').textContent=`${data.states.length.toLocaleString()} states`;
   el('reaction-count').textContent=`${data.reactions.length.toLocaleString()} saved candidates`;
   el('exploration-status').textContent=data.exploration_status;
+  el('reaction-selection').hidden=!data.reaction_selection;
+  el('reaction-selection').textContent=data.reaction_selection;
   el('scope-note').textContent=data.scope_note;
+  el('analysis-options').innerHTML=data.analysis_options.map(line=>`<p>${esc(line)}</p>`).join('');
   if(data.pathways.checked)el('pathway-scope').add(new Option('Checked candidate pathway','checked'));
   el('pathway-scope').value=data.pathway_default_mode;
   for(const view of data.views)el('view').add(new Option(view.label,view.id));
   el('view').value=data.views[0].id;
   for(const family of [...new Set(data.reactions.map(r=>r.family))].sort())el('family').add(new Option(family,family));
-  for(const process of [...new Set(data.reactions.map(r=>r.process))].sort())el('process').add(new Option(process.replaceAll('_',' '),process));
+  for(const process of [...new Set(data.reactions.flatMap(r=>r.process_scope))].sort())el('process').add(new Option(process.replaceAll('_',' '),process));
   const inputs=new Map(data.reactions.filter(r=>r.collision_energy.collision_input).map(r=>[collisionKey(r.collision_energy),collisionText(r.collision_energy)]));
   for(const [key,label] of [...inputs].sort(([a],[b])=>a.localeCompare(b)))el('collision-input').add(new Option(label,key));
   for(const depth of [...new Set(data.reactions.map(r=>r.depth))].sort((a,b)=>a-b))el('depth').add(new Option(depth,depth));
 }
 function searchable(reaction){
   const stateText=[...reaction.reactants,...reaction.products].map(t=>`${t.species} ${stateById.get(t.species)?.name??''}`).join(' ');
-  return `${reaction.id} ${reaction.equation} ${reaction.reaction_type} ${reaction.family} ${reaction.process} ${stateText} ${[...reaction.reactants,...reaction.products].map(t=>stateById.get(t.species)?.meaning??'').join(' ')}`.toLowerCase();
+  return `${reaction.id} ${reaction.equation} ${reaction.reaction_type} ${reaction.family} ${reaction.process_scope.join(' ')} ${stateText} ${[...reaction.reactants,...reaction.products].map(t=>stateById.get(t.species)?.meaning??'').join(' ')}`.toLowerCase();
 }
 function applyFilters(preserveReaction=false){
   const view=currentView();const query=el('search').value.trim().toLowerCase();
@@ -344,7 +370,7 @@ function applyFilters(preserveReaction=false){
   const equationPass=r=>['conservation','consistency'].every(key=>r.assessments[key]?.verdict==='pass');
   const match=(id,value)=>!el(id).value||el(id).value===value;
   filtered=data.reactions.filter(r=>includesFocusedState(r)&&(!query||searchable(r).includes(query))
-    &&match('family',r.family)&&match('process',r.process)&&match('collision-input',collisionKey(r.collision_energy))
+    &&match('family',r.family)&&(!el('process').value||r.process_scope.includes(el('process').value))&&match('collision-input',collisionKey(r.collision_energy))
     &&match('verdict',verdictFor(r))&&match('depth',String(r.depth))&&(!el('equation-pass').checked||equationPass(r)));
   const state=stateById.get(focusedStateId);el('state-filter').hidden=!state;el('state-filter').textContent=state?`Connected state: ${state.name} (clear)`:'';
   const index=filtered.findIndex(r=>r.id===selectedId);
@@ -423,7 +449,16 @@ function reactionSvg(r){
 }
 function edge(x1,y1,x2,y2,color,dash,marker){return `<path d="M${x1} ${y1} C${(x1+x2)/2} ${y1},${(x1+x2)/2} ${y2},${x2} ${y2}" fill="none" stroke="#fff" stroke-width="5"/><path d="M${x1} ${y1} C${(x1+x2)/2} ${y1},${(x1+x2)/2} ${y2},${x2} ${y2}" fill="none" stroke="${color}" stroke-width="1.8"${dash?` stroke-dasharray="${dash}"`:''} marker-end="url(#${marker})"/>`}
 function stateNode(p){const state=p.term.state;const clickable=state?` data-state-id="${esc(p.term.id)}" style="cursor:pointer"`:'';const subtitle=state?`${state.excitation} · ${state.resolution} · q=${state.charge>=0?'+':''}${state.charge}`:'Third body',title=state?`<title>${esc(`${state.name}: ${stateDescription(state)}`)}</title>`:'';return `<g${clickable}>${title}<rect x="${p.x}" y="${p.y}" width="250" height="54" rx="7" fill="${nodeFill(state)}" stroke="#27313a" stroke-width="1.3"/><text x="${p.x+125}" y="${p.y+23}" text-anchor="middle" font-size="13" font-weight="650" fill="#1f2933">${esc(p.term.label)}</text><text x="${p.x+125}" y="${p.y+41}" text-anchor="middle" font-size="10" fill="#64717d">${esc(subtitle)}</text></g>`}
-function renderFacts(r){const values=[['Reaction ID',r.id],['Family',r.family],['Process',r.process],['Generation depth',r.depth],['Origin',r.origin],['Generation rule',r.generation_rule],['Third body',r.third_body??'—'],['Surface',r.surface??'—'],['Stabilization',r.stabilization??'—']];el('facts').innerHTML=values.map(([k,v])=>`<div class="fact"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');}
+function renderFacts(r){
+  const values=[['Reaction ID',r.id],['Family',r.family],['Process',r.process],['Generation depth',r.depth],['Origin',r.origin],['Generation rule',r.generation_rule],['Third body',r.third_body??'—'],['Surface',r.surface??'—'],['Stabilization',r.stabilization??'—']];
+  for(const item of r.level_resolution??[]){
+    const reason=item.reason.replaceAll('_',' ');
+    const coverage=item.represented_combinations==null?'':` · ${item.represented_combinations} / ${item.required_combinations??'total unverified'}`;
+    const unverified=item.unverified_role_reaction_ids?.length??0;
+    values.push(['Level coverage',reason+coverage+(unverified?` · ${unverified} unverified role matches`:'')]);
+  }
+  el('facts').innerHTML=values.map(([k,v])=>`<div class="fact"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
+}
 function savedDetails(title,value){return `<details><summary>${esc(title)}</summary><pre>${esc(JSON.stringify(value,null,2))}</pre></details>`}
 function workLabel(value){return ({user_inputs:'Accepted physical input',source_information:'Source declaration',source_review:'Source review',source_selection:'Source selection',identity:'Target identification',external_models:'External model',transforms:'Unperformed conversion',unsupported_inputs:'Unsupported input'})[value]??String(value).replaceAll('_',' ')}
 function outcomeLabel(value){return ({satisfied:'Satisfied named proposition',not_satisfied:'Rejected named proposition',data_missing:'Source data missing',input_missing:'Physical input missing',review_required:'Source review required',selection_required:'Source selection required',identity_unresolved:'Target identity unresolved',model_unsupported:'Required model not implemented',interface_unsupported:'Required input interface not implemented',unresolved:'Unresolved',available:'Quantity available for the named use',computed:'Quantity computed',excluded:'Numerical record excluded',out_of_range:'Outside declared range',conflicting_data:'Conflicting scientific declarations',not_applicable:'Not applicable'})[value]??value}
@@ -452,19 +487,36 @@ function renderAssessments(reaction){
 }
 function renderNumericalUse(r){
   const use=r.data_use,selected=r.numerical_records.filter(record=>record.id===use.dataset_id);
-  if(!use.status){el('numerical-use').innerHTML='<h3>Numerical use</h3><p>No numerical-use result recorded.</p>';return}
+  if(!use.status){el('numerical-use').innerHTML='<h3>Numerical use</h3><p>Numerical-use assessment was not run.</p>';return}
   const rows=[['Saved use',use.status],['Quantity',use.kind??'not selected'],['Value',use.value===null||use.value===undefined?'not evaluated':`${use.value} ${use.unit??''}`],['Supplied conditions',data.conditions_text],['Use and selection reason',use.reason??'not recorded']];
   if(use.estimated)rows.push(['Qualification','estimated']);
-  el('numerical-use').innerHTML=`<h3>Numerical use under supplied conditions</h3>${outcomeMarkup(use)}${factsList(rows)}${selected.map(record=>factsList([['Selected representation',record.form??'not recorded'],['Applicability',record.validity?JSON.stringify(record.validity):'not recorded'],['Uncertainty declaration',record.uncertainty?JSON.stringify(record.uncertainty):'not recorded']])).join('')}<ul>${Object.entries(r.numerical_requirements).filter(([,values])=>values.length).map(([responsibility,values])=>`<li><strong>${esc(workLabel(responsibility))}</strong>: ${esc(values.join(', '))}</li>`).join('')}</ul>${use.disagreements?.length?`<p>Saved disagreement records: ${esc(use.disagreements.join(', '))}</p>`:''}${savedDetails('Saved selection request',use.selection??{})}${savedDetails('Every numerical record assessment',use.datasets??[])}`;
+  el('numerical-use').innerHTML=`<h3>Numerical use under supplied conditions</h3>${outcomeMarkup(use)}${factsList(rows)}${selected.map(record=>factsList([['Selected representation',record.form??'not recorded'],['Applicability',record.validity?JSON.stringify(record.validity):'not recorded'],['Uncertainty declaration',record.uncertainty?JSON.stringify(record.uncertainty):'not recorded']])).join('')}<ul>${Object.entries(r.numerical_requirements).filter(([,values])=>values.length).map(([responsibility,values])=>`<li><strong>${esc(workLabel(responsibility))}</strong>: ${esc(values.join(', '))}</li>`).join('')}</ul>${use.disagreements?.length?`<p>Saved disagreement records: ${esc(use.disagreements.join(', '))}</p>`:''}${savedDetails('Saved quantity source requests',r.quantity_policies)}${savedDetails('Every numerical record assessment',use.datasets??[])}`;
 }
 function factsList(rows){return `<dl>${rows.map(([label,value])=>`<dt>${esc(label)}</dt><dd>${esc(value!==null&&typeof value==='object'?JSON.stringify(value):value)}</dd>`).join('')}</dl>`}
 function renderEnergyValues(r){
   const c=r.collision_energy,collision=collisionText(c);
-  const budget=[['Applied collision input',collision],['COM energy',c.relative_collision_energy_eV],['Endpoint state difference',c.state_energy_difference_eV],['COM residual',c.collision_energy_margin_eV]].filter(([,value])=>value!==null&&value!=='').map(([label,value])=>[label,typeof value==='number'?`${value} eV`:value]);
+  const budget=[['Applied collision input',collision],['COM energy',c.relative_collision_energy_eV],['Endpoint state difference',c.state_energy_difference_eV],['Group endpoint lower bound',c.state_energy_difference_lower_eV],['Group endpoint upper bound',c.state_energy_difference_upper_eV],['COM residual',c.collision_energy_margin_eV]].filter(([,value])=>value!=null&&value!=='').map(([label,value])=>[label,typeof value==='number'?`${value} eV`:value]);
   const labels={delta_h_eV:'Formation enthalpy difference ΔH / eV',delta_h_reference_temperature_K:'ΔH reference temperature / K',delta_h_standard_pressure_Pa:'ΔH standard pressure / Pa',delta_g_eV:'Gibbs energy difference ΔG / eV',state_energy_difference_eV:'Endpoint state difference / eV',collision_energy_margin_eV:'COM residual / eV',delta_e_eV:'Declared internal energy difference / eV'};
-  const thermal=Object.entries(r.thermochemistry).filter(([key])=>!['threshold_eV','state_energy_difference_eV','relative_collision_energy_eV','collision_energy_margin_eV'].includes(key));
   const calculations=Object.entries(r.thermochemical_calculations??{}).map(([quantity,result])=>`<section><h4>${esc(labels[quantity]??quantity)} · ${esc(result.status)}</h4>${outcomeMarkup(result)}<p>${esc(result.reason)}</p>${result.value!==null?factsList([['Value',`${result.value} ${result.unit}`]]):''}${savedDetails('Calculation conditions and prerequisites',result)}</section>`).join('');
-  el('energy-values').innerHTML=`<h3>Collision energy necessary condition</h3>${budget.length?factsList(budget):'<p>No collision budget quantities recorded.</p>'}${thermal.length?`<h3>Other saved energy quantities</h3>${factsList(thermal.map(([key,value])=>[labels[key]??key,value]))}`:''}${calculations}`;
+  el('energy-values').innerHTML=`<h3>Collision energy necessary condition</h3>${budget.length?factsList(budget):'<p>No collision budget quantities recorded.</p>'}${calculations}${renderReactionQuantities(r.reaction_quantities)}`;
+}
+function renderReactionQuantities(quantities){
+  if(!quantities?.length)return '';
+  const labels={
+    delta_h_standard_eV:'Standard reaction enthalpy ΔH°',
+    delta_g_standard_eV:'Standard reaction Gibbs energy ΔG°',
+    electronic_barrier_eV:'Electronic barrier from separated reactants',
+    zero_point_corrected_barrier_eV:'0 K barrier from separated reactants, with zero-point correction'
+  };
+  const sections=quantities.map(q=>{
+    const fields=[['Value',`${q.value} ${q.unit}`],['Quantity tier',q.tier],['Quantity status',q.status]];
+    if(q.qualifier)fields.push(['Qualifier',q.qualifier]);
+    if(q.temperature_K!=null)fields.push(['Temperature',`${q.temperature_K} K`],['Standard pressure',`${q.standard_pressure_Pa} Pa`]);
+    if(q.path_id)fields.push(['Path',q.path_id],['Direction in the source calculation',q.direction]);
+    if(q.source)fields.push(['Source',q.source]);
+    return `<section><h4>${esc(labels[q.quantity]??q.quantity)}</h4>${factsList(fields)}${savedDetails('Record reference', {record_id:q.record_id,record_ref:q.record_ref,record_status:q.record_status})}</section>`;
+  });
+  return `<h3>Saved thermal and path-specific quantities</h3>${sections.join('')}`;
 }
 function renderParticipantAssertions(r){
   const ids=[...new Set([...r.reactants,...r.products].map(term=>term.species))];
@@ -481,8 +533,7 @@ function renderSources(r){
     }
     calculationSources.get(key).uses.push(input);
   }
-  const threshold=r.thermochemistry.threshold_eV;
-  el('sources').innerHTML=`<h3>Sources and adopted numerical record</h3>${threshold==null?'':factsList([['Source-declared threshold',`${threshold} eV`]])}${selected.length?selected.map(record=>`<p>${esc(record.source?.citation??record.provenance?.citation??record.id)}</p>${savedDetails('Selected scientific record, conditions, derivation and provenance',record)}`).join(''):'<p>No numerical record selected in the saved result.</p>'}${[...calculationSources.values()].map(entry=>savedDetails(`Calculation input: ${entry.record_id}`,entry)).join('')}${savedDetails('All saved channel evidence, offered records and source declarations',r.evidence)}`;
+  el('sources').innerHTML=`<h3>Sources and adopted numerical record</h3>${selected.length?selected.map(record=>`<p>${esc(record.source?.citation??record.provenance?.citation??record.id)}</p>${savedDetails('Selected scientific record, conditions, derivation and provenance',record)}`).join(''):'<p>No numerical record selected in the saved result.</p>'}${[...calculationSources.values()].map(entry=>savedDetails(`Calculation input: ${entry.record_id}`,entry)).join('')}${savedDetails('All saved channel evidence, offered records and source declarations',r.evidence)}`;
 }
 function netStoichiometry(reaction,stateId){return reaction.net_stoichiometry[stateId]??0}
 function computePathwayReachability(){

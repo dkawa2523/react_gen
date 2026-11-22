@@ -7,21 +7,39 @@ import pytest
 
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.case import Case, Limits
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate, snapshot_reaction
 from reactgen.pipeline import analyze
+from reactgen.quantities import resolve
 from reactgen.records import reaction_record_payload, scientific_reaction_content
 
 
 def declaration(**changes) -> dict:
+    scopes = changes.pop("review_scope", ["channel_assertion", "threshold_eV", "delta_e_eV"])
     return {
         "record_id": "native-channel-4",
         "reaction": "e + Ar -> e + e + Ar+",
         "type": "ionization",
         "status": "reviewed",
         "method": "measured",
-        "review_scope": ["channel_assertion", "threshold_eV", "delta_e_eV"],
-        "threshold_eV": 16.0,
-        "deltaE_products_minus_reactants_eV": 15.0,
+        "review_scope": scopes,
+        "energy_properties": {
+            "threshold_eV": {
+                "value": 16.0,
+                "unit": "eV",
+                "tier": "reviewed",
+                "review_scope": ["threshold_eV"] if "threshold_eV" in scopes else [],
+                "definition": "channel_threshold",
+            },
+            "delta_e_eV": {
+                "value": 15.0,
+                "unit": "eV",
+                "tier": "reviewed",
+                "review_scope": ["delta_e_eV"] if "delta_e_eV" in scopes else [],
+                "definition": "products_minus_reactants",
+                "formation_reference": {"temperature_K": 0},
+            },
+        },
         "source": {"provider": "laboratory", "collection": "channels", "release": "1"},
         **changes,
     }
@@ -48,7 +66,10 @@ def selected(analysis):
 )
 def test_claim_and_energy_have_the_same_judgment_after_portable_roundtrip(tmp_path, scope):
     entry = declaration(review_scope=scope)
-    source = write(tmp_path / "snapshot.yaml", {"records": [entry]})
+    source = write(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "reaction_record", "records": [entry]},
+    )
     direct_catalog = EvidenceCatalog.load_paths((source,))
     record = direct_catalog.reaction_records[0]
     target = reaction_record_candidate(record)
@@ -70,14 +91,33 @@ def test_claim_and_energy_have_the_same_judgment_after_portable_roundtrip(tmp_pa
         staged.evaluation.reaction_assessments[reaction.id]["reaction_evidence"]
         == (direct.evaluation.reaction_assessments[reaction.id]["reaction_evidence"])
     )
-    assert staged.evaluation.thermochemistry.get(reaction.id, {}) == (
-        direct.evaluation.thermochemistry.get(reaction.id, {})
-    )
+    for quantity in ("threshold_eV", "state_energy_difference_eV"):
+        direct_quantity = resolve(
+            DataRequest(reaction.id, quantity),
+            candidates=direct.candidates,
+            evaluation=direct.evaluation,
+            catalog=direct_catalog,
+            conditions=case.conditions,
+        )
+        staged_quantity = resolve(
+            DataRequest(reaction.id, quantity),
+            candidates=staged.candidates,
+            evaluation=staged.evaluation,
+            catalog=staged_catalog,
+            conditions=case.conditions,
+        )
+        assert staged_quantity == direct_quantity
 
 
 def test_channel_records_preserve_independent_sources_and_same_id_disagreements(tmp_path):
     first = snapshot_reaction(declaration(), datasets=())
-    changed = snapshot_reaction(declaration(threshold_eV=17.0), datasets=())
+    changed = snapshot_reaction(
+        declaration(
+            energy_properties=declaration()["energy_properties"]
+            | {"threshold_eV": declaration()["energy_properties"]["threshold_eV"] | {"value": 17.0}}
+        ),
+        datasets=(),
+    )
     other = snapshot_reaction(
         declaration(source={"provider": "other", "collection": "channels", "release": "1"}),
         datasets=(),
@@ -142,7 +182,7 @@ def test_overlay_rejects_a_declaration_for_a_different_target(tmp_path, changes)
 def test_numeric_only_review_does_not_become_channel_review_when_saved():
     record = snapshot_reaction(
         declaration(
-            review_scope=[],
+            review_scope=["rate_coefficient"],
             form="constant",
             parameters={"value": 1e-15},
             unit="m3/s",
@@ -185,13 +225,16 @@ def test_asset_quantity_and_claim_are_idempotent_in_a_relocated_overlay(tmp_path
         reaction="e + Ar -> e + Ar",
         type="elastic",
         kind="cross_section",
-        representation="table",
+        form="table",
         asset="assets/curve.csv",
         unit="m2",
         observable="momentum_transfer",
         review_scope=["cross_section"],
     )
-    source = write(assets.parent / "snapshot.yaml", {"records": [entry]})
+    source = write(
+        assets.parent / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "reaction_record", "records": [entry]},
+    )
     bundle = tmp_path / "bundle"
     export.write(
         bundle,
@@ -230,7 +273,14 @@ def test_snapshot_ingest_adopt_share_channel_claims_and_energy_qualification(tmp
             ],
         },
     )
-    source = write(tmp_path / "snapshot.yaml", {"records": [declaration(review_scope=scope)]})
+    source = write(
+        tmp_path / "snapshot.yaml",
+        {
+            "snapshot_version": 1,
+            "kind": "reaction_record",
+            "records": [declaration(review_scope=scope)],
+        },
+    )
     case = Case("same reaction claims", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
     direct_catalog = EvidenceCatalog.load_paths((root, source))
     direct = analyze(case, direct_catalog)
@@ -238,7 +288,8 @@ def test_snapshot_ingest_adopt_share_channel_claims_and_energy_qualification(tmp
     export.write(bundle, direct)
     overlay = tmp_path / "overlay.yaml"
     assert ingest.ingest(source, bundle, overlay).accepted == 1
-    staged = analyze(case, EvidenceCatalog.load_paths((root, overlay)))
+    staged_catalog = EvidenceCatalog.load_paths((root, overlay))
+    staged = analyze(case, staged_catalog)
     assert adopt.adopt(overlay, root).values == 1
     adopted_catalog = EvidenceCatalog.load(root)
     adopted = analyze(case, adopted_catalog)
@@ -253,12 +304,25 @@ def test_snapshot_ingest_adopt_share_channel_claims_and_energy_qualification(tmp
     assert saved_record.provenance == original_record.provenance
     assert saved_record.review_scope == original_record.review_scope
     assert saved_record.method == original_record.method
-    for analysis in (staged, adopted):
+    for analysis, catalog in ((staged, staged_catalog), (adopted, adopted_catalog)):
         assert analysis.evaluation.reaction_assessments[reaction.id][
             "reaction_evidence"
         ].verdict == (
             direct.evaluation.reaction_assessments[reaction.id]["reaction_evidence"].verdict
         )
-        assert analysis.evaluation.thermochemistry.get(reaction.id, {}) == (
-            direct.evaluation.thermochemistry.get(reaction.id, {})
-        )
+        for quantity in ("threshold_eV", "state_energy_difference_eV"):
+            original_quantity = resolve(
+                DataRequest(reaction.id, quantity),
+                candidates=direct.candidates,
+                evaluation=direct.evaluation,
+                catalog=direct_catalog,
+                conditions=case.conditions,
+            )
+            saved_quantity = resolve(
+                DataRequest(reaction.id, quantity),
+                candidates=analysis.candidates,
+                evaluation=analysis.evaluation,
+                catalog=catalog,
+                conditions=case.conditions,
+            )
+            assert saved_quantity == original_quantity

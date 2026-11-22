@@ -1,10 +1,13 @@
 schema_version: 1
 id: SiH4_v4_1
-display_name: SiH4(v4=1)
 phase: gas
-composition: {Si: 1, H: 4}
+composition:
+  Si: 1
+  H: 4
 charge: 0
-classes: [neutral, molecule]
+classes:
+- neutral
+- molecule
 molecular_identity:
   smiles: '[SiH4]'
   source:
@@ -16,29 +19,85 @@ molecular_identity:
 state:
   kind: vibrational
   label: v4=1
-  term: X 1A1
+records:
+- evidence_tier: reviewed
   existence: confirmed
   existence_source: Gas-phase infrared lines identify the 28SiH4 v4 fundamental band.
-  status: reviewed
-  method: spectroscopy
-  review_scope: [state_existence]
-  source: &band_source
-    provider: literature
-    collection: Molecules
-    record_id: Kamel2025:Table5:28SiH4:v4
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: R. Kamel et al., Molecules 30, 1992 (2025), Table 5.
+        collection: Molecules
+        provider: literature
+        record_id: Kamel2025:Table5:28SiH4:v4
+        url: https://doi.org/10.3390/molecules30091992
+      related_state: SiH4@ground
+      review_scope:
+      - excitation_energy_eV
+      source: R. Kamel et al., Molecules 30, 1992 (2025), Table 5.
+      source_declaration:
+        scope: Order-zero band origin for the 28SiH4 (0001 F2) vibrational state relative
+          to v=0. The principal isotopologue represents nominal SiH4 in this vibrational
+          model. Rotational energies and other isotopologues have separate origins
+          and levels.
+        uncertainty_definition: One standard deviation from the fit to the infrared
+          line positions.
+      status: reviewed
+      uncertainty:
+        absolute: 0.00011
+      unit: cm^-1
+      value: 913.46833
+      evidence_tier: reviewed
+  provenance:
     citation: R. Kamel et al., Molecules 30, 1992 (2025), Table 5.
+    collection: Molecules
+    provider: literature
+    record_id: Kamel2025:Table5:28SiH4:v4
+    source_id: registry:SiH4_v4_1
     url: https://doi.org/10.3390/molecules30091992
-properties:
-  excitation_energy_eV:
-    value: 913.46833
-    unit: cm^-1
-    related_state: SiH4@ground
-    source: *band_source
+  review_scope:
+  - state_existence
+  source:
+    citation: R. Kamel et al., Molecules 30, 1992 (2025), Table 5.
+    collection: Molecules
+    provider: literature
+    record_id: Kamel2025:Table5:28SiH4:v4
+    source_id: registry:SiH4_v4_1
+    url: https://doi.org/10.3390/molecules30091992
+  source_declaration:
+    existence: confirmed
+    existence_source: Gas-phase infrared lines identify the 28SiH4 v4 fundamental
+      band.
+    kind: vibrational
+    label: v4=1
     method: spectroscopy
-    evidence_tier: reviewed
+    review_scope:
+    - state_existence
+    source:
+      citation: R. Kamel et al., Molecules 30, 1992 (2025), Table 5.
+      collection: Molecules
+      provider: literature
+      record_id: Kamel2025:Table5:28SiH4:v4
+      url: https://doi.org/10.3390/molecules30091992
     status: reviewed
-    review_scope: [excitation_energy_eV]
-    uncertainty: {absolute: 0.00011, unit: cm^-1}
-    source_declaration:
-      scope: Order-zero band origin for the 28SiH4 (0001 F2) vibrational state relative to v=0. The principal isotopologue represents nominal SiH4 in this vibrational model. Rotational energies and other isotopologues have separate origins and levels.
-      uncertainty_definition: One standard deviation from the fit to the infrared line positions.
+    term: X 1A1
+  species: SiH4@v4%3D1
+  state:
+    kind: resolved
+    label: v4=1
+    resolution: resolved
+  status: reviewed
+  term: X 1A1
+  record_id: source-state:cfc78be2027f61769160
+  molecular_identity:
+    smiles: '[SiH4]'
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Silane (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7803625
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7803625

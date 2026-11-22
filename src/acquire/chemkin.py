@@ -21,6 +21,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from acquire import download
+from acquire.results import Acquired
+from reactgen.data_requests import DataRequest
+
 WIDTH = 15  # each coefficient occupies fifteen columns
 ELEMENT_FIELD = slice(24, 44)
 TEMPERATURE_FIELD = slice(45, 73)
@@ -40,7 +44,12 @@ class Entry:
 
 
 def parse(path: str | Path) -> list[Entry]:
-    lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    return parse_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+
+
+def parse_text(text: str) -> list[Entry]:
+    """Convert the same captured bytes that the acquisition operation archives."""
+    lines = text.splitlines()
     blocks = _blocks(lines)
     return [entry for block in blocks if (entry := _entry(block)) is not None]
 
@@ -146,8 +155,7 @@ def records(entries: list[Entry], citation: str) -> list[dict]:
     return [
         {
             "species": entry.name,
-            "property": "thermo",
-            "value": {
+            "thermo": {
                 "low": list(entry.low),
                 "high": list(entry.high),
                 "t_min": entry.t_min,
@@ -159,3 +167,20 @@ def records(entries: list[Entry], citation: str) -> list[dict]:
         }
         for entry in entries
     ]
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    data = download.file_input("chemkin", inputs, out, requests)
+    if data.raw is None:
+        return data
+    raw = data.raw[0]
+    data.records = records(
+        parse_text(raw.decode("utf-8", errors="replace")),
+        inputs.get("citation", "CHEMKIN thermodynamic file; cite the original compilation"),
+    )
+    data.kind = "state_thermochemistry"
+    return data
+
+
+INPUT_FIELDS = frozenset(["catalog", "citation", "file", "source_id"])
+FILE_FIELDS = frozenset(["catalog", "file"])

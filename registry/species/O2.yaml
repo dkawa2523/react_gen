@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: O2
-display_name: O2
 molecular_identity:
   smiles: O=O
   source:
@@ -10,9 +9,6 @@ molecular_identity:
     record_id: C7782447
     citation: NIST Chemistry WebBook, SRD 69, Oxygen (molecular structure)
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447
-aliases:
-- oxygen
-- molecular oxygen
 composition:
   O: 2
 charge: 0
@@ -22,137 +18,425 @@ classes:
 state:
   kind: ground
   label: X3Sigma_g-
-  excitation_energy_eV: 0.0
-  existence: confirmed
-  existence_source: NIST Chemistry WebBook SRD 69, Huber and Herzberg diatomic compilation, observed X3Sigma_g-
-    electronic ground state of O2; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
-  status: reviewed
-  term: X3Sigma_g-
-properties:
-  excitation_energy_eV:
-    value: 0.0
-    unit: eV
-    source: Ground-state excitation zero reference for the NIST WebBook X3Sigma_g- electronic state; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
-    evidence_tier: reviewed
-    uncertainty:
-      absolute: 0.0
-      unit: eV
-  mass_amu:
-    value: 31.9988
-    unit: amu
-    source: NIST Chemistry WebBook SRD 69
-  polarizability_A3:
-    value: 1.562
-    unit: A3
-    source: NIST CCCBDB experimental polarizability list
-    quality: curated
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: homonuclear diatomic symmetry
-  collision_radius_A:
-    value: 1.73
-    unit: A
-    source: half of the 3.46 A literature kinetic diameter tabulated in NIST publication 928548
-    quality: estimated
-  enthalpy_formation_eV:
-    value: 0.0
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula verified against the
-      registry
-  ionization_energy_eV:
-    value: 12.0697
-    unit: eV
-    definition: adiabatic
-    related_state: O2+@ground
-    source:
-      provider: nist
-      collection: SRD69
-      record_id: C7782447:IE
-      citation: NIST Chemistry WebBook evaluated O2 ionization energy, Tonkyn et al. (1989)
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=864
-    method: evaluated
-    evidence_tier: reviewed
-    status: reviewed
-    review_scope: [ionization_energy_eV]
-    uncertainty: {absolute: 0.0002, unit: eV}
-    source_declaration:
-      original_study: https://doi.org/10.1016/0009-2614(89)85005-5
-      scope: Nominal ground-state O2 X3Sigma_g- to O2+ X2Pi_g, both v=0, using the evaluated adiabatic value.
-  electron_affinity_eV:
-    value: 0.448
-    unit: eV
-    source: NIST Chemistry WebBook SRD 69
-  entropy_J_mol_K:
-    value: 205.2
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula verified against the
-      registry
-  vibrational_quantum_eV:
-    value: 0.1853
-    unit: eV
-    source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500 K
-  well_depth_K:
-    source: chemicals package bundled molecular property tables, CAS 7782-44-7
-    unit: K
-    value: 119.66
 metadata:
-  status: curated
   notes:
   - Ground-state O2 record shared by every gas mixture.
-  - Collision radius is a transparent DNT preprocessing estimate, not a fundamental constant.
-  - NASA7 review checks the neutral gas-phase thermal O2 fit against the versioned Cantera file, not the
-    underlying experimental accuracy. It does not review individual scalar properties or state-specific
-    O2(a/b) fits.
-thermo:
-  high:
-  - 3.28253784
-  - 0.00148308754
-  - -7.57966669e-07
-  - 2.09470555e-10
-  - -2.16717794e-14
-  - -1088.45772
-  - 5.45323129
-  low:
-  - 3.78245636
-  - -0.00299673416
-  - 9.84730201e-06
-  - -9.68129509e-09
-  - 3.24372837e-12
-  - -1063.94356
-  - 3.65767573
-  source: 'Cantera 3.2.0 data/air.yaml, O2, NASA7 note TPIS89; https://github.com/Cantera/cantera/blob/v3.2.0/data/air.yaml;
-    reference-pressure default 1 atm: https://cantera.org/3.2/yaml/species.html'
-  t_max: 3500.0
-  t_mid: 1000.0
-  t_min: 200.0
-  phase: gas
-  standard_pressure_Pa: 101325.0
-  evidence_tier: reviewed
+  - Collision radius is a transparent DNT preprocessing estimate, not a fundamental
+    constant.
+  - NASA7 review checks the neutral gas-phase thermal O2 fit against the versioned
+    Cantera file, not the underlying experimental accuracy. It does not review individual
+    scalar properties or state-specific O2(a/b) fits.
 records:
-- record_id: NASA_TM4513_Cantera_3.2.0:O2
-  species: O2
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: NIST Chemistry WebBook SRD 69, Huber and Herzberg diatomic compilation,
+    observed X3Sigma_g- electronic ground state of O2; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
+  members: []
+  method: unknown
   phase: gas
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: O2
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, O2, TPIS89
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  status: imported
-  tier: imported
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: half of the 3.46 A literature kinetic diameter tabulated in NIST
+          publication 928548
+      review_scope:
+      - collision_radius_A
+      source: half of the 3.46 A literature kinetic diameter tabulated in NIST publication
+        928548
+      source_declaration:
+        quality: estimated
+        source: half of the 3.46 A literature kinetic diameter tabulated in NIST publication
+          928548
+        unit: A
+        value: 1.73
+      status: imported
+      unit: A
+      value: 1.73
+      evidence_tier: estimated
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: homonuclear diatomic symmetry
+      review_scope:
+      - dipole_moment_D
+      source: homonuclear diatomic symmetry
+      source_declaration:
+        source: homonuclear diatomic symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    electron_affinity_eV:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69
+      review_scope:
+      - electron_affinity_eV
+      source: NIST Chemistry WebBook SRD 69
+      source_declaration:
+        source: NIST Chemistry WebBook SRD 69
+        unit: eV
+        value: 0.448
+      status: imported
+      unit: eV
+      value: 0.448
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula
+          verified against the registry
+      review_scope:
+      - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula
+          verified against the registry
+        unit: eV
+        value: 0.0
+      status: imported
+      unit: eV
+      value: 0.0
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 7782-44-7, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 205.2
+      status: imported
+      unit: J/mol/K
+      value: 205.2
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: Ground-state excitation zero reference for the NIST WebBook X3Sigma_g-
+          electronic state; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
+      review_scope:
+      - excitation_energy_eV
+      source: Ground-state excitation zero reference for the NIST WebBook X3Sigma_g-
+        electronic state; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
+      source_declaration:
+        evidence_tier: reviewed
+        source: Ground-state excitation zero reference for the NIST WebBook X3Sigma_g-
+          electronic state; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
+        uncertainty:
+          absolute: 0.0
+          unit: eV
+        unit: eV
+        value: 0.0
+      status: imported
+      uncertainty:
+        absolute: 0.0
+      unit: eV
+      value: 0.0
+      evidence_tier: reviewed
+    ionization_energy_eV:
+      definition: adiabatic
+      method: evaluated
+      provenance:
+        citation: NIST Chemistry WebBook evaluated O2 ionization energy, Tonkyn et
+          al. (1989)
+        collection: SRD69
+        provider: nist
+        record_id: C7782447:IE
+        url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=864
+      related_state: O2+@ground
+      review_scope:
+      - ionization_energy_eV
+      source: NIST Chemistry WebBook evaluated O2 ionization energy, Tonkyn et al.
+        (1989)
+      source_declaration:
+        original_study: https://doi.org/10.1016/0009-2614(89)85005-5
+        scope: Nominal ground-state O2 X3Sigma_g- to O2+ X2Pi_g, both v=0, using the
+          evaluated adiabatic value.
+      status: reviewed
+      uncertainty:
+        absolute: 0.0002
+      unit: eV
+      value: 12.0697
+      evidence_tier: reviewed
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69
+      review_scope:
+      - mass_amu
+      source: NIST Chemistry WebBook SRD 69
+      source_declaration:
+        source: NIST Chemistry WebBook SRD 69
+        unit: amu
+        value: 31.9988
+      status: imported
+      unit: amu
+      value: 31.9988
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: NIST CCCBDB experimental polarizability list
+      review_scope:
+      - polarizability_A3
+      source: NIST CCCBDB experimental polarizability list
+      source_declaration:
+        quality: curated
+        source: NIST CCCBDB experimental polarizability list
+        unit: A3
+        value: 1.562
+      status: imported
+      unit: A3
+      value: 1.562
+      evidence_tier: curated
+    vibrational_quantum_eV:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - vibrational_quantum_eV
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1853
+      status: imported
+      unit: eV
+      value: 0.1853
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 7782-44-7
+      review_scope:
+      - well_depth_K
+      source: chemicals package bundled molecular property tables, CAS 7782-44-7
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 7782-44-7
+        unit: K
+        value: 119.66
+      status: imported
+      unit: K
+      value: 119.66
+      evidence_tier: imported
+  provenance:
+    source_id: registry:O2
+  review_scope:
+  - state_existence
+  - excitation_energy_eV
+  source:
+    source_id: registry:O2
   source_declaration:
+    excitation_energy_eV: 0.0
+    existence: confirmed
+    existence_source: NIST Chemistry WebBook SRD 69, Huber and Herzberg diatomic compilation,
+      observed X3Sigma_g- electronic ground state of O2; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
+    kind: ground
+    label: X3Sigma_g-
+    status: reviewed
+    term: X3Sigma_g-
+  species: O2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X3Sigma_g-
+  thermo:
+    high:
+    - 3.28253784
+    - 0.00148308754
+    - -7.57966669e-07
+    - 2.09470555e-10
+    - -2.16717794e-14
+    - -1088.45772
+    - 5.45323129
+    low:
+    - 3.78245636
+    - -0.00299673416
+    - 9.84730201e-06
+    - -9.68129509e-09
+    - 3.24372837e-12
+    - -1063.94356
+    - 3.65767573
+    method: unknown
+    phase: gas
+    provenance:
+      citation: 'Cantera 3.2.0 data/air.yaml, O2, NASA7 note TPIS89; https://github.com/Cantera/cantera/blob/v3.2.0/data/air.yaml;
+        reference-pressure default 1 atm: https://cantera.org/3.2/yaml/species.html'
+    review_scope:
+    - thermochemical_model
+    source: 'Cantera 3.2.0 data/air.yaml, O2, NASA7 note TPIS89; https://github.com/Cantera/cantera/blob/v3.2.0/data/air.yaml;
+      reference-pressure default 1 atm: https://cantera.org/3.2/yaml/species.html'
+    source_declaration:
+      evidence_tier: reviewed
+      high:
+      - 3.28253784
+      - 0.00148308754
+      - -7.57966669e-07
+      - 2.09470555e-10
+      - -2.16717794e-14
+      - -1088.45772
+      - 5.45323129
+      low:
+      - 3.78245636
+      - -0.00299673416
+      - 9.84730201e-06
+      - -9.68129509e-09
+      - 3.24372837e-12
+      - -1063.94356
+      - 3.65767573
+      phase: gas
+      source: 'Cantera 3.2.0 data/air.yaml, O2, NASA7 note TPIS89; https://github.com/Cantera/cantera/blob/v3.2.0/data/air.yaml;
+        reference-pressure default 1 atm: https://cantera.org/3.2/yaml/species.html'
+      standard_pressure_Pa: 101325.0
+      t_max: 3500.0
+      t_mid: 1000.0
+      t_min: 200.0
+    standard_pressure_Pa: 101325.0
+    status: imported
+    t_max: 3500.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed
+  record_id: local-state:6969febe1f714d686a20
+  molecular_identity:
+    smiles: O=O
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Oxygen (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782447
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
+        temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          O2, TPIS89
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: O2
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        O2, TPIS89
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: TPIS89
+        parent_thermo:
+          high:
+          - 3.66096083
+          - 0.000656365523
+          - -1.41149485e-07
+          - 2.05797658e-11
+          - -1.29913248e-15
+          - -1215.97725
+          - 3.41536184
+          low:
+          - 3.78245636
+          - -0.00299673415
+          - 9.847302e-06
+          - -9.68129508e-09
+          - 3.24372836e-12
+          - -1063.94356
+          - 3.65767573
+          phase: gas
+          source:
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, O2, TPIS89
+            collection: NASA_TM_4513_gas
+            provider: NASA
+            record_id: O2
+            release: Cantera-3.2.0
+            url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, O2, TPIS89
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: O2
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: 2.0137122484396422e-10
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      O2, TPIS89
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: O2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:O2
+  review_scope: []
+  source:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      O2, TPIS89
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: O2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
     source_entry:
-      name: O2
       composition:
         O: 2
+      name: O2
       thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
         data:
         - - 3.78245636
           - -0.00299673415
@@ -168,83 +452,35 @@ records:
           - -1.29913248e-15
           - -1215.97725
           - 3.41536184
+        model: NASA7
         note: TPIS89
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
     thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
       element_basis: elements_standard_states
       formation_temperature_K: 298.15
       primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
       software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-  properties:
-    enthalpy_formation_eV:
-      value: 2.0137122484396422e-10
-      unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
-        standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
-      review_scope:
-      - enthalpy_formation_eV
-      source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
-        temperature_K: 298.15
-        parent_thermo:
-          low:
-          - 3.78245636
-          - -0.00299673415
-          - 9.847302e-06
-          - -9.68129508e-09
-          - 3.24372836e-12
-          - -1063.94356
-          - 3.65767573
-          high:
-          - 3.66096083
-          - 0.000656365523
-          - -1.41149485e-07
-          - 2.05797658e-11
-          - -1.29913248e-15
-          - -1215.97725
-          - 3.41536184
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
-          phase: gas
-          standard_pressure_Pa: 100000.0
-          source:
-            provider: NASA
-            collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
-            record_id: O2
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, O2,
-              TPIS89
-            url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: TPIS89
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      standard_pressure_Pa: 100000.0
+  species: O2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+  molecular_identity:
+    smiles: O=O
+    source:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        O2, TPIS89
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: O2
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml

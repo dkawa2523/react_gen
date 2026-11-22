@@ -1,6 +1,5 @@
 schema_version: 1
 id: S_1S
-display_name: S(1S)
 composition:
   S: 1
 charge: 0
@@ -11,63 +10,158 @@ classes:
 state:
   kind: excited
   label: 1S
-  excitation_energy_eV: 2.749964
-properties:
-  mass_amu:
-    value: 32.06
-    unit: amu
-    source: same nucleus as S
-  enthalpy_formation_eV:
-    value: 5.62294
-    unit: eV
-    source: S enthalpy plus the level energy
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  polarizability_A3:
-    source: unchanged from S on excitation; mendeleev package, bundled periodic table,
-      dipole polarizability in atomic units
-    unit: A3
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic symmetry
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: literature_supported
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed, which is what lets it accumulate.'
-thermo:
-  high:
-  - 0.371369512
-  - 0.0153373501
-  - -3.35441107e-05
-  - 2.892495e-08
-  - 0.0
-  - 31358.792887352
-  - -1.59624498
-  low:
-  - 0.371369512
-  - 0.0153373501
-  - -3.35441107e-05
-  - 2.892495e-08
-  - 0.0
-  - 31358.792887352
-  - -1.59624498
-  source: S polynomial with the 2.75 eV level energy added to the enthalpy constant
-  t_max: 368.3
-  t_mid: 368.3
-  t_min: 200.0
 phase: gas
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic symmetry
+      source_declaration:
+        source: atomic symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: S enthalpy plus the level energy
+      review_scope:
+      - enthalpy_formation_eV
+      source: S enthalpy plus the level energy
+      source_declaration:
+        source: S enthalpy plus the level energy
+        unit: eV
+        value: 5.62294
+      status: imported
+      unit: eV
+      value: 5.62294
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:S_1S
+      review_scope:
+      - excitation_energy_eV
+      source: registry:S_1S
+      source_declaration: registry:S_1S
+      status: literature_supported
+      unit: eV
+      value: 2.749964
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: same nucleus as S
+      review_scope:
+      - mass_amu
+      source: same nucleus as S
+      source_declaration:
+        source: same nucleus as S
+        unit: amu
+        value: 32.06
+      status: imported
+      unit: amu
+      value: 32.06
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: unchanged from S on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - polarizability_A3
+      source: unchanged from S on excitation; mendeleev package, bundled periodic
+        table, dipole polarizability in atomic units
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from S on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+        unit: A3
+        value: null
+      status: imported
+      unit: A3
+      evidence_tier: imported
+  provenance:
+    source_id: registry:S_1S
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:S_1S
+  source_declaration:
+    excitation_energy_eV: 2.749964
+    kind: excited
+    label: 1S
+  species: S@1s
+  state:
+    kind: resolved
+    label: 1s
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 0.371369512
+    - 0.0153373501
+    - -3.35441107e-05
+    - 2.892495e-08
+    - 0.0
+    - 31358.792887352
+    - -1.59624498
+    low:
+    - 0.371369512
+    - 0.0153373501
+    - -3.35441107e-05
+    - 2.892495e-08
+    - 0.0
+    - 31358.792887352
+    - -1.59624498
+    method: unknown
+    provenance:
+      citation: S polynomial with the 2.75 eV level energy added to the enthalpy constant
+    review_scope:
+    - thermochemical_model
+    source: S polynomial with the 2.75 eV level energy added to the enthalpy constant
+    source_declaration:
+      high:
+      - 0.371369512
+      - 0.0153373501
+      - -3.35441107e-05
+      - 2.892495e-08
+      - 0.0
+      - 31358.792887352
+      - -1.59624498
+      low:
+      - 0.371369512
+      - 0.0153373501
+      - -3.35441107e-05
+      - 2.892495e-08
+      - 0.0
+      - 31358.792887352
+      - -1.59624498
+      source: S polynomial with the 2.75 eV level energy added to the enthalpy constant
+      t_max: 368.3
+      t_mid: 368.3
+      t_min: 200.0
+    status: imported
+    t_max: 368.3
+    t_mid: 368.3
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:0a3c2b79e9b7babd6eb3

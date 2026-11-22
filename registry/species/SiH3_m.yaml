@@ -1,7 +1,8 @@
 schema_version: 1
 id: SiH3-
-display_name: SiH3- (silanide)
-composition: {Si: 1, H: 3}
+composition:
+  Si: 1
+  H: 3
 charge: -1
 phase: gas
 classes:
@@ -9,12 +10,44 @@ classes:
 - molecule
 state:
   kind: ground
+records:
+- evidence_tier: reviewed
   existence: confirmed
-  existence_source: Gas-phase mass-selected SiH3- measured by laser photoelectron spectroscopy.
-  status: reviewed
+  existence_source: Gas-phase mass-selected SiH3- measured by laser photoelectron
+    spectroscopy.
+  members: []
   method: measured
-  review_scope: [state_existence]
-  source:
-    provider: ACS
+  phase: gas
+  properties: {}
+  provenance:
     citation: M. R. Nimlos and G. B. Ellison, J. Am. Chem. Soc. 108, 6522–6529 (1986)
+    provider: ACS
+    source_id: registry:SiH3-
     url: https://doi.org/10.1021/ja00281a013
+  review_scope:
+  - state_existence
+  source:
+    citation: M. R. Nimlos and G. B. Ellison, J. Am. Chem. Soc. 108, 6522–6529 (1986)
+    provider: ACS
+    source_id: registry:SiH3-
+    url: https://doi.org/10.1021/ja00281a013
+  source_declaration:
+    existence: confirmed
+    existence_source: Gas-phase mass-selected SiH3- measured by laser photoelectron
+      spectroscopy.
+    kind: ground
+    method: measured
+    review_scope:
+    - state_existence
+    source:
+      citation: M. R. Nimlos and G. B. Ellison, J. Am. Chem. Soc. 108, 6522–6529 (1986)
+      provider: ACS
+      url: https://doi.org/10.1021/ja00281a013
+    status: reviewed
+  species: SiH3-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  record_id: local-state:fd3653c490d3f23ea143

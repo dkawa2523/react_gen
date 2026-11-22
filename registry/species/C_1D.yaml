@@ -1,6 +1,5 @@
 schema_version: 1
 id: C_1D
-display_name: C(1D)
 composition:
   C: 1
 charge: 0
@@ -11,42 +10,109 @@ classes:
 state:
   kind: excited
   label: 1D
-  excitation_energy_eV: 1.263728
-properties:
-  mass_amu:
-    value: 12.011
-    unit: amu
-    source: same nucleus as C
-  enthalpy_formation_eV:
-    value: 8.693593
-    unit: eV
-    source: C enthalpy plus the level energy
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  polarizability_A3:
-    source: unchanged from C on excitation; mendeleev package, bundled periodic table,
-      dipole polarizability in atomic units
-    unit: A3
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic symmetry
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: literature_supported
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed, which is what lets it accumulate.'
 phase: gas
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic symmetry
+      source_declaration:
+        source: atomic symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: C enthalpy plus the level energy
+      review_scope:
+      - enthalpy_formation_eV
+      source: C enthalpy plus the level energy
+      source_declaration:
+        source: C enthalpy plus the level energy
+        unit: eV
+        value: 8.693593
+      status: imported
+      unit: eV
+      value: 8.693593
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:C_1D
+      review_scope:
+      - excitation_energy_eV
+      source: registry:C_1D
+      source_declaration: registry:C_1D
+      status: literature_supported
+      unit: eV
+      value: 1.263728
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: same nucleus as C
+      review_scope:
+      - mass_amu
+      source: same nucleus as C
+      source_declaration:
+        source: same nucleus as C
+        unit: amu
+        value: 12.011
+      status: imported
+      unit: amu
+      value: 12.011
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: unchanged from C on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - polarizability_A3
+      source: unchanged from C on excitation; mendeleev package, bundled periodic
+        table, dipole polarizability in atomic units
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from C on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+        unit: A3
+        value: null
+      status: imported
+      unit: A3
+      evidence_tier: imported
+  provenance:
+    source_id: registry:C_1D
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:C_1D
+  source_declaration:
+    excitation_energy_eV: 1.263728
+    kind: excited
+    label: 1D
+  species: C@1d
+  state:
+    kind: resolved
+    label: 1d
+    resolution: resolved
+  status: literature_supported
+  record_id: local-state:90d332703904d0ff4c4d

@@ -5,13 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from reactgen.case import Case, Conditions, Limits
+from reactgen.case import Case, CollisionPair, Conditions, Limits
 from reactgen.chemistry import candidate_state
-from reactgen.evidence import EvidenceCatalog
+from reactgen.evidence import EvidenceCatalog, snapshot_reaction
 from reactgen.export import document, read, write
 from reactgen.model import ReactionCandidate, Term
 from reactgen.pathway import checked_pathway_query
 from reactgen.pipeline import AnalysisResult, analyze
+from reactgen.reaction_selection import selected_reactions
 from reactgen.records import Property, ReactionRecord, StateRecord
 
 _F = candidate_state({"F": 1}, 0)
@@ -22,14 +23,20 @@ _CATALOG = EvidenceCatalog(
             "fluorine test declaration",
             _F,
             properties={
-                "mass_amu": Property(19, "u", tier="reviewed"),
-                "ionization_energy_eV": Property(10, "eV", tier="reviewed", definition="atomic"),
+                "mass_amu": Property(19, "u", tier="reviewed", review_scope=("mass_amu",)),
+                "ionization_energy_eV": Property(
+                    10,
+                    "eV",
+                    tier="reviewed",
+                    definition="atomic",
+                    review_scope=("ionization_energy_eV",),
+                ),
             },
         ),
         StateRecord(
             "argon test declaration",
             _AR_ION,
-            properties={"mass_amu": Property(40, "u", tier="reviewed")},
+            properties={"mass_amu": Property(40, "u", tier="reviewed", review_scope=("mass_amu",))},
         ),
     )
 )
@@ -131,7 +138,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
     margin = unresolved["thermochemical_calculations"]["collision_energy_margin_eV"]
     assert margin["value"] is None
     assert margin["conditions"]["relative_collision_energy_eV"] == 17
-    (entrance,) = margin["inputs"]
+    (entrance,) = (item for item in margin["inputs"] if "input" in item)
     assert (entrance["projectile_state"], entrance["target_state"], entrance["energy_eV"]) == (
         "e",
         "Ar@ground",
@@ -153,7 +160,10 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
     assert outside
     assert all(row["assessments"]["energy"]["verdict"] == "not_applicable" for row in outside)
     assert all(
-        not row["thermochemical_calculations"]["collision_energy_margin_eV"]["inputs"]
+        not any(
+            "input" in item
+            for item in row["thermochemical_calculations"]["collision_energy_margin_eV"]["inputs"]
+        )
         for row in outside
     )
 
@@ -180,6 +190,50 @@ def test_pair_conditions_reject_two_energies_for_the_same_unordered_pair() -> No
     second = first | {"projectile_state": "F", "target_state": "Ar", "collision_energy_eV": 2}
     with pytest.raises(ValueError, match="one collision condition per pair"):
         Case.from_document({"gases": ["Ar"], "conditions": {"collision_pairs": [first, second]}})
+
+
+def test_unresolved_isotopes_do_not_make_an_unselected_collision_applicable(tmp_path: Path) -> None:
+    labelled = "O2@ground;structure=smiles:[18O]=[18O]"
+    case = Case.from_document(
+        {
+            "gases": ["Ar"],
+            "supplies": ["e", labelled],
+            "screening": {"layers": ["state", "energy"], "processes": ["electron:dissociation"]},
+            "limits": {"max_atoms": 2, "max_depth": 1},
+            "conditions": {
+                "collision_pairs": [
+                    {
+                        "projectile_state": "e",
+                        "target_state": "Ar",
+                        "collision_energy_eV": 20,
+                        "collision_energy_frame": "com",
+                    }
+                ]
+            },
+            "reactions": [{"equation": f"e + {labelled} -> e + 2 O", "process": "dissociation"}],
+        }
+    )
+    (pair,) = case.conditions.collision_pairs
+    selected = replace(
+        case,
+        conditions=replace(
+            case.conditions, collision_pairs=(replace(pair, target_state=labelled),)
+        ),
+    )
+    catalog = EvidenceCatalog()
+    reaction_id = case.reactions[0].candidate.id
+    for run_case, expected in ((case, "not_applicable"), (selected, "unknown")):
+        path = tmp_path / expected
+        write(path, analyze(run_case, catalog))
+        saved = read(path, verify_views=True)
+        reaction = next(row for row in saved["reactions"] if row["id"] == reaction_id)
+        assert reaction["assessments"]["conservation"]["verdict"] == "unknown"
+        assert reaction["assessments"]["energy"]["verdict"] == expected
+        unknown = selected_reactions(saved, verdicts={"energy": "unknown"})
+        assert (reaction_id in {row["id"] for row in unknown}) == (expected == "unknown")
+        endpoint = reaction["thermochemical_calculations"]["state_energy_difference_eV"]
+        assert endpoint["value"] is None
+        assert {need["quantity"] for need in endpoint["requirements"]} == {"isotopic_composition"}
 
 
 @pytest.mark.parametrize(
@@ -210,8 +264,17 @@ def test_invalid_supplied_electron_energy_cannot_pass_even_elastic(
         margin = row["thermochemical_calculations"]["collision_energy_margin_eV"]
         assert margin["value"] is None
         assert margin["conditions"] == {}
-        assert margin["inputs"][0]["input"] == "conditions.electron_energy_eV"
-        assert margin["inputs"][0]["energy_eV"] == 20
+        (incident,) = (item for item in margin["inputs"] if "input" in item)
+        assert incident["input"] == "conditions.electron_energy_eV"
+        assert incident["energy_eV"] == 20
+        outcome = next(
+            result
+            for result in saved["quantity_results"].values()
+            if result["target"] == row["id"] and result["quantity"] == "collision_energy_margin_eV"
+        )
+        assert outcome["dependency_requests"] == [
+            {"target": row["id"], "quantity": "state_energy_difference_eV"}
+        ]
 
     absent = _channel(document(_analyze(Conditions())), "e", "elastic")
     assert absent["assessments"]["energy"]["verdict"] == "pass"
@@ -262,9 +325,16 @@ def test_ion_beam_energy_applies_only_to_an_incident_ion() -> None:
 
 
 @pytest.mark.parametrize(
-    ("phase", "verdict"), [("solid", "not_applicable"), ("unknown", "unknown")]
+    ("phase", "target", "verdict"),
+    [
+        ("solid", "F", "not_applicable"),
+        ("unknown", "F", "unknown"),
+        ("unknown", "Ar", "not_applicable"),
+    ],
 )
-def test_external_channel_requires_gas_participant_phases(phase: str, verdict: str) -> None:
+def test_external_channel_requires_gas_participant_phases(
+    phase: str, target: str, verdict: str
+) -> None:
     gas = candidate_state({"Ar": 1}, 0)
     product = candidate_state({"Ar": 1}, 0, phase=phase)
     reaction = ReactionCandidate(
@@ -298,11 +368,15 @@ def test_external_channel_requires_gas_participant_phases(phase: str, verdict: s
     case = Case(
         "phase-change",
         ("Ar", "F"),
-        Conditions(collision_energy_eV=1, collision_energy_frame="com"),
+        Conditions(
+            collision_pairs=(
+                CollisionPair(gas.id, target, collision_energy_eV=1, collision_energy_frame="com"),
+            )
+        ),
         limits=Limits(max_depth=2),
     )
     saved = document(analyze(case, EvidenceCatalog(reaction_records=(source, collision))))
-    row = _channel(saved, product.id, elastic.process)
+    row = next(row for row in saved["reactions"] if row["process"] == reaction.process)
     assessments = row["assessments"]
     assert assessments["conservation"]["verdict"] == "pass"
     assert assessments["energy"]["verdict"] == verdict
@@ -310,8 +384,88 @@ def test_external_channel_requires_gas_participant_phases(phase: str, verdict: s
     if phase == "solid":
         assert assessments["consistency"]["verdict"] == "fail"
         assert assessments["energy"]["requirements"] == []
+        assert row["depth"] == 0
+        assert not any(
+            term["species"] == product.id
+            for branch in saved["reactions"]
+            for term in branch["reactants"]
+        )
     else:
-        assert {
-            (item["responsibility"], item["target"], item["quantity"])
-            for item in assessments["energy"]["requirements"]
-        } == {("identity", product.id, "phase")}
+        assert _channel(saved, product.id, elastic.process)["depth"] == 2
+        if target == "F":
+            assert {
+                (item["responsibility"], item["target"], item["quantity"])
+                for item in assessments["energy"]["requirements"]
+            } == {("identity", product.id, "phase")}
+        else:
+            assert assessments["energy"]["requirements"] == []
+
+
+@pytest.mark.parametrize("source_frame", ["com", "lab"])
+def test_energy_dependent_coefficient_uses_bound_pair_and_frame(source_frame: str) -> None:
+    record = snapshot_reaction(
+        {
+            "id": "scoped fluorine coefficient",
+            "reaction": "e + F -> e + F",
+            "type": "elastic",
+            "status": "reviewed",
+            "datasets": [
+                {
+                    "id": "beam rate",
+                    "kind": "rate_coefficient",
+                    "form": "constant",
+                    "unit": "m3/s",
+                    "observable": "reaction_rate",
+                    "parameters": {"value": 3e-16},
+                    "status": "reviewed",
+                    "validity": {
+                        "quantity": "collision_energy",
+                        "unit": "eV",
+                        "minimum": 4.99995 if source_frame == "com" else 5.0001,
+                        "maximum": 5.00005 if source_frame == "com" else 5.0002,
+                        "unresolved_conditions": {"energy_frame": source_frame},
+                    },
+                    "review_scope": ["rate_coefficient"],
+                }
+            ],
+        }
+    )
+    catalog = replace(_CATALOG, reaction_records=(record,))
+    case = Case.from_document(
+        {
+            "gases": ["Ar", "F"],
+            "supplies": ["e"],
+            "limits": {"max_atoms": 1, "max_depth": 1},
+            "conditions": {
+                "projectile_state": "e",
+                "target_state": "Ar",
+                "collision_energy_eV": 5,
+                "collision_energy_frame": "com",
+            },
+        }
+    )
+    unmatched = _channel(document(analyze(case, catalog)), "e", "elastic")
+    assert unmatched["assessments"]["energy"]["verdict"] == "not_applicable"
+    assert unmatched["assessments"]["kinetics"]["verdict"] == "unknown"
+    assert unmatched["data_use"]["status"] != "coefficient"
+
+    scoped = Case.from_document(
+        case.document()
+        | {
+            "conditions": {
+                "collision_pairs": [
+                    {
+                        "projectile_state": "e",
+                        "target_state": "F",
+                        "collision_energy_eV": 5,
+                        "collision_energy_frame": "com",
+                    },
+                ]
+            },
+        }
+    )
+    matched = _channel(document(analyze(scoped, catalog)), "e", "elastic")
+    assert matched["assessments"]["energy"]["verdict"] == "pass"
+    assert matched["assessments"]["kinetics"]["verdict"] == "pass"
+    assert matched["data_use"]["value"] == 3e-16
+    assert source_frame in matched["data_use"]["reason"]

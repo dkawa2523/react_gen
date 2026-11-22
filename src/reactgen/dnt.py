@@ -1,13 +1,38 @@
 """Project saved ion-neutral candidates and their declarations for DNT preprocessing."""
 
 from collections import defaultdict
-from math import isfinite
+from collections.abc import Collection
 
-from reactgen.presentation import reaction_equation
-from reactgen.reaction_tables import csv_text, energy_values, state_labels
+from reactgen.model import DECLARED_COLLISION_MARGINS, GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER
+from reactgen.outcomes import state_claim_references
+from reactgen.presentation import (
+    calculation_record_index,
+    calculation_source,
+    calculation_uses,
+    reaction_equation,
+)
+from reactgen.reaction_selection import reaction_level_relations
+from reactgen.reaction_tables import (
+    LEVEL_RESOLUTION_COLUMNS,
+    csv_text,
+    energy_values,
+    level_resolution_fields,
+    saved_collision_margins,
+    state_labels,
+)
+from reactgen.records import calculation_record_reference
 
 _TARGET_PROPERTIES = {"polarizability_A3": "A3", "dipole_moment_D": "D", "collision_radius_A": "A"}
-_JUDGMENTS = ("conservation", "consistency", "state", "energy", "reaction_evidence")
+_JUDGMENTS = (
+    "conservation",
+    "consistency",
+    "state",
+    "energy",
+    "energy_comparison",
+    "reaction_evidence",
+)
+_REASON_JUDGMENTS = ("state", "energy", "energy_comparison", "reaction_evidence")
+_ENDPOINT_BOUNDS = (GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER)
 _PAIR_COLUMNS = ("ion", "neutral", "projectile_state", "target_state")
 _PAIR_PROPERTIES = (
     ("projectile", "mass_amu", "ion_mass_amu"),
@@ -23,54 +48,90 @@ _CHANNEL_COLUMNS = (
     "state_verdict",
     "energy_verdict",
     "energy_label",
+    "energy_comparison_verdict",
     "reaction_evidence_verdict",
     "reaction_evidence_label",
     "state_energy_difference_eV",
     "endpoint_difference_status",
-    "declared_threshold_eV",
     "collision_energy_com_eV",
+    "collision_energy_margin_eV",
+    "compared_collision_margins_eV",
+    *DECLARED_COLLISION_MARGINS,
     "collision_input",
     "stabilization",
+    "overlapping_reaction_ids",
     "reaction_id",
+    *(f"{name}_reason" for name in _REASON_JUDGMENTS),
+    *_ENDPOINT_BOUNDS,
 )
 
 
-def dnt_inputs(document: dict) -> dict:
+def dnt_inputs(document: dict, *, reactions: list[dict] | None = None, selection: str = "") -> dict:
     """Retain binary candidates and saved evidence without choosing a solver model."""
     states = {row["id"]: row for row in document["states"]}
+    refuted = state_claim_references(document["states"], "fail")
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     used_states: set[str] = set()
-    for reaction in document["reactions"]:
-        pair = _ion_neutral_pair(reaction, states)
+    offered = []
+    for reaction in document["reactions"] if reactions is None else reactions:
+        pair = _ion_neutral_pair(reaction, states, refuted)
         if pair is None:
             continue
-        groups[pair].append(_channel(document, reaction))
+        offered.append((pair, reaction))
         used_states.update(pair)
         used_states.update(term["species"] for term in reaction["products"])
 
+    reactions = [reaction for _, reaction in offered]
+    overlaps = _channel_overlaps(document, reactions)
+    for pair, reaction in offered:
+        channel = _channel(document, reaction)
+        channel.update(overlaps.get(reaction["id"], {}))
+        if level_resolution := reaction.get("level_resolution"):
+            channel["level_resolution"] = level_resolution
+        groups[pair].append(channel)
     pairs = [
         _pair(states[ion], states[target], channels)
         for (ion, target), channels in sorted(groups.items())
     ]
     metadata = document["metadata"]
+    analysis = {
+        "name": document["input"].get("name"),
+        "result_schema_version": metadata["schema_version"],
+        "evidence_snapshot_hash": metadata.get("evidence_snapshot_hash"),
+        "generation_complete": metadata["generation"]["complete"],
+        "conditions": document["input"].get("conditions", {}),
+    }
+    if screening := document["input"].get("screening"):
+        analysis["screening"] = screening
+    if selection:
+        analysis["reaction_selection"] = selection
     return {
         "format": "reactgen_dnt_preprocessing",
-        "schema_version": 1,
-        "analysis": {
-            "name": document["input"].get("name"),
-            "result_schema_version": metadata["schema_version"],
-            "evidence_snapshot_hash": metadata.get("evidence_snapshot_hash"),
-            "generation_complete": metadata["generation"]["complete"],
-            "conditions": document["input"].get("conditions", {}),
-        },
+        "schema_version": 3,
+        "analysis": analysis,
         "pairs": pairs,
+        "energy_records": _energy_records(document, reactions),
         "states": [
             {
                 key: states[state][key]
-                for key in ("id", "composition", "charge", "state", "structure")
+                for key in ("id", "composition", "charge", "state", "phase", "structure", "members")
+                if key in states[state]
             }
             for state in sorted(used_states)
         ],
+    }
+
+
+def _channel_overlaps(document: dict, reactions: list[dict]) -> dict[str, dict[str, list[str]]]:
+    related: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    for group, matches in reaction_level_relations(document, reactions).items():
+        for member, confirmed in matches.items():
+            key = "overlapping_reaction_ids" if confirmed else "unverified_overlap_reaction_ids"
+            related[group][key].add(member)
+            related[member][key].add(group)
+    return {
+        reaction: {key: sorted(reactions) for key, reactions in overlaps.items()}
+        for reaction, overlaps in related.items()
     }
 
 
@@ -88,6 +149,8 @@ def dnt_tables(document: dict, inputs: dict) -> dict[str, str]:
     )
     pairs = []
     channels = []
+    has_level_resolution = False
+    has_unverified_overlap = False
     for pair in inputs["pairs"]:
         ion, neutral = pair["projectile"]["state"], pair["target"]["state"]
         identity = {
@@ -113,18 +176,27 @@ def dnt_tables(document: dict, inputs: dict) -> dict[str, str]:
 
         for channel in pair["channels"]:
             reaction = reactions[channel["reaction_id"]]
+            has_level_resolution |= bool(channel.get("level_resolution"))
+            has_unverified_overlap |= bool(channel.get("unverified_overlap_reaction_ids"))
             channels.append(identity | _channel_table_row(channel, reaction, names))
 
+    channel_columns = _CHANNEL_COLUMNS
+    if has_unverified_overlap:
+        channel_columns = (*channel_columns, "unverified_overlap_reaction_ids")
+    if has_level_resolution:
+        channel_columns = (*channel_columns, *LEVEL_RESOLUTION_COLUMNS)
     # A UTF-8 BOM lets spreadsheet applications recognize the equation arrow on open.
     return {
         "dnt_pairs.csv": "\ufeff" + csv_text(pairs, pair_columns),
-        "dnt_channels.csv": "\ufeff" + csv_text(channels, _CHANNEL_COLUMNS),
+        "dnt_channels.csv": "\ufeff" + csv_text(channels, channel_columns),
     }
 
 
 def _channel_table_row(channel: dict, reaction: dict, names: dict[str, str]) -> dict:
     assessments = reaction["assessments"]
     difference = channel["endpoint_difference"]
+    margin = channel.get("collision_energy_margin", {})
+    declared = channel.get("declared_collision_margins", {})
     return {
         "equation": reaction_equation(reaction, names),
         **{
@@ -133,29 +205,45 @@ def _channel_table_row(channel: dict, reaction: dict, names: dict[str, str]) -> 
                 "process",
                 "stabilization",
                 "reaction_id",
-                "declared_threshold_eV",
                 "collision_energy_com_eV",
                 "collision_input",
             )
         },
-        **{
-            f"{name}_verdict": channel["judgments"].get(name)
-            for name in ("state", "energy", "reaction_evidence")
-        },
+        **{f"{name}_verdict": channel["judgments"].get(name) for name in _REASON_JUDGMENTS},
         "energy_label": assessments.get("energy", {}).get("label"),
         "reaction_evidence_label": assessments.get("reaction_evidence", {}).get("label"),
         "state_energy_difference_eV": difference["value"],
         "endpoint_difference_status": difference["status"],
+        "collision_energy_margin_eV": margin.get("value"),
+        "compared_collision_margins_eV": (
+            " | ".join(map(str, saved_collision_margins(reaction)))
+            if margin.get("alternatives")
+            else None
+        ),
+        **{
+            key: " | ".join(channel[key])
+            for key in ("overlapping_reaction_ids", "unverified_overlap_reaction_ids")
+            if channel.get(key)
+        },
+        **level_resolution_fields(channel),
+        **{
+            f"{name}_reason": reason for name, reason in channel.get("judgment_reasons", {}).items()
+        },
+        **{key: difference.get(key, {}).get("value") for key in _ENDPOINT_BOUNDS},
+        **{key: declared.get(key, {}).get("value") for key in DECLARED_COLLISION_MARGINS},
     }
 
 
-def _ion_neutral_pair(reaction: dict, states: dict[str, dict]) -> tuple[str, str] | None:
+def _ion_neutral_pair(
+    reaction: dict, states: dict[str, dict], refuted: Collection[str]
+) -> tuple[str, str] | None:
     terms = reaction["reactants"]
     if (
         reaction["family"] != "ion"
         or reaction.get("surface") is not None
         or reaction.get("third_body") is not None
         or reaction.get("stabilization") not in {None, "unspecified", "isolated"}
+        or reaction["assessments"].get("state", {}).get("verdict") == "fail"
         or len(terms) != 2
         or any(term["n"] != 1 for term in terms)
         or any(
@@ -166,7 +254,7 @@ def _ion_neutral_pair(reaction: dict, states: dict[str, dict]) -> tuple[str, str
         return None
     left, right = (states[term["species"]] for term in terms)
     products = (states[term["species"]] for term in reaction["products"])
-    if any(state["phase"] != "gas" for state in (left, right, *products)):
+    if any(state["phase"] != "gas" or state["id"] in refuted for state in (left, right, *products)):
         return None
     ion, target = (left, right) if left["charge"] else (right, left)
     return (ion["id"], target["id"]) if ion["charge"] and not target["charge"] else None
@@ -196,64 +284,62 @@ def _pair(ion: dict, target: dict, channels: list[dict]) -> dict:
 
 
 def _property(state: dict, quantity: str, unit: str) -> dict:
-    declarations = []
     evidence = state["evidence"]
-    for record in evidence["records"] if evidence["match"] == "exact" else ():
-        prop = record["properties"].get(quantity)
-        if prop is not None:
-            declarations.append(
-                {"record_id": record.get("record_id", record["id"])}
-                | {
-                    key: prop.get(key)
-                    for key in (
-                        "value",
-                        "unit",
-                        "source",
-                        "status",
-                        "tier",
-                        "qualifier",
-                        "uncertainty",
-                    )
-                }
+    declarations = [
+        {
+            "record_id": record.get("record_id", record["id"]),
+            "record_status": record.get("status"),
+            "molecular_identity": record.get("molecular_identity"),
+        }
+        | {
+            key: prop.get(key)
+            for key in (
+                "value",
+                "unit",
+                "source",
+                "status",
+                "tier",
+                "qualifier",
+                "uncertainty",
+                "review_scope",
             )
-    values = {
-        row["value"]
-        for row in declarations
-        if row["unit"] == unit
-        and row["source"]
-        and row["qualifier"] in {None, "exact"}
-        and row["status"] in {"reviewed", "imported"}
-        and isinstance(row["value"], int | float)
-        and not isinstance(row["value"], bool)
-        and isfinite(row["value"])
-        and (row["value"] >= 0 if quantity == "dipole_moment_D" else row["value"] > 0)
-    }
-    return {
-        "value": next(iter(values)) if len(values) == 1 else None,
-        "unit": unit,
-        "status": "declared" if len(values) == 1 else ("conflict" if values else "unavailable"),
-        "declarations": sorted(declarations, key=lambda row: row["record_id"]),
-    }
+        }
+        for group in ("records", "related_records")
+        for record in evidence.get(group, ())
+        if (prop := record.get("properties", {}).get(quantity)) is not None
+    ]
+    use = state.get("collision_properties", {}).get(
+        quantity, {"value": None, "unit": unit, "status": "unavailable", "records": []}
+    )
+    return use | {"declarations": sorted(declarations, key=lambda row: row["record_id"])}
 
 
 def _channel(document: dict, reaction: dict) -> dict:
     calculations = reaction.get("thermochemical_calculations", {})
     difference = calculations.get("state_energy_difference_eV", {})
-    collision = energy_values(document, reaction)
-    return {
+    collision = energy_values(reaction)
+    channel = {
         "reaction_id": reaction["id"],
         "process": reaction["process"],
         "stabilization": reaction.get("stabilization"),
         "products": reaction["products"],
+        "transformation": reaction.get("transformation"),
         "judgments": {
             name: reaction["assessments"][name]["verdict"]
             for name in _JUDGMENTS
             if name in reaction["assessments"]
         },
-        "endpoint_difference": {
-            key: difference.get(key) for key in ("value", "unit", "status", "inputs")
+        "judgment_reasons": {
+            name: assessment["message"]
+            for name in _REASON_JUDGMENTS
+            if (assessment := reaction["assessments"].get(name, {})).get("verdict")
+            in {"unknown", "fail"}
         },
-        "declared_threshold_eV": reaction.get("thermochemistry", {}).get("threshold_eV"),
+        "endpoint_difference": {
+            **dict.fromkeys(("value", "unit", "status", "inputs")),
+            **difference,
+            **{key: calculations[key] for key in _ENDPOINT_BOUNDS if key in calculations},
+        },
         "threshold_records": [
             {
                 "record_id": record["id"],
@@ -271,3 +357,28 @@ def _channel(document: dict, reaction: dict) -> dict:
         "collision_energy_com_eV": collision["relative_collision_energy_eV"],
         "collision_input": collision["collision_input"],
     }
+    if margin := calculations.get("collision_energy_margin_eV"):
+        channel["collision_energy_margin"] = margin
+    if declared := {
+        key: calculations[key] for key in DECLARED_COLLISION_MARGINS if key in calculations
+    }:
+        channel["declared_collision_margins"] = declared
+    return channel
+
+
+def _energy_records(document: dict, reactions: list[dict]) -> dict[str, dict]:
+    """Resolve energy inputs to the saved source records for portable DNT output."""
+    relevant = {
+        "state_energy_difference_eV",
+        "collision_energy_margin_eV",
+        *_ENDPOINT_BOUNDS,
+        *DECLARED_COLLISION_MARGINS,
+    }
+    index = calculation_record_index(document)
+    records: dict[str, dict] = {}
+    for reaction in reactions:
+        for term, use in calculation_uses(reaction):
+            if use["calculation"] in relevant and (record := calculation_source(index, term)):
+                ref = term.get("record_ref") or calculation_record_reference(record)
+                records.setdefault(ref, record)
+    return dict(sorted(records.items()))

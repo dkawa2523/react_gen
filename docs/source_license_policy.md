@@ -23,7 +23,7 @@
 | Son 2014 | Table 1のR21–60に対応する40件。気体温度700 Kの点に限って使う二次のモデル係数。会合の安定化は未指定。 | 原行・単位換算・出典を保持。出版社は権利照会先を掲示し、元の表の集成に対する個別許諾は未確認。[論文・権利案内](https://link.springer.com/article/10.1007/s11090-013-9513-1)・[本文・Table 1](https://spl.skku.ac.kr/_res/pnpl/etc/2014-02.pdf) |
 | Gaucherel・Rowe、Williams、Wildt | Gaucherel・Roweの2件とWildtの自己消光は総過程の係数で、生成物の内部準位別の係数には使わない。測定温度は未確認。Williamsの1件は該当レコードの条件を適用する。 | 個別の数値宣言を記録。[Elsevierの再利用方針](https://www.elsevier.com/about/policies-and-standards/copyright/permissions)は数値から作る新たな表現と原図表の転載を区別する。著者・原単位・変換は[帰属記録](../registry/data_notes/reaction_data_attribution.txt)と個別レコードに保持。 |
 | Shuman、Chen | 各1係数。Shumanの熱電子によるSF₅付着は300 Kの値。ChenはO⁺＋O₂の記録。 | 個別の数値宣言と出典を保持する。元記事や集成に対する包括許諾は未確認。[AIPの再利用方針](https://publishing.aip.org/resources/researchers/rights-and-permissions/permissions/) |
-| JPL 25-1・19-5 | 現行4式と旧2式。O(¹D)消光で、O₂への式は100–400 K、N₂は100–675 K、CO₂は温度依存fitの採用範囲200–354 K。O₂では総消失率に原資料の分岐割合を掛けた名目値を保持する。O(³P)電子項全体の係数を個別Jや回転振動状態へ配分しない。 | 25-1はCaltechの著作権表示を持つ。収録範囲は少数の評価値・派生式とその出典宣言。25-1原本のSHA-256と原単位・分岐を個別レコードに保持。[原資料のTable 1A・Notes A3/A7/A12](https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf)・[JPLの方針](https://www.jpl.nasa.gov/caltechjpl-privacy-policies-and-important-notices/) |
+| JPL 25-1・19-5 | 25-1の消光式を使用します。O(¹D)消光で、O₂への式は100–400 K、N₂は100–675 K、CO₂は温度依存fitの採用範囲200–354 K。O₂では総消失率に原資料の分岐割合を掛けた名目値を保持し、O(³P)の全Jを対象とする。 | 25-1はCaltechの著作権表示を持つ。収録範囲は少数の評価値・派生式とその出典宣言。25-1原本のSHA-256と原単位・分岐を個別レコードに保持。[原資料のTable 1A・Notes A3/A7/A12](https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf) [19-5の原資料案内](https://jpldataeval.jpl.nasa.gov/) [JPLの方針](https://www.jpl.nasa.gov/caltechjpl-privacy-policies-and-important-notices/) |
 
 アブストラクトを確認したWildt、Gaucherel・Roweの記録は、元の測定温度、内部状態人口、生成物分岐を保留しています。Ar(4s)のpoolingはPenning過程に分類し、集約した4準位の人口が未確認のため個別準位のエネルギー・速度を転用しません。これらの扱いは式の保存則や宣言した過程の整合と独立です。[Arの原論文](https://doi.org/10.1088/1361-6595/ac3ba1)
 
@@ -37,7 +37,7 @@ SF₆の中性解離で、SF₅＋FとSF₄＋2Fの値は出典の予想値で�
 | Ar・O₂の独立したNASA7 | [Cantera 3.2.0 air.yaml](https://github.com/Cantera/cantera/blob/v3.2.0/data/air.yaml)と[同版の参照圧規則](https://cantera.org/3.2/yaml/species.html)で照合した。Arは300–5000 K、O₂は200/1000/3500 Kの区分で、いずれも1 atm。異なるfitは独立記録として保持する。 |
 | NIST WebBook・CCCBDB・ASD・Handbook | 収録するのは独立に選んだ数値事実と出典。SRD 69/101/78/108を区別し、元記録で確認できた版を保持する。[WebBookの権利表示](https://webbook.nist.gov/chemistry/contact/)・[CCCBDB](https://cccbdb.nist.gov/)・[ASD](https://www.nist.gov/pml/atomic-spectra-database-contents)・[NIST SRD notice](../registry/data_notes/NIST-SRD-NOTICE.txt) |
 | ATcT Thermochemical Network v1.228 | 炭素・酸素・フッ素系、Cl₂とCl、NF₃系、SiH₄系の選択した気相端点に、元素標準状態基準の0 K生成エンタルピーを収録。版、対象、原ID、単位、公表された不確かさを保持する。本文・データベース表・共分散表の収録はない。個別の不確かさから反応差の誤差や信頼区間を推定しない。[Ruscic・Bross、Argonne National Laboratoryの版固定データ](https://atct.anl.gov/Thermochemical%20Data/version%201.228/) |
-| chemicals | 熱化学・双極子・衝突半径等の個別値。元のdatabankや版が未記録の旧値には、現在の同値を根拠に出典を補わない。[chemicals MIT notice](../registry/data_notes/chemicals-LICENSE.txt) |
+| chemicals | 熱化学・双極子・衝突半径等の個別値。databankや版が未記録の値に、現在の同値を根拠に出典を補わない。[chemicals MIT notice](../registry/data_notes/chemicals-LICENSE.txt) |
 | mendeleev | 原子質量・IE・EA・分極率の値と単位変換。確認したv1.2.0のソフトウェアとデータのMIT noticeをそれぞれ保持する。[ソフトウェア](../registry/data_notes/mendeleev-LICENSE.txt)・[データ](../registry/data_notes/mendeleev-data-LICENSE.txt) |
 | PYroMat | CF、CFO、FOの300 K理想気体エンタルピー評価値を3件収録。GPLv3の対象となるプログラムや係数ファイルは配布対象外。元評価の出典と温度を保持する。[PYroMat公式ライセンス](https://raw.githubusercontent.com/chmarti1/PYroMat/master/LICENSE.txt) |
 
@@ -48,6 +48,8 @@ Ar・Ar⁺とO・O⁺の基底準位・IEは、[ArのNIST ASD電離表](https://
 Cl₂とCl(²P₃/₂)にはATcT v1.228の気相0 K形成量を追加しています。元素標準状態基準であり、核種を指定した解離値や有限温度の係数には適用しません。版、物質ID、公開値とその不確かさの宣言を個別に記録します。[Cl₂](https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=11)・[Cl(²P₃/₂)](https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=2311)
 
 O₂とF₂の化学式IDに、SRD 69の分子構造と照合したSMILESと出典を記録します。明示した核種や異なる内部状態には転用しません。元構造ファイルは収録せず、SRD 69の帰属とnoticeは上表に従います。[O₂](https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447)・[F₂](https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782414)
+
+O₂とNFの選択した電子項には、SRD 69の0–0帯原点とSMILESの出典を記録します。帯原点の値は公称電子項に適用し、核種・J等を明示した準位は個別の分光記録を使います。検証に使ったExoMolの状態表は各データセットの原著と配布ページから取得します。[O₂の分光定数](https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000)・[NFの分光定数](https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000)・[ExoMolのデータ配布](https://www.exomol.com/data/)
 
 NF₃の基底電離の端点差には、Bentleyらの理論値と分光帰属の再評価を取り込んだATcTを使います。従来の光電子帯の観測開始と、最低の振電状態間の断熱差を区別します。NFのa¹Δ・b¹Σ⁺にはSRD 69の分光バンド原点を使い、微細・回転構造へ値を割り当てません。[Bentleyらの原論文](https://pubmed.ncbi.nlm.nih.gov/40184629/)・[NF二原子分子定数](https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000)
 

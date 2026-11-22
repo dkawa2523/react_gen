@@ -12,6 +12,9 @@ from math import isfinite
 JOULE_PER_EV = 1.602176634e-19
 BOLTZMANN = 1.380649e-23
 AVOGADRO = 6.02214076e23
+PLANCK_J_S = 6.62607015e-34
+BOHR_M = 5.29177210544e-11
+ATOMIC_MASS_KG = 1.66053906892e-27
 EV_PER_K = BOLTZMANN / JOULE_PER_EV
 TEMPERATURE_QUANTITIES = frozenset(
     {"gas_temperature", "electron_temperature", "ion_temperature", "surface_temperature"}
@@ -25,11 +28,12 @@ def energy_eV(value: float, unit: str | None) -> float | None:
         "J": 1.0 / JOULE_PER_EV,
         "J/mol": 1.0 / (AVOGADRO * JOULE_PER_EV),
         "kJ/mol": 1000.0 / (AVOGADRO * JOULE_PER_EV),
+        "kcal/mol": 4184.0 / (AVOGADRO * JOULE_PER_EV),  # thermochemical calorie
         "K": EV_PER_K,
-        "cm-1": 6.62607015e-34 * 299792458.0 * 100.0 / JOULE_PER_EV,
-        "cm^-1": 6.62607015e-34 * 299792458.0 * 100.0 / JOULE_PER_EV,
-        "Hz": 6.62607015e-34 / JOULE_PER_EV,
-        "MHz": 6.62607015e-28 / JOULE_PER_EV,
+        "cm-1": PLANCK_J_S * 299792458.0 * 100.0 / JOULE_PER_EV,
+        "cm^-1": PLANCK_J_S * 299792458.0 * 100.0 / JOULE_PER_EV,
+        "Hz": PLANCK_J_S / JOULE_PER_EV,
+        "MHz": PLANCK_J_S * 1e6 / JOULE_PER_EV,
         "Hartree": 27.211386245981,
     }
     factor = factors.get(unit or "")
@@ -49,6 +53,15 @@ def quantity_value(value: float, quantity: str, source_unit: str, target_unit: s
         units = {"eV": 1.0, "J": 1.0 / JOULE_PER_EV}
     elif quantity == "reduced_field":
         units = {"Td": 1.0, "V*m2": 1e21}
+    elif quantity in {"gas_pressure", "pressure"}:
+        units = {
+            "Pa": 1.0,
+            "kPa": 1000.0,
+            "bar": 1e5,
+            "atm": 101325.0,
+            "Torr": 101325.0 / 760.0,
+            "mTorr": 101325.0 / 760000.0,
+        }
     else:
         return None
     if source_unit not in units or target_unit not in units:
@@ -62,6 +75,8 @@ def canonical_axis_unit(quantity: str | None) -> str | None:
         return "K"
     if quantity in {"collision_energy", "electron_energy", "ion_energy"}:
         return "eV"
+    if quantity in {"gas_pressure", "pressure"}:
+        return "Pa"
     return "Td" if quantity == "reduced_field" else None
 
 

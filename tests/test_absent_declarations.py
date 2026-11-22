@@ -38,6 +38,7 @@ def test_property_record_qualification_is_not_a_missing_existence_assertion_revi
                 1.0,
                 "eV",
                 tier="reviewed",
+                review_scope=("enthalpy_formation_eV",),
                 formation_reference=FormationReference(298.15, "standard_elements", 100000),
             )
         },
@@ -92,6 +93,7 @@ def test_reviewed_exclusion_precedes_property_only_information_and_metadata_conf
         existence="unbound",
         existence_source="negative assertion",
         tier="reviewed",
+        review_scope=("state_existence",),
     )
     quantities = StateRecord(
         "properties",
@@ -116,6 +118,7 @@ def test_reviewed_opposite_assertions_are_a_review_conflict_not_missing_data():
         existence="unbound",
         existence_source="negative assertion",
         tier="reviewed",
+        review_scope=("state_existence",),
     )
     supported = replace(excluded, id="support", existence="confirmed", existence_source="positive")
     result = claim(excluded, supported)
@@ -127,7 +130,13 @@ def test_reviewed_opposite_assertions_are_a_review_conflict_not_missing_data():
 def test_empty_affinity_placeholder_is_a_missing_value_not_an_assertion(tier):
     neutral, anion = (candidate_state({"Ar": 1}, charge) for charge in (0, -1))
     record = StateRecord(
-        neutral.id, neutral, properties={"electron_affinity_eV": Property(None, "eV", tier=tier)}
+        neutral.id,
+        neutral,
+        properties={
+            "electron_affinity_eV": Property(
+                None, "eV", tier=tier, review_scope=("electron_affinity_eV",)
+            )
+        },
     )
     result = evaluate(
         CandidateSet(states={neutral.id: neutral, anion.id: anion}),
@@ -151,7 +160,15 @@ def test_null_with_a_scientific_nonbinding_declaration_is_not_discarded(tier, ve
     record = StateRecord(
         neutral.id,
         neutral,
-        properties={"electron_affinity_eV": Property(None, "eV", qualifier="unbound", tier=tier)},
+        properties={
+            "electron_affinity_eV": Property(
+                None,
+                "eV",
+                qualifier="unbound",
+                tier=tier,
+                review_scope=("electron_affinity_eV",),
+            )
+        },
     )
     result = evaluate(
         CandidateSet(states={neutral.id: neutral, anion.id: anion}),

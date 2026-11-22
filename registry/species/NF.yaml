@@ -1,49 +1,197 @@
 schema_version: 1
 id: NF
-display_name: NF
 phase: gas
-composition: {N: 1, F: 1}
+composition:
+  N: 1
+  F: 1
 charge: 0
-classes: [neutral, molecule]
-state:
-  kind: ground
-  term: X3Sigma-
-  existence: confirmed
-  existence_source: Observed ground electronic state in Huber and Herzberg, NIST Chemistry WebBook.
-  status: reviewed
-  method: evaluated
-  review_scope: [state_existence]
+classes:
+- neutral
+- molecule
+molecular_identity:
+  smiles: '[N]F'
   source:
     provider: NIST
     collection: SRD 69
-    citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF, NIST Chemistry WebBook.
+    record_id: C13967061
+    citation: Huber and Herzberg, NF diatomic constants and assigned electronic states.
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+state:
+  kind: ground
 records:
-- record_id: ATcT_1.228:13967-06-1*1
-  species: NF
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Observed ground electronic state in Huber and Herzberg, NIST Chemistry
+    WebBook.
+  members: []
+  method: evaluated
   phase: gas
+  properties: {}
+  provenance:
+    citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+      NIST Chemistry WebBook.
+    collection: SRD 69
+    provider: NIST
+    source_id: registry:NF
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+  review_scope:
+  - state_existence
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 13967-06-1*1
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical Network v1.228, Argonne National Laboratory.
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
-  status: imported
-  tier: imported
+    citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+      NIST Chemistry WebBook.
+    collection: SRD 69
+    provider: NIST
+    source_id: registry:NF
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+  source_declaration:
+    existence: confirmed
+    existence_source: Observed ground electronic state in Huber and Herzberg, NIST
+      Chemistry WebBook.
+    kind: ground
+    method: evaluated
+    review_scope:
+    - state_existence
+    source:
+      citation: K. P. Huber and G. H. Herzberg, Constants of Diatomic Molecules, NF,
+        NIST Chemistry WebBook.
+      collection: SRD 69
+      provider: NIST
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+    status: reviewed
+    term: X3Sigma-
+  species: NF@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X3Sigma-
+  record_id: local-state:6dd9b507fc12976c8284
+  molecular_identity:
+    smiles: '[N]F'
+    source:
+      citation: Huber and Herzberg, NF diatomic constants and assigned electronic
+        states.
+      collection: SRD 69
+      provider: NIST
+      record_id: C13967061
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13967061&Mask=1000
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 232.64
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory.
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 13967-06-1*1
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
       source_declaration:
         atct_formula: NF (g, triplet)
         published_uncertainty:
           absolute: 0.77
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory.
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 13967-06-1*1
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
+      status: reviewed
+      unit: kJ/mol
+      value: 232.64
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 13967-06-1*1
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
+  record_id: ATcT_1.228:13967-06-1*1
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 13967-06-1*1
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
+  source_declaration:
+    molecular_identity:
+      smiles: '[N]F'
+      source:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory.
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 13967-06-1*1
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: NF (g, triplet)
+          published_uncertainty:
+            absolute: 0.77
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 232.64
+    record_id: ATcT_1.228:13967-06-1*1
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 13967-06-1*1
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665
+    species: NF
+    status: imported
+    tier: imported
+  species: NF@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+  molecular_identity:
+    smiles: '[N]F'
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 13967-06-1*1
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=665

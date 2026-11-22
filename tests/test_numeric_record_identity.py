@@ -32,6 +32,7 @@ def _record(value: float = 1e-15) -> dict:
         "reaction": "Ar + Ar -> Ar + Ar",
         "type": "elastic",
         "status": "reviewed",
+        "review_scope": ["rate_coefficient"],
         "method": "measured",
         "form": "constant",
         "unit": "m3/s",
@@ -181,10 +182,3 @@ def test_native_identity_survives_snapshot_ingest_adoption_and_repeat_reads(tmp_
     adopted = Registry.load(root).channels[("neutral", "Ar", "Ar")][0].datasets[0]
     assert adopted == direct
     assert adopt.adopt(overlay, root).values == 0
-
-
-def test_legacy_anonymous_registry_container_ids_are_retained() -> None:
-    record = _record() | {"source": {}}
-    assert normalized_dataset(record, default_id="legacy-container").id == "legacy-container"
-    identified = normalized_dataset(record, default_id="legacy-container", default_source=SOURCE)
-    assert identified.id != "legacy-container"

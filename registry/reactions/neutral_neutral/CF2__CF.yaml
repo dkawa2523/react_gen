@@ -10,18 +10,10 @@ channels:
   - species: C2F3
     n: 1
   status: literature_supported
-  source_record:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
-      Table 1.
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R37
   data:
     datasets:
     - id: ds_CF2_CF_association_C2F3_rate
       kind: rate_coefficient
-      representation: constant
       dependent_variable: rate_coefficient
       unit: m3/s
       parameters:
@@ -41,7 +33,6 @@ channels:
           temperature 700 K. Only this point is reviewed; no temperature-independent
           elementary rate or other-temperature extrapolation is established.
       status: literature_supported
-      preferred: true
       validity:
         quantity: gas_temperature
         minimum: 700.0
@@ -49,12 +40,22 @@ channels:
         unit: K
       reaction_order: 2
       observable: reaction_rate
+      form: constant
+      review_scope:
+      - rate_coefficient
   stabilization: unspecified
   notes:
   - 'Son et al. (2014), Plasma Modeling, p. 242: heavy-particle coefficients were
     taken at 700 K. This is a model coefficient at that point, not a temperature-independent
     elementary rate. The source equation does not identify radiative or third-body
     stabilization.'
+  provenance:
+    source_type: literature_mechanism
+    source_id: doi:10.1007/s11090-013-9513-1
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
+      Table 1.
+    url: https://doi.org/10.1007/s11090-013-9513-1
+    record_id: R37
 metadata:
   status: literature_supported
   notes:

@@ -1,49 +1,157 @@
 schema_version: 1
 id: NF+
-display_name: NF+
 phase: gas
-composition: {N: 1, F: 1}
+composition:
+  N: 1
+  F: 1
 charge: 1
-classes: [ion, cation, molecule]
+classes:
+- ion
+- cation
+- molecule
 state:
   kind: ground
-  term: X2Pi
+records:
+- evidence_tier: reviewed
   existence: confirmed
   existence_source: Vacuum ultraviolet photoelectron bands assigned to the X2Pi ion.
-  status: reviewed
-  method: spectroscopy
-  review_scope: [state_existence]
-  source:
-    provider: literature
-    collection: Journal of the Chemical Society, Faraday Transactions 2
-    citation: J. M. Dyke et al., J. Chem. Soc., Faraday Trans. 2, 78 (1982), 1445.
-    url: https://doi.org/10.1039/F29827801445
-records:
-- record_id: ATcT_1.228:33146-36-0*0
-  species: NF+
+  members: []
+  method: unknown
   phase: gas
+  properties: {}
+  provenance:
+    citation: J. M. Dyke et al., J. Chem. Soc., Faraday Trans. 2, 78 (1982), 1445.
+    collection: Journal of the Chemical Society, Faraday Transactions 2
+    provider: literature
+    source_id: registry:NF+
+    url: https://doi.org/10.1039/F29827801445
+  review_scope:
+  - state_existence
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 33146-36-0*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical Network v1.228, Argonne National Laboratory.
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1669
-  status: imported
-  tier: imported
+    citation: J. M. Dyke et al., J. Chem. Soc., Faraday Trans. 2, 78 (1982), 1445.
+    collection: Journal of the Chemical Society, Faraday Transactions 2
+    provider: literature
+    source_id: registry:NF+
+    url: https://doi.org/10.1039/F29827801445
+  source_declaration:
+    existence: confirmed
+    existence_source: Vacuum ultraviolet photoelectron bands assigned to the X2Pi
+      ion.
+    kind: ground
+    method: spectroscopy
+    review_scope:
+    - state_existence
+    source:
+      citation: J. M. Dyke et al., J. Chem. Soc., Faraday Trans. 2, 78 (1982), 1445.
+      collection: Journal of the Chemical Society, Faraday Transactions 2
+      provider: literature
+      url: https://doi.org/10.1039/F29827801445
+    status: reviewed
+    term: X2Pi
+  species: NF+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X2Pi
+  record_id: local-state:87d8f99f331b6cb1c8aa
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 1415.07
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory.
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 33146-36-0*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1669
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
       source_declaration:
         atct_formula: '[NF]+ (g)'
         published_uncertainty:
           absolute: 0.83
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory.
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 33146-36-0*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1669
+      status: reviewed
+      unit: kJ/mol
+      value: 1415.07
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 33146-36-0*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1669
+  record_id: ATcT_1.228:33146-36-0*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory.
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 33146-36-0*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1669
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: '[NF]+ (g)'
+          published_uncertainty:
+            absolute: 0.83
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+        status: reviewed
+        unit: kJ/mol
+        value: 1415.07
+    record_id: ATcT_1.228:33146-36-0*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory.
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 33146-36-0*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1669
+    species: NF+
+    status: imported
+    tier: imported
+  species: NF+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

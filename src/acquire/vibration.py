@@ -32,8 +32,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from math import exp
+from pathlib import Path
 
+from acquire import targets
+from acquire.results import Acquired, source_issue
 from acquire.targets import chemical_identity, ground_problem
+from reactgen.data_requests import DataRequest
 from reactgen.naming import parse_formula
 
 GAS_CONSTANT = 8.314462618  # J/(mol K)
@@ -56,6 +60,7 @@ class Quantum:
     source_record: dict = field(default_factory=dict)
     fit_temperature_range_K: tuple[float, float] | None = None
     modes: int | None = None
+    attempt_status: str | None = None
 
     @property
     def known(self) -> bool:
@@ -77,7 +82,10 @@ def fetch(
     composition: dict[str, dict[str, int]] | None = None,
 ) -> list[Quantum]:
     if not available():
-        return [Quantum(name, error="chemicals is not installed") for name in species]
+        return [
+            Quantum(name, error="chemicals is not installed", attempt_status="failed")
+            for name in species
+        ]
     shapes, counts = linear or {}, atoms or {}
     return [
         _one(name, shapes.get(name), counts.get(name), (composition or {}).get(name))
@@ -92,7 +100,7 @@ def _one(
     wanted: dict[str, int] | None = None,
 ) -> Quantum:
     if problem := ground_problem(name):
-        return Quantum(name, error=problem)
+        return Quantum(name, error=problem, attempt_status="not_supported")
     from chemicals.identifiers import CAS_from_any, search_chemical
 
     try:
@@ -102,20 +110,30 @@ def _one(
     except Exception as error:  # chemicals raises bare exceptions for an unknown name
         if type(error) is not Exception and not isinstance(error, ValueError | LookupError):
             raise
-        return Quantum(name, error=f"{type(error).__name__}: {str(error)[:50]}")
+        return Quantum(
+            name, error=f"{type(error).__name__}: {str(error)[:50]}", attempt_status="not_found"
+        )
     source_composition = parse_formula(formula)
     requested_composition = wanted or parse_formula(name)
     if not source_composition or (
         requested_composition and requested_composition != source_composition
     ):
-        return Quantum(name, error="source formula does not identify the requested composition")
+        return Quantum(
+            name,
+            error="source formula does not identify the requested composition",
+            attempt_status="identity_unresolved",
+        )
     actual_atoms = sum(source_composition.values())
     geometry = _geometry(linear, atoms, actual_atoms)
     if actual_atoms < 2:
-        return Quantum(name, error="an atom has no molecular vibrational modes")
+        return Quantum(
+            name, error="an atom has no molecular vibrational modes", attempt_status="not_supported"
+        )
     if geometry is None:
         return Quantum(
-            name, error="linear geometry is required for this effective-mode calculation"
+            name,
+            error="linear geometry is required for this effective-mode calculation",
+            attempt_status="not_supported",
         )
     result = _calculate(name, cas, formula, geometry, actual_atoms)
     return replace(
@@ -145,13 +163,15 @@ def _calculate(name: str, cas: str, formula: str, linear: bool, atoms: int) -> Q
 
     hc._load_Cp_data()
     if cas not in hc.TRC_gas_data.index:
-        return Quantum(name, error="no gas heat capacity tabulated")
+        return Quantum(name, error="no gas heat capacity tabulated", attempt_status="not_found")
     row = hc.TRC_gas_data.loc[cas]
     coefficients = [row[key] for key in ("a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7")]
 
     low, high = max(FIT_RANGE[0], float(row["Tmin"])), min(FIT_RANGE[1], float(row["Tmax"]))
     if high - low < 200:
-        return Quantum(name, error="validity range too narrow to fit")
+        return Quantum(
+            name, error="validity range too narrow to fit", attempt_status="not_supported"
+        )
 
     modes = 3 * atoms - (5 if linear else 6)
     temperatures = [low + (high - low) * i / (POINTS - 1) for i in range(POINTS)]
@@ -166,12 +186,13 @@ def _calculate(name: str, cas: str, formula: str, linear: bool, atoms: int) -> Q
 
     theta, note = _fit(temperatures, residual)
     if theta is None:
-        return Quantum(name, error=note)
+        return Quantum(name, error=note, attempt_status="not_supported")
     energy = theta / KELVIN_PER_EV
     if not MODEL_ENERGY_RANGE_EV[0] <= energy <= MODEL_ENERGY_RANGE_EV[1]:
         return Quantum(
             name,
             error=f"fitted {energy:.3f} eV is outside the supported effective-mode approximation",
+            attempt_status="not_supported",
         )
     return Quantum(
         name,
@@ -249,3 +270,36 @@ def records(found: list[Quantum], citation: str) -> list[dict]:
         for item in found
         if item.known
     ]
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    citation = inputs.get(
+        "citation", "chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500 K"
+    )
+    data = Acquired(
+        source={"provider": "internal_vibration", "source_type": "vibration", "citation": citation}
+    )
+    requested = targets.ground_inputs(inputs, requests, data)
+    for request in requested:
+        count = sum(request.target.composition.values())
+        if (
+            type(request.declared.get("atoms", count)) is not int
+            or request.declared.get("atoms", count) != count
+        ):
+            raise ValueError("vibration.atoms must agree with the requested composition")
+        linear = request.declared.get("linear")
+        found = fetch(
+            [request.query],
+            {request.query: linear} if linear is not None else None,
+            {request.query: count},
+            {request.query: request.target.composition},
+        )
+        for item in found:
+            if item.error:
+                data.failures[request.target.id, None] = source_issue(item)
+        data.add(targets.records_for(request, records(found, citation)), request.target.id)
+    return data
+
+
+INPUT_FIELDS = frozenset(["citation", "queries", "species"])
+FILE_FIELDS = frozenset(["species"])

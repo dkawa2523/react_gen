@@ -1,9 +1,5 @@
 schema_version: 1
 id: Ar_4s
-display_name: Ar(4s)
-aliases:
-- Ar(4s)
-- argon 4s manifold
 composition:
   Ar: 1
 charge: 0
@@ -15,56 +11,8 @@ classes:
 state:
   kind: excited
   label: 4s
-  configuration: 3p5 4s
-  excitation_energy_eV: 11.6
   resolution: lumped
-  members:
-  - Ar_1s5
-  - Ar_1s4
-  - Ar_1s3
-  - Ar_1s2
-properties:
-  mass_amu:
-    value: 39.948
-    unit: amu
-    source: NIST Chemistry WebBook SRD 69
-  polarizability_A3:
-    source: unchanged from Ar on excitation; mendeleev package, bundled periodic table,
-      dipole polarizability in atomic units
-    unit: A3
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic species
-  collision_radius_A:
-    source: unchanged from Ar on excitation; chemicals package bundled molecular property
-      tables, CAS 7440-37-1
-    unit: A
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  ionization_energy_eV:
-    value: 4.16
-    unit: eV
-    source: 15.7596 eV Ar ionization limit minus the 11.6 eV manifold energy
-  well_depth_K:
-    source: unchanged from Ar on excitation; chemicals package bundled molecular property
-      tables, CAS 7440-37-1
-    unit: K
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  enthalpy_formation_eV:
-    source: Ar enthalpy plus the 11.6 eV level energy
-    unit: eV
-    value: null
-    qualifier: lumped_population_unspecified
-    evidence_tier: imported
 metadata:
-  status: literature_supported
   notes:
   - The four 3p5 4s levels (1s5 11.548, 1s4 11.624, 1s3 11.723, 1s2 11.828 eV in NIST
     ASD) are carried as one lumped manifold at 11.6 eV.
@@ -75,5 +23,174 @@ metadata:
   - Collision radius and polarizability of the excited state are acquisition gaps.
   - A representative lumped level energy does not define population-weighted thermodynamics;
     the shifted ground NASA fit was withdrawn.
-thermo: null
 phase: gas
+records:
+- configuration: 3p5 4s
+  evidence_tier: curated
+  existence: unknown
+  members:
+  - Ar_1s5
+  - Ar_1s4
+  - Ar_1s3
+  - Ar_1s2
+  method: unknown
+  phase: gas
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: unchanged from Ar on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-37-1
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - collision_radius_A
+      source: unchanged from Ar on excitation; chemicals package bundled molecular
+        property tables, CAS 7440-37-1
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from Ar on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-37-1
+        unit: A
+        value: null
+      status: imported
+      unit: A
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic species
+      review_scope:
+      - dipole_moment_D
+      source: atomic species
+      source_declaration:
+        source: atomic species
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: Ar enthalpy plus the 11.6 eV level energy
+      qualifier: lumped_population_unspecified
+      review_scope:
+      - enthalpy_formation_eV
+      source: Ar enthalpy plus the 11.6 eV level energy
+      source_declaration:
+        evidence_tier: imported
+        qualifier: lumped_population_unspecified
+        source: Ar enthalpy plus the 11.6 eV level energy
+        unit: eV
+        value: null
+      status: imported
+      unit: eV
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:Ar_4s
+      review_scope:
+      - excitation_energy_eV
+      source: registry:Ar_4s
+      source_declaration: registry:Ar_4s
+      status: literature_supported
+      unit: eV
+      value: 11.6
+      evidence_tier: curated
+    ionization_energy_eV:
+      method: unknown
+      provenance:
+        citation: 15.7596 eV Ar ionization limit minus the 11.6 eV manifold energy
+      review_scope:
+      - ionization_energy_eV
+      source: 15.7596 eV Ar ionization limit minus the 11.6 eV manifold energy
+      source_declaration:
+        source: 15.7596 eV Ar ionization limit minus the 11.6 eV manifold energy
+        unit: eV
+        value: 4.16
+      status: imported
+      unit: eV
+      value: 4.16
+      evidence_tier: imported
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69
+      review_scope:
+      - mass_amu
+      source: NIST Chemistry WebBook SRD 69
+      source_declaration:
+        source: NIST Chemistry WebBook SRD 69
+        unit: amu
+        value: 39.948
+      status: imported
+      unit: amu
+      value: 39.948
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: unchanged from Ar on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - polarizability_A3
+      source: unchanged from Ar on excitation; mendeleev package, bundled periodic
+        table, dipole polarizability in atomic units
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from Ar on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+        unit: A3
+        value: null
+      status: imported
+      unit: A3
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: unchanged from Ar on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-37-1
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - well_depth_K
+      source: unchanged from Ar on excitation; chemicals package bundled molecular
+        property tables, CAS 7440-37-1
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from Ar on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-37-1
+        unit: K
+        value: null
+      status: imported
+      unit: K
+      evidence_tier: imported
+  provenance:
+    source_id: registry:Ar_4s
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:Ar_4s
+  source_declaration:
+    configuration: 3p5 4s
+    excitation_energy_eV: 11.6
+    kind: excited
+    label: 4s
+    members:
+    - Ar_1s5
+    - Ar_1s4
+    - Ar_1s3
+    - Ar_1s2
+    resolution: lumped
+  species: Ar@4s;kind=electronic;resolution=lumped
+  state:
+    kind: electronic
+    label: 4s
+    resolution: lumped
+  status: literature_supported
+  record_id: local-state:51ab8f42c4d6d5c9b6d7

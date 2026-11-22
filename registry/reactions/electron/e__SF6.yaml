@@ -12,29 +12,38 @@ channels:
   - species: SF6
     n: 1
   status: curated
-  threshold_eV: 0.0
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Christophorou and Olthoff, JPCRD 29, 267-330 (2000), doi:10.1063/1.1288407
-      status: needs_import
-      note: Import the evaluated elastic/momentum-transfer data before kinetic use.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+  notes:
+  - 'Elastic/momentum-transfer data review: Christophorou and Olthoff, JPCRD 29, 267-330
+    (2000), doi:10.1063/1.1288407.'
 - id: e_SF6_attachment_parent
   type: attachment
   products:
   - species: SF6-
     n: 1
   status: curated
-  threshold_eV: 0.0
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Christophorou and Olthoff (2000), doi:10.1063/1.1288407
-      status: needs_import
-      note: Nondissociative attachment is important below about 0.1 eV; import energy-dependent
-        data.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: curated
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+  notes:
+  - 'Christophorou and Olthoff (2000), doi:10.1063/1.1288407: nondissociative attachment
+    is important below about 0.1 eV.'
 - id: e_SF6_attachment_SF5m_F
   type: dissociative_attachment
   products:
@@ -43,18 +52,21 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 0.0
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Christophorou and Olthoff (2000), doi:10.1063/1.1288407
-      status: needs_import
-      note: The review reports near-zero and 0.38 eV SF5- structures; import the measured
-        curve.
   notes:
   - 'Classification corrected from attachment: electron capture produces dissociation
     fragments; parent-anion binding is not this channel''s condition.'
+  - Christophorou and Olthoff (2000), doi:10.1063/1.1288407 report near-zero and 0.38
+    eV SF5- structures.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
 - id: e_SF6_attachment_Fm_SF5
   type: dissociative_attachment
   products:
@@ -63,18 +75,21 @@ channels:
   - species: SF5
     n: 1
   status: literature_supported
-  threshold_eV: 2.0
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Christophorou and Olthoff (2000), doi:10.1063/1.1288407
-      status: needs_import
-      note: Approximate onset region from the evaluated review; use the measured curve
-        for rates.
   notes:
   - 'Classification corrected from attachment: electron capture produces dissociation
     fragments; parent-anion binding is not this channel''s condition.'
+  - The declared onset region is approximate in the evaluated review by Christophorou
+    and Olthoff (2000), doi:10.1063/1.1288407.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: literature_supported
+      unit: eV
+      value: 2.0
+      evidence_tier: curated
 - id: e_SF6_dissociation_SF5_F
   type: dissociation
   products:
@@ -85,14 +100,45 @@ channels:
   - species: F
     n: 1
   status: estimated
-  source_record: &neutral_fragment_source
-    source_id: doi:10.1063/1.1288407
-    citation: Christophorou and Olthoff (2000), Table 21, citing Ito et al.
-    url: https://doi.org/10.1063/1.1288407
   source_declaration:
     expected_threshold_eV: 9.6
     measured_threshold: unavailable
     scope: proposed neutral product partition
+  energy_properties:
+    delta_e_eV:
+      definition: products_minus_reactants
+      formation_reference:
+        temperature_K: 0.0
+      method: evaluated
+      provenance:
+        citation: J. Phys. Chem. A 129, 2462–2471 (2025), p.2468
+        collection: JPCA
+        provider: literature
+        record_id: 10.1021/acs.jpca.4c08301:SF6:D0
+        source_id: doi:10.1021/acs.jpca.4c08301
+        url: https://doi.org/10.1021/acs.jpca.4c08301
+      review_scope:
+      - delta_e_eV
+      source: J. Phys. Chem. A 129, 2462–2471 (2025), p.2468
+      source_declaration:
+        derivation: SF5+ from SF6 0 K photoionization appearance energy minus adiabatic
+          SF5 ionization energy.
+        scope: Adiabatic neutral ground-state SF6 -> SF5 + F endpoint difference at
+          0 K.
+        snapshot_source:
+          citation: Christophorou and Olthoff (2000), Table 21, citing Ito et al.
+          source_id: doi:10.1063/1.1288407
+          url: https://doi.org/10.1063/1.1288407
+      status: reviewed
+      uncertainty:
+        absolute: 1.4
+      unit: kcal/mol
+      value: 104.9
+      evidence_tier: reviewed
+  provenance: &id001
+    source_id: doi:10.1063/1.1288407
+    citation: Christophorou and Olthoff (2000), Table 21, citing Ito et al.
+    url: https://doi.org/10.1063/1.1288407
 - id: e_SF6_dissociation_SF4_2F
   type: dissociation
   products:
@@ -103,11 +149,11 @@ channels:
   - species: F
     n: 2
   status: estimated
-  source_record: *neutral_fragment_source
   source_declaration:
     expected_threshold_eV: 12.1
     measured_threshold: unavailable
     scope: proposed neutral product partition
+  provenance: *id001
 - id: e_SF6_dissociation_SF3_3F
   type: dissociation
   products:
@@ -118,13 +164,13 @@ channels:
   - species: F
     n: 3
   status: estimated
-  source_record: *neutral_fragment_source
   source_declaration:
     expected_threshold_eV: 16.0
     detected_fragment: SF3
     fragment_onset_eV: 16.0
     fragment_onset_estimated_uncertainty_eV: 0.5
     scope: fragment onset includes every channel producing SF3
+  provenance: *id001
 - id: e_SF6_dissociation_SF2_F2_2F
   type: dissociation
   products:
@@ -137,8 +183,25 @@ channels:
   - species: F
     n: 2
   status: literature_supported
-  threshold_eV: 18.6
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R4
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 18.6
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -157,8 +220,25 @@ channels:
   - species: F
     n: 3
   status: literature_supported
-  threshold_eV: 22.7
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R5
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 22.7
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -175,15 +255,20 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 16.0
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: Christophorou and Olthoff (2000), doi:10.1063/1.1288407
-      status: needs_import
-      note: SF5+ is the dominant positive fragment; 15.9 +/- 0.2 eV is the evaluated
-        electron-impact appearance energy, not a fitted rate input.
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      status: literature_supported
+      unit: eV
+      value: 16.0
+      evidence_tier: curated
+  notes:
+  - 'Christophorou and Olthoff (2000), doi:10.1063/1.1288407: SF5+ is the dominant
+    positive fragment; 15.9 +/- 0.2 eV is an electron-impact appearance energy, not
+    a fitted rate input.'
 - id: e_SF6_dissociative_ionization_SF4p_2F
   type: dissociative_ionization
   products:
@@ -194,8 +279,25 @@ channels:
   - species: F
     n: 2
   status: literature_supported
-  threshold_eV: 20.0
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R13
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 20.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -212,8 +314,25 @@ channels:
   - species: F
     n: 3
   status: literature_supported
-  threshold_eV: 20.5
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R14
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 20.5
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -232,8 +351,25 @@ channels:
   - species: F
     n: 2
   status: literature_supported
-  threshold_eV: 28.0
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R15
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 28.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -252,8 +388,25 @@ channels:
   - species: F
     n: 3
   status: literature_supported
-  threshold_eV: 37.5
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R16
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 37.5
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -272,8 +425,25 @@ channels:
   - species: F
     n: 4
   status: literature_supported
-  threshold_eV: 18.0
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R17
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 18.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -292,8 +462,25 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 23.0
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R18
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 23.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
@@ -308,17 +495,34 @@ channels:
   - species: F
     n: 2
   status: literature_supported
-  threshold_eV: 5.4
-  source_record:
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R31
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 5.4
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R31
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
 - id: e_SF6_attachment_SF3m_3F
   type: dissociative_attachment
   products:
@@ -327,17 +531,34 @@ channels:
   - species: F
     n: 3
   status: literature_supported
-  threshold_eV: 11.2
-  source_record:
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R32
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 11.2
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R32
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
 - id: e_SF6_attachment_SF2m_4F
   type: dissociative_attachment
   products:
@@ -346,17 +567,34 @@ channels:
   - species: F
     n: 4
   status: literature_supported
-  threshold_eV: 12.0
-  source_record:
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R33
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 12.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R33
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
 - id: e_SF6_attachment_Fm_SF4_F
   type: dissociative_attachment
   products:
@@ -367,17 +605,34 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  threshold_eV: 5.4
-  source_record:
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R35
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 5.4
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R35
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
 - id: e_SF6_attachment_F2m_SF4
   type: dissociative_attachment
   products:
@@ -386,17 +641,34 @@ channels:
   - species: SF4
     n: 1
   status: literature_supported
-  threshold_eV: 5.4
-  source_record:
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R36
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 5.4
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R36
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
 metadata:
   status: curated
   notes:

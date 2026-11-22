@@ -12,7 +12,6 @@ from reactgen.chemistry import parse_state_id
 from reactgen.network_matrix import MAX_MATRIX_COLUMNS, network_matrix_pages, network_matrix_png
 from reactgen.network_view import network_explorer_html
 from reactgen.pathway import (
-    PATHWAY_POLICY_FORMAT,
     analyze_pathways,
     checked_pathway_query,
     producer_pathway,
@@ -20,7 +19,7 @@ from reactgen.pathway import (
 from reactgen.pathway_view import pathway_png
 from reactgen.presentation import exploration_status_text, state_meaning
 from reactgen.reaction_graphs import energy_graphs, judgment_graph, reaction_diagram
-from reactgen.reaction_tables import state_labels
+from reactgen.reaction_tables import level_resolution_summary, state_labels
 
 
 def view(
@@ -33,37 +32,53 @@ def view(
     checked: bool = False,
     via: str | None = None,
     filename: str | None = None,
+    reactions: list[dict] | None = None,
+    selection: str = "",
 ) -> Path:
     """Render existing conclusions; pathway distance does not predict time or flux.
 
     Explicit seeds make a separate saved-context query over the same judgments.
     Seed electrons require explicit supply; internally generated electrons need
-    their producer pathway. Display filters do not change the scientific edge
-    set or source result.
+    their producer pathway. A reaction selection restricts the support graph
+    before traversal. The source result remains the same.
     """
     if kind not in {"network", "matrix", "pathway"}:
         raise ValueError("view kind must be network, matrix, or pathway")
-    if kind == "matrix" and (seeds or target is not None or checked or via is not None):
+    if kind == "matrix" and (
+        seeds or target is not None or checked or via is not None or reactions is not None
+    ):
         raise ValueError(
-            "matrix includes all candidates and does not use --seed, --target, --checked or --via"
+            "matrix includes all candidates and does not use --seed, --target, --checked, --via "
+            "or reaction selection"
         )
-    if via is not None and target is None:
-        raise ValueError("--via requires a saved state ID specified with --target")
-    states, reactions = document["states"], document["reactions"]
+    states = document["states"]
+    source_reactions = document["reactions"]
+    selected_reactions = source_reactions if reactions is None else reactions
+    level_summary = level_resolution_summary(selected_reactions)
+    if level_summary:
+        selection = " · ".join(filter(None, (selection, level_summary)))
     generation = document["metadata"]["generation"]
     exploration_status = exploration_status_text(generation)
-    supplied = tuple(sorted(set(seeds))) if seeds else _input_seeds(document)
-    if target is not None and target not in {state["id"] for state in states}:
-        raise ValueError(
-            f"unknown pathway target state: {target}. "
-            f"The state is absent from the saved candidates. {exploration_status}"
-        )
+    aliases = document["metadata"].get("verified_state_aliases", {})
+    supplied = (
+        tuple(sorted({aliases.get(seed, seed) for seed in seeds}))
+        if seeds
+        else _input_seeds(document)
+    )
+    target = aliases.get(target, target)
+    _validate_pathway_query(document, target, via, checked, exploration_status)
     names = state_labels(document)
     title = ", ".join(document["input"]["gases"])
     if kind == "matrix":
-        if len(reactions) > MAX_MATRIX_COLUMNS:
+        if len(source_reactions) > MAX_MATRIX_COLUMNS:
             return _matrix_index(
-                outdir, title, generation["scope"], exploration_status, states, names, reactions
+                outdir,
+                title,
+                generation["scope"],
+                exploration_status,
+                states,
+                names,
+                source_reactions,
             )
         return _publish_view(
             outdir,
@@ -72,20 +87,29 @@ def view(
                 case_name=title,
                 states=states,
                 state_names=names,
-                reactions=reactions,
+                reactions=source_reactions,
                 exploration_status=exploration_status,
             ),
         )
 
-    historical = document["metadata"].get("helper_view_format", 1) < PATHWAY_POLICY_FORMAT
+    if (
+        via is not None
+        and reactions is not None
+        and not any(reaction["id"] == via for reaction in reactions)
+        and any(reaction["id"] == via for reaction in source_reactions)
+    ):
+        raise ValueError(f"{via} does not match the reaction selection")
     pathways = _pathway_analysis(
-        document, supplied, override=bool(seeds) or (historical and (checked or via is not None))
+        document,
+        supplied,
+        reactions=reactions,
+        override=bool(seeds),
     )
     mode = "checked" if checked else "conditioned"
     if checked:
-        pathways = checked_pathway_query(states, reactions, pathways)
+        pathways = checked_pathway_query(states, selected_reactions, pathways)
     selected = (
-        producer_pathway(states, reactions, pathways, target=target, via=via, mode=mode)
+        producer_pathway(states, selected_reactions, pathways, target=target, via=via, mode=mode)
         if via is not None and target is not None
         else None
     )
@@ -100,8 +124,10 @@ def view(
             case_name=title,
             state_names=names,
             state_meanings={state["id"]: state_meaning(state) for state in states},
-            views=_assessment_views(reactions),
+            views=_assessment_views(selected_reactions),
             document=document,
+            reactions=selected_reactions,
+            selection=selection,
             target=target,
             pathways=pathways,
             mode=mode,
@@ -115,7 +141,9 @@ def view(
             view_label="Checked candidate pathway" if checked else "Conditioned candidates",
             states=states,
             state_names=names,
-            reactions=reactions,
+            reactions=selected_reactions,
+            selection=selection,
+            screening=document["input"].get("screening"),
             target=target,
             pathways=pathways,
             mode=mode,
@@ -126,6 +154,21 @@ def view(
         )
     default_name = "network.html" if kind == "network" else "pathway.png"
     return _publish_view(outdir, filename or default_name, payload)
+
+
+def _validate_pathway_query(
+    document: dict, target: str | None, via: str | None, checked: bool, exploration_status: str
+) -> None:
+    if via is not None and target is None:
+        raise ValueError("--via requires a saved state ID specified with --target")
+    layers = document.get("input", {}).get("screening", {}).get("layers")
+    if checked and layers is not None and "energy" not in layers:
+        raise ValueError("--checked requires the energy layer in input.screening.layers")
+    if target is not None and target not in {state["id"] for state in document["states"]}:
+        raise ValueError(
+            f"unknown pathway target state: {target}. "
+            f"The state is absent from the saved candidates. {exploration_status}"
+        )
 
 
 def plot(
@@ -165,13 +208,15 @@ def plot(
     )
 
 
-def _pathway_analysis(document: dict, supplied: tuple[str, ...], *, override: bool) -> dict:
-    existing = document.get("pathways") if not override else None
-    if existing is not None:
+def _pathway_analysis(
+    document: dict, supplied: tuple[str, ...], *, reactions: list[dict] | None, override: bool
+) -> dict:
+    existing = document.get("pathways")
+    if existing is not None and not override and reactions is None:
         return existing
     return analyze_pathways(
         document["states"],
-        document["reactions"],
+        document["reactions"] if reactions is None else reactions,
         seeds=supplied,
         conditions=document["input"].get("conditions", {}),
     )
@@ -248,6 +293,7 @@ def _assessment_views(reactions: list[dict]) -> list[dict]:
         "consistency": "Process consistency",
         "state": "Participant state support",
         "energy": "Collision energy condition",
+        "energy_comparison": "Collision energy across compared evidence",
         "thermochemistry": "Thermochemical assessment",
         "reaction_evidence": "Reaction evidence",
         "kinetics": "Rate coefficient availability",

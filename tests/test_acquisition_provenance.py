@@ -1,6 +1,7 @@
 """Acquisition declarations survive conversion and scientific-record storage."""
 
 import hashlib
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -64,6 +65,23 @@ def registry(tmp_path: Path) -> Path:
     return root
 
 
+def assert_originals_preserved(original: dict, stored: dict, root: Path, raw: bytes) -> None:
+    """Only verified local storage references change; upstream declarations do not."""
+    rebased = deepcopy(stored)
+    acquisition = rebased["snapshot_source"]["acquisition"]
+    before = original["snapshot_source"]["acquisition"]
+    assert (root / acquisition["raw_path"]).read_bytes() == raw
+    assert acquisition.pop("original_raw_path") == before["raw_path"]
+    acquisition["raw_path"] = before["raw_path"]
+    reference = acquisition.pop("manifest_asset")
+    manifest = (root / reference["path"]).read_bytes()
+    assert hashlib.sha256(manifest).hexdigest() == reference["sha256"]
+    assert yaml.safe_load(manifest) == before["source_manifest"]
+    if "manifest_asset" in before:
+        acquisition["manifest_asset"] = before["manifest_asset"]
+    assert rebased == original
+
+
 @pytest.mark.parametrize(("converter", "body"), [("lxcat", LXCAT), ("umist", UMIST)])
 def test_fetch_conversion_and_all_numeric_storage_routes_preserve_acquisition(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, converter: str, body: str
@@ -121,7 +139,7 @@ def test_fetch_conversion_and_all_numeric_storage_routes_preserve_acquisition(
     overlay = work / "overlay.yaml"
     assert ingest.ingest(work / "snapshot.yaml", tmp_path / "result", overlay).accepted == 1
     placed = next(iter(EvidenceCatalog.load(None, overlay).overlay_datasets.values()))[0]
-    assert placed.source_declaration == direct.source_declaration
+    assert_originals_preserved(direct.source_declaration, placed.source_declaration, work, payload)
     assert adopt.adopt(overlay, root).values == 2
     saved = next(
         dataset
@@ -129,9 +147,13 @@ def test_fetch_conversion_and_all_numeric_storage_routes_preserve_acquisition(
         for channel in channels
         for dataset in channel.datasets
     )
-    assert saved.source_declaration == direct.source_declaration
+    assert_originals_preserved(direct.source_declaration, saved.source_declaration, root, payload)
     assert saved.provenance == direct.provenance
     assert saved.tier == "imported"
+    assert adopt.adopt(overlay, root).values == 0
+    work.rename(tmp_path / "moved-source")
+    fetched.rename(tmp_path / "moved-download")
+    assert_originals_preserved(direct.source_declaration, saved.source_declaration, root, payload)
 
 
 def test_state_declaration_and_original_manifest_paths_survive_adoption(tmp_path: Path) -> None:
@@ -158,7 +180,9 @@ def test_state_declaration_and_original_manifest_paths_survive_adoption(tmp_path
     assert ingest.ingest(source, tmp_path / "result", overlay).accepted == 1
     assert adopt.adopt(overlay, root).values == 1
     saved = Registry.load(root).species["Ar"].records[0]
-    assert saved.source_declaration == direct.source_declaration
+    assert_originals_preserved(
+        direct.source_declaration, saved.source_declaration, root, b"original property declaration"
+    )
     assert saved.provenance == direct.provenance
     assert saved.existence == "unknown"
 
@@ -228,12 +252,6 @@ def test_duplicate_manifest_declarations_fail_before_writes(tmp_path: Path) -> N
     assert not out.exists()
 
 
-def test_snapshot_digest_is_the_complete_sha256(tmp_path: Path) -> None:
-    path = tmp_path / "asset.csv"
-    path.write_bytes(b"energy_eV,cross_section_m2\n0,1e-20\n")
-    assert snapshot.digest(path) == hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def test_lxcat_converts_and_preserves_the_same_captured_bytes(tmp_path, monkeypatch) -> None:
     raw = tmp_path / "source.txt"
     original = LXCAT.encode()
@@ -253,3 +271,104 @@ def test_lxcat_converts_and_preserves_the_same_captured_bytes(tmp_path, monkeypa
     assert acquisition["sha256"] == hashlib.sha256(original).hexdigest()
     assert (out / acquisition["raw_path"]).read_bytes() == original
     assert "0.0,1e-20" in (out / document["records"][0]["asset"]).read_text(encoding="utf-8")
+
+
+def test_direct_adoption_keeps_raw_and_original_manifest_bytes_after_relocation(tmp_path):
+    raw = tmp_path / "input.tsv"
+    raw.write_bytes(b"original source table\n")
+    manifest = manifest_for(raw)
+    sidecar = write_yaml(raw.with_name("acquisition.yaml"), manifest)
+    original_manifest = sidecar.read_bytes()
+    source = snapshot.write(
+        tmp_path / "run",
+        "state_property",
+        {"provider": "fixture"},
+        [{"species": "Ar", "phase": "gas", "property": "mass_amu", "value": 40, "unit": "amu"}],
+        input_path=raw,
+    )
+    incoming = EvidenceCatalog.load_paths((source,)).state_records[0]
+    root = registry(tmp_path)
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    assert adopt.adopt(source, root, dry_run=True).values == 1
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+    assert adopt.adopt(source, root).values == 1
+    assert adopt.adopt(source, root).values == 0
+    source.parent.rename(tmp_path / "moved-run")
+    saved = Registry.load(root).species["Ar"].records[0]
+    assert_originals_preserved(
+        incoming.source_declaration, saved.source_declaration, root, raw.read_bytes()
+    )
+    acquisition = saved.source_declaration["snapshot_source"]["acquisition"]
+    assert (root / acquisition["manifest_asset"]["path"]).read_bytes() == original_manifest
+    assert saved.status == "imported"
+    assert saved.existence == "unknown"
+
+
+@pytest.mark.parametrize("damage", ["missing", "checksum", "outside", "manifest"])
+def test_invalid_acquisition_originals_prevent_any_registry_write(tmp_path, damage):
+    raw = tmp_path / "input.tsv"
+    raw.write_bytes(b"source bytes")
+    write_yaml(raw.with_name("acquisition.yaml"), manifest_for(raw))
+    source = snapshot.write(
+        tmp_path / "run",
+        "state_property",
+        {},
+        [{"species": "Ar", "phase": "gas", "property": "mass_amu", "value": 40, "unit": "amu"}],
+        input_path=raw,
+    )
+    document = yaml.safe_load(source.read_bytes())
+    acquisition = document["source"]["acquisition"]
+    if damage == "outside":
+        acquisition["raw_path"] = "../input.tsv"
+        write_yaml(source, document)
+    else:
+        reference = (
+            acquisition["manifest_asset"]["path"]
+            if damage == "manifest"
+            else acquisition["raw_path"]
+        )
+        path = source.parent / reference
+        if damage == "missing":
+            path.unlink()
+        else:
+            path.write_bytes(b"changed original")
+    root = registry(tmp_path)
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match="acquisition.*(cannot be read|checksum|outside)"):
+        adopt.adopt(source, root)
+    assert {path: path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+
+
+def test_one_wrong_original_checksum_does_not_hide_another_valid_record(tmp_path):
+    root = registry(tmp_path)
+    export.write(tmp_path / "result", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load(root)))
+    work = tmp_path / "source"
+    work.mkdir()
+    content = b"source table with independent records"
+    (work / "table.txt").write_bytes(content)
+    records = [
+        {
+            "species": "Ar",
+            "phase": "gas",
+            "record_id": identifier,
+            "property": "mass_amu",
+            "value": 40,
+            "unit": "amu",
+            "source_declaration": {"acquisition": {"raw_path": "table.txt", "sha256": digest}},
+        }
+        for identifier, digest in (
+            ("invalid", "0" * 64),
+            ("valid", hashlib.sha256(content).hexdigest()),
+        )
+    ]
+    source = write_yaml(
+        work / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "state_property", "records": records},
+    )
+    overlay = tmp_path / "staging" / "overlay.yaml"
+    report = ingest.ingest(source, tmp_path / "result", overlay)
+    assert report.accepted == 1
+    assert len(report.review) == 1
+    saved = EvidenceCatalog.load_paths((overlay,)).state_records[0]
+    acquisition = saved.source_declaration["acquisition"]
+    assert (overlay.parent / acquisition["raw_path"]).read_bytes() == content

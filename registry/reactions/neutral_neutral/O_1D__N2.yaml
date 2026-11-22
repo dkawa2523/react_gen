@@ -30,10 +30,8 @@ channels:
         source_f_298_K: 1.1
         source_g_K: 20.0
         source_k_298_K: 3.1e-11
-      preferred: true
       reaction_order: 2
       reference_temperature_K: 298.0
-      representation: arrhenius
       review_scope:
       - rate_coefficient
       source:
@@ -71,6 +69,7 @@ channels:
         minimum: 100.0
         quantity: gas_temperature
         unit: K
+      form: arrhenius
   id: O1D_N2_quenching_O3P_term
   method: evaluated
   notes:
@@ -84,7 +83,9 @@ channels:
     species: N2
   review_scope:
   - channel_assertion
-  source_record:
+  status: literature_supported
+  type: quenching
+  provenance:
     accessed_date: '2026-10-12'
     applicability_review: Note A7 explicitly recommends 100-675 K, distinguished from
       the 104-673 K experimental-data span.
@@ -109,8 +110,6 @@ channels:
       1/298 K)); approximately one-standard-deviation evaluation bounds, not a rigorous
       statistical guarantee.'
     url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
-  status: literature_supported
-  type: quenching
 metadata:
   notes:
   - This source-supported thermal coefficient adds one measured/evaluated loss path;

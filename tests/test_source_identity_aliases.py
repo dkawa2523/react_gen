@@ -1,18 +1,32 @@
 """Lookup aliases retain acquisition context without changing scientific subjects."""
 
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from acquire import targets
 from reactgen import adopt, export, ingest, yamlio
-from reactgen.case import Case, Conditions, Limits
+from reactgen.case import Case, CollisionPair, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate, snapshot_state
 from reactgen.pipeline import analyze
-from reactgen.records import scientific_state_content, state_record_payload
-from reactgen.structure import StructureUnavailable, physical_state_key
+from reactgen.reaction_selection import selected_reactions
+from reactgen.records import (
+    MolecularIdentity,
+    Property,
+    SourceRef,
+    StateRecord,
+    scientific_state_content,
+    state_record_payload,
+)
+from reactgen.structure import (
+    StructureUnavailable,
+    physical_state_id,
+    physical_state_key,
+    structure_key,
+)
 
 ETHANOL = {
     "molecularFormula": "C2H6O",
@@ -21,6 +35,305 @@ ETHANOL = {
     "cas": "64-17-5",
     "inChI": "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3",
 }
+
+
+def test_an_edited_graph_does_not_choose_an_electronic_state_from_a_property_or_an_alias():
+    graph = "smiles:[H][H]"
+    inventory = {"H": 2}
+    hypothesis = candidate_state(inventory, 0, "composition", structure=graph)
+    ground = candidate_state(inventory, 0, structure=graph)
+    other = candidate_state(inventory, 0, "resolved", label="upper", structure=graph)
+    try:
+        structure_key(hypothesis)
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+
+    def observed(state, scope="nominate"):
+        return StateRecord(
+            state.id,
+            state,
+            existence="confirmed",
+            existence_source="state-resolved measurement",
+            tier="reviewed",
+            review_scope=("state_existence",),
+            candidate_scope=scope,
+        )
+
+    nominal = observed(candidate_state(inventory, 0))
+    formation = StateRecord(
+        ground.id, ground, properties={"excitation_energy_eV": Property(0.0, "eV")}
+    )
+    catalog = EvidenceCatalog(state_records=(nominal, formation))
+    assert catalog.identified_graph_state(hypothesis) is None
+
+    catalog = EvidenceCatalog(state_records=(observed(ground),))
+    assert catalog.identified_graph_state(hypothesis) == ground
+    labelled = candidate_state(inventory, 0, "composition", structure="smiles:[2H][2H]")
+    assert catalog.identified_graph_state(labelled) is None
+
+    records = (observed(ground), observed(other, "reference_only"))
+    assert EvidenceCatalog(state_records=records).identified_graph_state(hypothesis) is None
+
+
+def test_graph_abstraction_uses_independent_ground_states_and_round_trips(tmp_path):
+    hydrogen = candidate_state({"H": 1}, 0, structure="smiles:[H]")
+    try:
+        structure_key(hydrogen)
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+    case = Case(
+        "hydrogen abstraction",
+        ("H", "SiH4"),
+        supplies=(hydrogen.id,),
+        structures={"SiH4": "[SiH4]"},
+        screening=Screening(layers=("state", "energy"), processes=("neutral:radical_abstraction",)),
+        limits=Limits(max_depth=1, max_atoms=5),
+    )
+    catalog = EvidenceCatalog.load(Path(__file__).parents[1] / "registry")
+    result = analyze(case, catalog)
+    (channel,) = result.candidates.reactions.values()
+    products = [result.candidates.states[term.species] for term in channel.products]
+    assert {state.id.split("@", 1)[0] for state in products} == {"H2", "SiH3"}
+    assert all(state.structure and state.state.kind == "ground" for state in products)
+
+    output = tmp_path / "abstraction"
+    export.write(output, result)
+    document = export.read(output, verify_views=True)
+    assert [
+        identifier
+        for identifier in document["metadata"]["supply_state_ids"]
+        if identifier.split("@", 1)[0] == "H"
+    ] == [physical_state_id(hydrogen.id)]
+    (saved,) = document["reactions"]
+    difference = saved["thermochemical_calculations"]["state_energy_difference_eV"]
+    # The four state-scoped ATcT formation enthalpies use the same 0 K reference.
+    assert difference["value"] == pytest.approx(-0.56013, abs=1e-5)
+    assert difference["conditions"]["reference_temperature_K"] == 0.0
+    assert {term["target"] for term in difference["inputs"]} == {
+        term.species for term in (*channel.reactants, *channel.products)
+    }
+
+
+def test_scoped_graph_abstraction_refines_the_same_neutral_inventory_branch(tmp_path):
+    try:
+        structure_key(candidate_state({"H": 1}, 0, structure="smiles:[H]"))
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+    catalog = EvidenceCatalog.load(Path(__file__).parents[1] / "registry")
+
+    def evaluate(*processes):
+        case = Case(
+            "atom-mapped hydrogen transfer",
+            ("H", "SiH4"),
+            screening=Screening(layers=("state", "energy"), processes=processes),
+            limits=Limits(max_depth=1, max_atoms=5),
+        )
+        return analyze(case, catalog)
+
+    graph = evaluate("neutral:radical_abstraction")
+    (specific,) = graph.candidates.reactions.values()
+    net = evaluate("neutral:net_group_transfer")
+    (inventory,) = [
+        reaction
+        for reaction in net.candidates.reactions.values()
+        if reaction.equation_key == specific.equation_key
+    ]
+    assert inventory.transformation["kind"] == "group_transfer"
+
+    both = evaluate("neutral:net_group_transfer", "neutral:radical_abstraction")
+    (merged,) = [
+        reaction
+        for reaction in both.candidates.reactions.values()
+        if reaction.equation_key == specific.equation_key
+    ]
+    assert merged.id == specific.id
+    assert {item["kind"] for item in merged.transformation["alternatives"]} == {
+        "group_transfer",
+        "graph_edit",
+    }
+    assert any(
+        state.state.kind == "composition"
+        for reaction in both.candidates.reactions.values()
+        if reaction.process == "net_group_transfer"
+        for term in reaction.products
+        if (state := both.candidates.states[term.species]).composition == {"H": 3, "Si": 1}
+    )
+    claims = both.evaluation.reaction_assessments[merged.id]
+    assert all(claims[name].verdict == "pass" for name in ("consistency", "state", "energy"))
+    export.write(tmp_path, both)
+    saved = export.read(tmp_path, verify_views=True)
+    assert merged.id in {
+        item["id"] for item in selected_reactions(saved, process="net_group_transfer")
+    }
+    assert inventory.id not in {item["id"] for item in saved["reactions"]}
+
+
+def test_silane_graph_and_inventory_use_the_same_endpoints_in_downstream_channels(tmp_path):
+    try:
+        structure_key(candidate_state({"Si": 1, "H": 4}, 0, structure="smiles:[SiH4]"))
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+
+    case = Case(
+        "silane dissociation and atomic hydrogen ionization",
+        ("SiH4",),
+        supplies=("e",),
+        structures={"SiH4": "[SiH4]"},
+        conditions=Conditions(
+            collision_pairs=(
+                CollisionPair("e", "SiH4", 5, "com"),
+                CollisionPair("e", "H", 20, "com"),
+            )
+        ),
+        screening=Screening(
+            layers=("state", "energy", "reaction_evidence"),
+            processes=("electron:dissociation", "electron:ionization"),
+        ),
+        limits=Limits(max_depth=2, max_atoms=5, max_reactions=400),
+    )
+    catalog = EvidenceCatalog.load(Path(__file__).parents[1] / "registry")
+    result = analyze(case, catalog)
+    output = tmp_path / "silane"
+    export.write(output, result)
+    saved = export.read(output, verify_views=True)
+    states = {state["id"]: state for state in saved["states"]}
+    target_by_energy = {
+        pair["collision_energy_eV"]: pair["target_state"]
+        for pair in saved["input"]["conditions"]["collision_pairs"]
+    }
+    silane = target_by_energy[5]
+
+    def is_silyl_dissociation(row):
+        inputs = {term["species"] for term in row["reactants"]}
+        products = [states[term["species"]] for term in row["products"] if term["species"] != "e"]
+        return (
+            row["process"] == "dissociation"
+            and inputs == {"e", silane}
+            and len(products) == 2
+            and {state["id"].split("@", 1)[0] for state in products} == {"H", "SiH3"}
+            and all(state["state"]["kind"] == "ground" for state in products)
+        )
+
+    (dissociation,) = [row for row in saved["reactions"] if is_silyl_dissociation(row)]
+    difference = dissociation["thermochemical_calculations"]["state_energy_difference_eV"]
+    assert difference["value"] == pytest.approx(3.91794, abs=1e-5)
+    assert dissociation["assessments"]["energy"]["verdict"] == "pass"
+    transformation = dissociation["transformation"]
+    assert any(
+        witness["kind"] == "graph_edit"
+        for witness in transformation.get("alternatives", (transformation,))
+    )
+    hydrogen = target_by_energy[20]
+    assert hydrogen in {term["species"] for term in dissociation["products"]}
+
+    source_id = "e_H_ionization_IAEA_APID4"
+    (ionization,) = [
+        row
+        for row in saved["reactions"]
+        if any(record["id"] == source_id for record in row["evidence"]["records"])
+    ]
+    assert {term["species"] for term in ionization["reactants"]} == {"e", hydrogen}
+    assert saved["pathways"]["conditioned"]["reaction_layers"][ionization["id"]] == 2
+    assert ionization["assessments"]["reaction_evidence"]["verdict"] == "pass"
+    (record,) = [
+        record for record in ionization["evidence"]["records"] if record["id"] == source_id
+    ]
+    raw = next(record for record in catalog.reaction_records if record.id == source_id)
+    assert record["datasets"][0]["reaction_target"] == reaction_record_candidate(raw).id
+
+
+def test_competing_isomers_leave_the_nominal_feed_unassigned():
+    nominal = candidate_state({"C": 2, "H": 6, "O": 1}, 0)
+    smiles = ("CCO", "COC", "[13CH3]CO")
+    explicit = tuple(
+        candidate_state(nominal.composition, 0, structure=f"smiles:{graph}") for graph in smiles
+    )
+    try:
+        structure_key(explicit[0])
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+    records = tuple(
+        StateRecord(
+            graph,
+            nominal,
+            existence="confirmed",
+            existence_source="isomer-resolved measurement",
+            tier="reviewed",
+            review_scope=("state_existence",),
+            origin="registry",
+            molecular_identity=MolecularIdentity(
+                graph, SourceRef(citation=f"isomer {graph}", url="https://example.org/isomers")
+            ),
+        )
+        for graph in smiles[:2]
+    )
+    case = Case(
+        "ambiguous nominal name",
+        ("C2H6O",),
+        supplies=tuple(state.id for state in explicit),
+        screening=Screening(layers=(), processes=()),
+    )
+    expected = sorted([nominal.id, *(physical_state_id(state.id) for state in explicit)])
+    for offered in (records, records[::-1]):
+        analysis = analyze(case, EvidenceCatalog(state_records=offered))
+        assert analysis.metadata["supply_state_ids"] == expected
+
+
+@pytest.mark.parametrize("bind_ions", [False, True])
+def test_named_charge_endpoint_data_survives_registry_alias_binding(tmp_path, bind_ions):
+    try:
+        structure_key(candidate_state({"Si": 1, "H": 2}, 0, structure="smiles:[SiH2]"))
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+    # Coudert et al. report the adiabatic X → X+ ionization energy, and the
+    # reviewed electron affinity independently names the ground anion.
+    labelled_anion = candidate_state({"Si": 1, "H": 2}, -1, structure="smiles:[29SiH2-]")
+    case = Case(
+        "silylene charge endpoints",
+        ("SiH2",),
+        supplies=("e", "SiH2-", labelled_anion.id),
+        conditions=Conditions(collision_pairs=(CollisionPair("e", "SiH2", 10, "com"),)),
+        screening=Screening(layers=("state", "energy"), processes=("electron:ionization",)),
+        limits=Limits(max_depth=1, max_atoms=3),
+    )
+    catalog = EvidenceCatalog.load(Path(__file__).parents[1] / "registry")
+    if bind_ions:
+        source = SourceRef(citation="Test structure declaration", url="https://example.org/ions")
+        graphs = {"SiH2+@ground": "[SiH2+]", "SiH2-@ground": "[SiH2-]"}
+        catalog = EvidenceCatalog(
+            state_records=tuple(
+                replace(record, molecular_identity=MolecularIdentity(graph, source))
+                if (graph := graphs.get(record.candidate.id)) is not None
+                else record
+                for record in catalog.state_records
+            )
+        )
+    export.write(tmp_path, analyze(case, catalog))
+    saved = export.read(tmp_path, verify_views=True)
+    aliases = saved["metadata"]["verified_state_aliases"]
+    neutral = aliases["SiH2@ground"]
+    ions = ("SiH2+@ground", "SiH2-@ground")
+    assert all((ion in aliases) is bind_ions for ion in ions)
+    cation, anion = (aliases.get(ion, ion) for ion in ions)
+    states = {row["id"]: row for row in saved["states"]}
+    assert states[anion]["assessments"]["electron_binding"]["verdict"] == "pass"
+    isotope = states[physical_state_id(labelled_anion.id)]
+    assert isotope["assessments"]["electron_binding"]["verdict"] == "unknown"
+    (ionization,) = [
+        row
+        for row in saved["reactions"]
+        if row["process"] == "ionization"
+        and {term["species"] for term in row["reactants"]} == {"e", neutral}
+        and {term["species"] for term in row["products"]} == {"e", cation}
+    ]
+    energy = ionization["thermochemical_calculations"]["state_energy_difference_eV"]
+    assert energy["value"] == pytest.approx(9.16)
+    assert ionization["assessments"]["energy"]["verdict"] == "pass"
+    assert any(term.get("related_state") == cation for term in energy["inputs"])
+    assert any(
+        record["properties"].get("ionization_energy_eV", {}).get("related_state") == "SiH2+@ground"
+        for record in states[neutral]["evidence"]["records"]
+    )
 
 
 def write(path: Path, document: dict) -> Path:
@@ -60,7 +373,10 @@ def test_requested_names_resolve_to_one_independent_source_structure(tmp_path, r
         offered.reverse()
     assert {record["structure"] for record in offered} == {ETHANOL["inChI"]}
     paths = tuple(
-        write(tmp_path / f"snapshot-{i}.yaml", {"records": [record]})
+        write(
+            tmp_path / f"snapshot-{i}.yaml",
+            {"snapshot_version": 1, "kind": "scientific_records", "records": [record]},
+        )
         for i, record in enumerate(offered)
     )
     catalog = EvidenceCatalog.load_paths(paths)
@@ -109,7 +425,10 @@ def test_lookup_aliases_round_trip_through_ingest_and_adopt_without_scientific_c
     )
     export.write(bundle, analyze(case, EvidenceCatalog()))
     for i, record in enumerate(offered):
-        source = write(tmp_path / f"snapshot-{i}.yaml", {"records": [record]})
+        source = write(
+            tmp_path / f"snapshot-{i}.yaml",
+            {"snapshot_version": 1, "kind": "scientific_records", "records": [record]},
+        )
         assert ingest.ingest(source, bundle, overlay).accepted == 1
     catalog = EvidenceCatalog.load_paths((overlay,))
     assert len(catalog.state_records) == 2
@@ -133,6 +452,7 @@ def test_source_specific_property_remains_related_to_an_unidentified_formula(tmp
                 "value": -2.43,
                 "unit": "eV",
                 "status": "reviewed",
+                "review_scope": ["enthalpy_formation_eV"],
                 "formation_reference": {
                     "temperature_K": 298.15,
                     "basis": "standard_elements",
@@ -143,7 +463,10 @@ def test_source_specific_property_remains_related_to_an_unidentified_formula(tmp
         ],
         identity=ETHANOL,
     )[0]
-    path = write(tmp_path / "snapshot.yaml", {"records": [record]})
+    path = write(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "scientific_records", "records": [record]},
+    )
     catalog = EvidenceCatalog.load_paths((path,))
     source = snapshot_state(record, {})
     assert source is not None
@@ -179,6 +502,8 @@ def test_verified_smiles_aliases_bind_reaction_and_state_evidence(tmp_path, monk
     snapshot = write(
         tmp_path / "source.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "scientific_records",
             "records": [
                 {
                     "species": "N2@ground;structure=smiles:[N]#[N]",
@@ -187,6 +512,7 @@ def test_verified_smiles_aliases_bind_reaction_and_state_evidence(tmp_path, monk
                     "value": 28,
                     "unit": "amu",
                     "status": "reviewed",
+                    "review_scope": ["mass_amu"],
                 },
                 {
                     "reaction": declaration,
@@ -212,10 +538,11 @@ def test_verified_smiles_aliases_bind_reaction_and_state_evidence(tmp_path, monk
                             "definition": "products_minus_reactants",
                             "evidence_tier": "reviewed",
                             "status": "reviewed",
+                            "review_scope": ["delta_e_eV"],
                         }
                     },
                 },
-            ]
+            ],
         },
     )
     case = Case(
@@ -231,7 +558,10 @@ def test_verified_smiles_aliases_bind_reaction_and_state_evidence(tmp_path, monk
     output = tmp_path / "result"
     export.write(output, analyze(case, EvidenceCatalog.load_paths((snapshot,))))
     saved = export.read(output, verify_views=True)
-    state = next(state for state in saved["states"] if state["structure"] == "smiles:N#N")
+    # Electronic and vibrational levels share the nuclear graph; the source
+    # mass belongs to the declared ground state, not the first graph match.
+    ground_id = physical_state_id(candidate_state({"N": 2}, 0, structure="smiles:N#N").id)
+    state = next(state for state in saved["states"] if state["id"] == ground_id)
     channel = next(
         channel
         for channel in saved["reactions"]
@@ -289,6 +619,44 @@ def test_structure_comparison_keeps_isotopes_isomers_and_levels_distinct():
     assert physical_state_key(ethanol) != physical_state_key(ether)
 
 
+def test_input_graph_aliases_share_supply_and_conditions_without_inventing_products(tmp_path):
+    first, alternate, ether = (
+        candidate_state({"C": 2, "H": 6, "O": 1}, 0, structure=f"smiles:{smiles}")
+        for smiles in ("CCO", "OCC", "COC")
+    )
+    try:
+        structure_key(first)
+    except StructureUnavailable as error:
+        pytest.skip(str(error))
+    ethanol, alias, isomer = physical_state_id(first.id), alternate.id, ether.id
+    case = Case(
+        "verified supply aliases",
+        ("He",),
+        supplies=("e", alias, isomer, first.id),
+        conditions=Conditions(collision_pairs=(CollisionPair("e", alias, 3, "com"),)),
+        reactions=(RequestedReaction(f"e + {alias} -> e + C2H6O", "elastic"),),
+        limits=Limits(max_depth=1, max_atoms=9, max_reactions=40),
+    )
+    output = tmp_path / "result"
+    export.write(output, analyze(case, EvidenceCatalog()))
+    saved = export.read(output, verify_views=True)
+    assert saved["metadata"]["supply_state_ids"] == sorted(
+        {"He@ground", "e", ethanol, physical_state_id(isomer)}
+    )
+    assert alias in saved["input"]["supplies"]
+    assert saved["metadata"]["input_structure_bindings"][alias] == {
+        "smiles": "OCC",
+        "state": ethanol,
+    }
+    assert saved["input"]["conditions"]["collision_pairs"][0]["target_state"] == ethanol
+    requested = next(row for row in saved["reactions"] if row["origin"] == "requested")
+    assert {term["species"] for term in requested["products"]} == {
+        candidate_state(first.composition, 0).id,
+        "e",
+    }
+    assert requested["assessments"]["consistency"]["verdict"] == "fail"
+
+
 @pytest.mark.parametrize("verify_graph", [False, True], ids=["binding", "rdkit"])
 def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
     tmp_path, monkeypatch, verify_graph
@@ -311,6 +679,8 @@ def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
     external = write(
         tmp_path / "external.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "scientific_records",
             "records": [
                 {
                     "id": "independent-formula-state",
@@ -327,7 +697,7 @@ def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
                     "type": "dissociation",
                     "status": "reviewed",
                 },
-            ]
+            ],
         },
     )
     registry = Path(__file__).resolve().parents[1] / "registry"
@@ -343,11 +713,18 @@ def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
     output = tmp_path / "result"
     export.write(output, analyze(case, catalog))
     saved = export.read(output, verify_views=True)
-    oxygen = next(item for item in saved["states"] if item["structure"] == "smiles:O=O")
+    oxygen = next(
+        item
+        for item in saved["states"]
+        if item["structure"] == "smiles:O=O" and item["state"]["kind"] == "ground"
+    )
     assert oxygen["evidence"]["match"] == "exact"
-    (state_record,) = oxygen["evidence"]["records"]
-    assert state_record["candidate"]["id"] == "O2@ground"
-    assert state_record["molecular_identity"]["source"]["record_id"] == "C7782447"
+    state_records = oxygen["evidence"]["records"]
+    assert {record["candidate"]["id"] for record in state_records} == {"O2@ground"}
+    assert {record["molecular_identity"]["source"]["record_id"] for record in state_records} == {
+        "C7782447",
+        "O2",
+    }
     assert any(
         item["properties"].get("mass_amu", {}).get("value") == 35
         for item in oxygen["evidence"]["related_records"]
@@ -365,15 +742,10 @@ def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
     difference = channel["thermochemical_calculations"]["state_energy_difference_eV"]
     assert difference["value"] == pytest.approx(5.1167, abs=2e-4)
     assert any(term.get("record_id") == channel_record["id"] for term in difference["inputs"])
-    raw_datasets = channel_record["datasets"]
     raw_record = next(
         record for record in catalog.reaction_records if record.id == channel_record["id"]
     )
     assert channel_record["source_declaration"] == raw_record.source_declaration
-    assert raw_datasets
-    assert {item["reaction_target"] for item in raw_datasets} == {
-        reaction_record_candidate(raw_record).id
-    }
 
     fluorine = catalog.state(candidate_state({"F": 2}, 0, structure="smiles:FF"))
     assert fluorine.match == "exact"
@@ -382,7 +754,7 @@ def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
     formation = next(record for record in fluorine.records if record.provenance.provider == "ATcT")
     assert formation.record_id == "ATcT_1.228:7782-41-4*0"
     assert formation.molecular_identity.source.record_id == "7782-41-4*0"
-    assert all(record.thermo is None for record in fluorine.records if record.record_id)
+    assert formation.thermo is None
 
     isotope = candidate_state({"O": 2}, 0, structure="smiles:[18O]=[18O]")
     assert catalog.state(isotope).match != "exact"

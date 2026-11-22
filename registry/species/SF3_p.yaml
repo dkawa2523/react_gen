@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: SF3+
-display_name: SF3+
 composition:
   S: 1
   F: 3
@@ -12,58 +11,106 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 89.0604514
-    unit: amu
-    source: SF3 neutral mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: null
-    unit: D
-    source: null
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  enthalpy_formation_eV:
-    value: null
-    unit: eV
-    source: null
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: literature_supported
   notes:
   - Parent ion introduced by the reusable SF3 total-ionization channel.
-thermo:
-  high:
-  - 8.1385016
-  - 0.0021288914
-  - -9.4836822e-07
-  - 1.8607436e-10
-  - -1.3271729e-14
-  - 44486.73
-  - -15.4212422
-  low:
-  - 1.0018508
-  - 0.029755155
-  - -4.3356794e-05
-  - 3.0554964e-08
-  - -8.4633479e-12
-  - 46044.184
-  - 19.4445008
-  source: cantera bundled thermodynamic data, listed as SF3+ in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:SF3+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:SF3+
+      source_declaration: registry:SF3+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: SF3 neutral mass minus electron mass
+      review_scope:
+      - mass_amu
+      source: SF3 neutral mass minus electron mass
+      source_declaration:
+        source: SF3 neutral mass minus electron mass
+        unit: amu
+        value: 89.0604514
+      status: imported
+      unit: amu
+      value: 89.0604514
+      evidence_tier: imported
+  provenance:
+    source_id: registry:SF3+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:SF3+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: SF3+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 8.1385016
+    - 0.0021288914
+    - -9.4836822e-07
+    - 1.8607436e-10
+    - -1.3271729e-14
+    - 44486.73
+    - -15.4212422
+    low:
+    - 1.0018508
+    - 0.029755155
+    - -4.3356794e-05
+    - 3.0554964e-08
+    - -8.4633479e-12
+    - 46044.184
+    - 19.4445008
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as SF3+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as SF3+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 8.1385016
+      - 0.0021288914
+      - -9.4836822e-07
+      - 1.8607436e-10
+      - -1.3271729e-14
+      - 44486.73
+      - -15.4212422
+      low:
+      - 1.0018508
+      - 0.029755155
+      - -4.3356794e-05
+      - 3.0554964e-08
+      - -8.4633479e-12
+      - 46044.184
+      - 19.4445008
+      source: cantera bundled thermodynamic data, listed as SF3+ in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:ad03dd36de7605aff470

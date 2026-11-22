@@ -1,0 +1,83 @@
+schema_version: 1
+id: C4F8_cyclic
+phase: gas
+composition:
+  C: 4
+  F: 8
+charge: 0
+structure: smiles:FC1(F)C(F)(F)C(F)(F)C1(F)F
+classes:
+- neutral
+- molecule
+state:
+  kind: ground
+metadata:
+  notes:
+  - Cyclic octafluorobutane CAS 115-25-3; NIST Chemistry WebBook https://webbook.nist.gov/cgi/cbook.cgi?ID=C115253&Mask=1
+records:
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 115-25-3
+      review_scope:
+      - dipole_moment_D
+      source: chemicals package bundled molecular property tables, CAS 115-25-3
+      source_declaration:
+        source: chemicals package bundled molecular property tables, CAS 115-25-3
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 115-25-3
+      review_scope:
+      - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 115-25-3
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 115-25-3
+        unit: eV
+        value: -15.987922
+      status: imported
+      unit: eV
+      value: -15.987922
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 115-25-3
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 115-25-3
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 115-25-3
+        unit: J/mol/K
+        value: 400.92
+      status: imported
+      unit: J/mol/K
+      value: 400.92
+      evidence_tier: imported
+  provenance:
+    source_id: registry:C4F8_cyclic
+  review_scope: []
+  source:
+    source_id: registry:C4F8_cyclic
+  source_declaration:
+    kind: ground
+  species: C4F8@ground;structure=smiles%3AFC1%28F%29C%28F%29%28F%29C%28F%29%28F%29C1%28F%29F
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+  structure: smiles:FC1(F)C(F)(F)C(F)(F)C1(F)F
+  record_id: local-state:43f7378014e4d9a1b3fd

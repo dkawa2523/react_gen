@@ -2,6 +2,8 @@
 root_packages =
     reactgen
     acquire
+    reactgen_compute
+    reactgen_workflow
 include_external_packages = True
 
 [importlinter:contract:analysis-ownership]
@@ -11,6 +13,7 @@ source_modules =
     reactgen.pipeline
     reactgen.generate
     reactgen.assessment
+    reactgen.process
 forbidden_modules =
     reactgen.cli
     reactgen.adopt
@@ -19,6 +22,7 @@ forbidden_modules =
     reactgen.views
     reactgen.needs
     reactgen.presentation
+    reactgen_workflow
 
 [importlinter:contract:projection-ownership]
 name = views do not rerun analysis or access evidence storage
@@ -32,21 +36,41 @@ forbidden_modules =
     reactgen.pipeline
     reactgen.generate
     reactgen.assessment
+    reactgen.process
     reactgen.screening
     reactgen.numeric
     reactgen.evidence
     reactgen.registry
 
 [importlinter:contract:reactgen-offline]
-name = reactgen never reaches the network or the acquisition tools
+name = local scientific core stays offline; explicit CLI run owns external operations
 type = forbidden
 source_modules =
     reactgen
 forbidden_modules =
     acquire
+    reactgen_compute
     http
     urllib
     socket
 ignore_imports =
     # urllib.parse is used only for local canonical-ID text encoding.
     reactgen.chemistry -> urllib
+    # Only the explicit run command crosses the offline boundary.
+    reactgen.cli -> reactgen_workflow.config
+    reactgen.cli -> reactgen_workflow.runner
+
+[importlinter:contract:compute-ownership]
+name = explicit calculations use scientific types without running analysis or acquisition
+type = forbidden
+source_modules =
+    reactgen_compute
+forbidden_modules =
+    acquire
+    reactgen.pipeline
+    reactgen.generate
+    reactgen.assessment
+    reactgen.export
+    reactgen.views
+    reactgen.adopt
+    reactgen.ingest

@@ -4,15 +4,24 @@ from __future__ import annotations
 
 import csv
 import io
-import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
-from reactgen.presentation import reaction_equation, state_name
+from reactgen.model import (
+    DECLARED_COLLISION_MARGINS,
+    GROUP_ENERGY_LOWER,
+    GROUP_ENERGY_UPPER,
+)
+from reactgen.presentation import reaction_equation, reaction_observable_rows, state_name
+from reactgen.reaction_selection import VERDICTS
 
-VERDICTS = ("pass", "fail", "unknown", "not_applicable")
 _IDENTITY = ("equation", "family", "process", "stabilization")
 _INDEX_JUDGMENTS = ("conservation", "consistency", "energy", "reaction_evidence")
+LEVEL_RESOLUTION_COLUMNS = (
+    "level_resolution_reason",
+    "level_resolution_coverage",
+    "level_resolution_unverified_roles",
+)
 _CLAIM = (
     "verdict",
     "label",
@@ -36,51 +45,88 @@ _ENERGY_COLUMNS = (
     "collision_energy_margin_eV",
     "collision_input",
 )
+_GROUP_ENERGY_COLUMNS = (GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER)
 _THERMOCHEMISTRY_COLUMNS = (
     "delta_h_eV",
     "delta_h_reference_temperature_K",
     "delta_h_standard_pressure_Pa",
     "delta_g_eV",
 )
+_STANDARD_ENTHALPY_COLUMNS = (
+    "delta_h_standard_eV",
+    "delta_h_standard_temperature_K",
+    "delta_h_standard_reference_pressure_Pa",
+)
 _KINETICS_COLUMNS = ("numerical_use", "quantity", "value", "unit", "dataset_id")
 _JUDGMENT_COLUMNS = {
     "energy": _ENERGY_COLUMNS,
+    "energy_comparison": (*_ENERGY_COLUMNS, *DECLARED_COLLISION_MARGINS),
     "thermochemistry": _THERMOCHEMISTRY_COLUMNS,
-    "reaction_evidence": ("declared_threshold_eV",),
     "kinetics": _KINETICS_COLUMNS,
 }
-_LEGACY_INPUT = re.compile(
-    r"conditions(?:\.collision_pairs\[(\d+)\])?\."
-    r"(collision_energy_eV|electron_energy_eV|ion_energy_eV)"
+_OBSERVABLE_COLUMNS = (
+    "quantity",
+    "value",
+    "unit",
+    "definition",
+    "qualifier",
+    "temperature_K",
+    "standard_pressure_Pa",
+    "path_id",
+    "direction",
+    "tier",
+    "status",
+    "record_status",
+    "source",
+    "record_id",
+    "record_ref",
 )
 
 
-def selected_reactions(
-    payload: dict,
-    *,
-    family: str | None = None,
-    process: str | None = None,
-    verdicts: Mapping[str, str] | None = None,
-) -> list[dict]:
-    """Intersect exact family, process and independently saved verdicts."""
-    rows = payload["reactions"]
-    filters = verdicts or {}
-    saved = {name for row in rows for name in row["assessments"]}
-    for name, verdict in filters.items():
-        if name not in saved:
-            raise ValueError(f"reaction judgment {name!r} is not saved")
-        if verdict not in VERDICTS:
-            raise ValueError(f"unknown verdict: {verdict}")
-    return [
-        row
-        for row in rows
-        if (family is None or row["family"] == family)
-        and (process is None or row["process"] == process)
-        and all(
-            row["assessments"].get(name, {}).get("verdict") == value
-            for name, value in filters.items()
+def level_resolution_fields(reaction: dict) -> dict[str, str]:
+    """The selection explanation used by the reaction and DNT tables."""
+    if not (details := reaction.get("level_resolution")):
+        return {}
+    return {
+        "level_resolution_reason": " | ".join(item["reason"] for item in details),
+        "level_resolution_coverage": " | ".join(
+            f"{item['represented_combinations']} / {item['required_combinations'] or 'unverified'}"
+            for item in details
+            if item["represented_combinations"] is not None
+        ),
+        "level_resolution_unverified_roles": " | ".join(
+            str(len(item["unverified_role_reaction_ids"]))
+            for item in details
+            if item["unverified_role_reaction_ids"]
+        ),
+    }
+
+
+def level_resolution_summary(reactions: Iterable[dict]) -> str:
+    """Summarize incomplete group representation for a selected graph."""
+    retained: set[str] = set()
+    excluded: set[str] = set()
+    uncertain: set[str] = set()
+    for reaction in reactions:
+        for detail in reaction.get("level_resolution", ()):
+            identifier = detail["group_reaction_id"]
+            if detail.get("unverified_role_reaction_ids"):
+                uncertain.add(identifier)
+            if detail["reason"] == "group_excluded":
+                excluded.add(identifier)
+            elif detail["reason"] != "reaction_roles_unverified":
+                retained.add(identifier)
+    return "; ".join(
+        label
+        for label in (
+            f"Group channels retained for incomplete level resolution: {len(retained)}"
+            if retained
+            else "",
+            f"Group channels excluded by saved judgments: {len(excluded)}" if excluded else "",
+            f"Group channels with unverified role overlap: {len(uncertain)}" if uncertain else "",
         )
-    ]
+        if label
+    )
 
 
 def state_labels(payload: dict) -> dict[str, str]:
@@ -93,14 +139,12 @@ def state_labels(payload: dict) -> dict[str, str]:
     }
 
 
-def energy_values(payload: dict, reaction: dict) -> dict:
+def energy_values(reaction: dict) -> dict:
     """Read the collision binding and values retained by the energy calculation."""
     calculations = reaction.get("thermochemical_calculations", {})
     margin = calculations.get("collision_energy_margin_eV", {})
     incident: dict = next((term for term in margin.get("inputs", ()) if "input" in term), {})
     incident_energy = incident.get("energy_eV")
-    if "input" in incident and "energy_eV" not in incident:
-        incident_energy = _archived_incident_energy(payload, incident["input"])
     entrance = None
     if "input" in incident and not all(
         incident.get(role) for role in ("projectile_state", "target_state")
@@ -124,64 +168,132 @@ def energy_values(payload: dict, reaction: dict) -> dict:
         ),
         "collision_energy_margin_eV": margin.get("value"),
         "collision_input": incident.get("input"),
+        **{key: calculations[key]["value"] for key in _GROUP_ENERGY_COLUMNS if key in calculations},
+        **{
+            key: calculations[key]["value"]
+            for key in DECLARED_COLLISION_MARGINS
+            if key in calculations
+        },
     }
 
 
-def _archived_incident_energy(payload: dict, reference: str) -> float | None:
-    """Resolve the exact saved input path in archives without a copied value."""
-    match = _LEGACY_INPUT.fullmatch(reference)
-    if match is None:
-        return None
-    index, quantity = match.groups()
-    conditions = payload.get("input", {}).get("conditions", {})
-    if index is None:
-        return conditions.get(quantity)
-    pairs = conditions.get("collision_pairs", ())
-    number = int(index)
-    return pairs[number].get(quantity) if number < len(pairs) else None
+def saved_collision_margins(reaction: dict) -> tuple[float, ...]:
+    """Return the distinct numerical residuals already compared for this branch."""
+    margin = reaction.get("thermochemical_calculations", {}).get("collision_energy_margin_eV", {})
+    return tuple(
+        sorted(
+            {
+                value
+                for item in (margin, *margin.get("alternatives", ()))
+                if (value := item.get("value")) is not None
+            }
+        )
+    )
+
+
+def saved_declared_collision_intervals(reaction: dict) -> tuple[tuple[float, float], ...]:
+    """Pair the two retained bounds by their scientific record."""
+    calculations = reaction.get("thermochemical_calculations", {})
+    limits = []
+    for quantity in DECLARED_COLLISION_MARGINS:
+        result = calculations.get(quantity, {})
+        limits.append(
+            {
+                refs: item["value"]
+                for item in (result, *result.get("alternatives", ()))
+                if item.get("value") is not None
+                and (
+                    refs := tuple(
+                        term["record_ref"] for term in item["inputs"] if "record_ref" in term
+                    )
+                )
+            }
+        )
+    lower, upper = limits
+    return tuple(sorted({(lower[ref], upper[ref]) for ref in lower.keys() & upper.keys()}))
 
 
 def reaction_table(
     payload: dict,
     *,
-    family: str | None = None,
-    process: str | None = None,
-    verdicts: Mapping[str, str] | None = None,
+    reactions: list[dict] | None = None,
 ) -> str:
     """Provide the compact index used to find and cross-reference candidates."""
-    reactions = selected_reactions(payload, family=family, process=process, verdicts=verdicts)
-    columns = tuple(f"{name}_verdict" for name in _INDEX_JUDGMENTS)
+    reactions = payload["reactions"] if reactions is None else reactions
+    names: tuple[str, ...] = _INDEX_JUDGMENTS
+    if any("energy_comparison" in row["assessments"] for row in payload["reactions"]):
+        names = (*names, "energy_comparison")
+    columns = tuple(f"{name}_verdict" for name in names)
+    level_columns = (
+        LEVEL_RESOLUTION_COLUMNS if any(row.get("level_resolution") for row in reactions) else ()
+    )
     rows = (
         identity
         | {
             column: reaction["assessments"].get(name, {}).get("verdict")
-            for name, column in zip(_INDEX_JUDGMENTS, columns, strict=True)
+            for name, column in zip(names, columns, strict=True)
         }
+        | level_resolution_fields(reaction)
         for identity, reaction in _reaction_rows(payload, reactions)
     )
-    return csv_text(rows, (*_IDENTITY, *columns, "id"))
+    return csv_text(rows, (*_IDENTITY, *columns, *level_columns, "id"))
+
+
+def reaction_observable_table(payload: dict) -> str | None:
+    """List condition-specific reaction quantities with one row per declaration."""
+    matched = []
+    quantities = {}
+    for reaction in payload["reactions"]:
+        if rows := list(reaction_observable_rows(reaction)):
+            matched.append(reaction)
+            quantities[reaction["id"]] = rows
+    if not matched:
+        return None
+    return csv_text(
+        (
+            identity | row
+            for identity, reaction in _reaction_rows(payload, matched)
+            for row in quantities[reaction["id"]]
+        ),
+        (*_IDENTITY, *_OBSERVABLE_COLUMNS, "id"),
+    )
 
 
 def judgment_tables(
     payload: dict,
     *,
-    family: str | None = None,
-    process: str | None = None,
-    verdicts: Mapping[str, str] | None = None,
+    reactions: list[dict] | None = None,
     judgment: str | None = None,
 ) -> dict[str, str]:
     """One reaction table per recorded judgment, with its own values and work."""
-    reactions = selected_reactions(payload, family=family, process=process, verdicts=verdicts)
+    reactions = payload["reactions"] if reactions is None else reactions
     rows = _reaction_rows(payload, reactions)
     names = _judgment_names(payload["reactions"], judgment)
+    columns = dict(_JUDGMENT_COLUMNS)
+    level_columns = (
+        LEVEL_RESOLUTION_COLUMNS if any(row.get("level_resolution") for row in reactions) else ()
+    )
+    if any(
+        GROUP_ENERGY_LOWER in item.get("thermochemical_calculations", {})
+        for item in payload["reactions"]
+    ):
+        columns["energy"] = (*columns["energy"], *_GROUP_ENERGY_COLUMNS)
+    if any(
+        "delta_h_standard_eV" in item.get("thermochemical_calculations", {})
+        for item in payload["reactions"]
+    ):
+        columns["thermochemistry"] = (*columns["thermochemistry"], *_STANDARD_ENTHALPY_COLUMNS)
     return {
         name: csv_text(
             (
-                identity | _claim_fields(claim) | _judgment_values(payload, reaction, name)
+                identity
+                | _claim_fields(claim)
+                | _judgment_values(reaction, name)
+                | level_resolution_fields(reaction)
                 for identity, reaction in rows
                 if (claim := reaction["assessments"].get(name)) is not None
             ),
-            (*_IDENTITY, *_CLAIM[:3], *_JUDGMENT_COLUMNS.get(name, ()), *_CLAIM[3:], "id"),
+            (*_IDENTITY, *_CLAIM[:3], *columns.get(name, ()), *_CLAIM[3:], *level_columns, "id"),
         )
         for name in names
     }
@@ -281,6 +393,7 @@ def _requirement_text(requirements: Iterable[dict]) -> str:
             part
             for part in (
                 f"{work['quantity']} ({work['target']})",
+                f"paired state {work['related_state']}" if work.get("related_state") else None,
                 work["responsibility"],
                 work.get("reason"),
             )
@@ -290,14 +403,26 @@ def _requirement_text(requirements: Iterable[dict]) -> str:
     )
 
 
-def _judgment_values(payload: dict, reaction: dict, name: str) -> dict:
+def _judgment_values(reaction: dict, name: str) -> dict:
     if name == "energy":
-        return energy_values(payload, reaction)
-    thermal = reaction.get("thermochemistry", {})
+        values = energy_values(reaction)
+        return {
+            key: value for key, value in values.items() if key not in DECLARED_COLLISION_MARGINS
+        }
+    if name == "energy_comparison":
+        values = energy_values(reaction)
+        return {key: values[key] for key in _JUDGMENT_COLUMNS[name] if key in values}
     if name == "thermochemistry":
-        return {quantity: thermal.get(quantity) for quantity in _THERMOCHEMISTRY_COLUMNS}
-    if name == "reaction_evidence":
-        return {"declared_threshold_eV": thermal.get("threshold_eV")}
+        thermal = {}
+        for quantity, calculation in reaction.get("thermochemical_calculations", {}).items():
+            if calculation["status"] == "computed":
+                thermal[quantity] = calculation["value"]
+                thermal.update(calculation["conditions"])
+        return {
+            quantity: thermal[quantity]
+            for quantity in (*_THERMOCHEMISTRY_COLUMNS, *_STANDARD_ENTHALPY_COLUMNS)
+            if quantity in thermal
+        }
     if name == "kinetics":
         use = reaction["data_use"]
         return {

@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: SF5+
-display_name: SF5+
 composition:
   S: 1
   F: 5
@@ -12,58 +11,106 @@ classes:
 state:
   kind: ground
   label: ion
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 127.0564514
-    unit: amu
-    source: SF5 molecular mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: null
-    unit: D
-    source: null
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  enthalpy_formation_eV:
-    value: null
-    unit: eV
-    source: null
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: literature_supported
   notes:
   - Dominant positive fragment from electron-impact ionization of SF6.
-thermo:
-  high:
-  - 13.684216
-  - 0.0025177023
-  - -1.0854393e-06
-  - 2.2533745e-10
-  - -1.7223917e-14
-  - 16004.908
-  - -44.1997237
-  low:
-  - -1.7164861
-  - 0.068940046
-  - -0.00011471051
-  - 8.9977865e-08
-  - -2.7166326e-11
-  - 19061.149
-  - 29.4445133
-  source: cantera bundled thermodynamic data, listed as SF5+ in nasa_gas.yaml
-  t_max: 5000.0
-  t_mid: 1000.0
-  t_min: 300.0
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:SF5+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:SF5+
+      source_declaration: registry:SF5+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: SF5 molecular mass minus electron mass
+      review_scope:
+      - mass_amu
+      source: SF5 molecular mass minus electron mass
+      source_declaration:
+        source: SF5 molecular mass minus electron mass
+        unit: amu
+        value: 127.0564514
+      status: imported
+      unit: amu
+      value: 127.0564514
+      evidence_tier: imported
+  provenance:
+    source_id: registry:SF5+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:SF5+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: ion
+  species: SF5+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 13.684216
+    - 0.0025177023
+    - -1.0854393e-06
+    - 2.2533745e-10
+    - -1.7223917e-14
+    - 16004.908
+    - -44.1997237
+    low:
+    - -1.7164861
+    - 0.068940046
+    - -0.00011471051
+    - 8.9977865e-08
+    - -2.7166326e-11
+    - 19061.149
+    - 29.4445133
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as SF5+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as SF5+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 13.684216
+      - 0.0025177023
+      - -1.0854393e-06
+      - 2.2533745e-10
+      - -1.7223917e-14
+      - 16004.908
+      - -44.1997237
+      low:
+      - -1.7164861
+      - 0.068940046
+      - -0.00011471051
+      - 8.9977865e-08
+      - -2.7166326e-11
+      - 19061.149
+      - 29.4445133
+      source: cantera bundled thermodynamic data, listed as SF5+ in nasa_gas.yaml
+      t_max: 5000.0
+      t_mid: 1000.0
+      t_min: 300.0
+    status: imported
+    t_max: 5000.0
+    t_mid: 1000.0
+    t_min: 300.0
+    evidence_tier: imported
+  record_id: local-state:2fbf6159e07c92dcc212

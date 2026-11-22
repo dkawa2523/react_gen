@@ -25,6 +25,24 @@ CAUSES = {
 }
 
 
+def state_claim_references(states: list[dict], verdict: str) -> dict[str, list[dict]]:
+    """Reference saved physical state claims independently of reaction-level aggregates."""
+    result = {}
+    for state in states:
+        assessments = state.get("assessments", {})
+        propositions = {"state_existence_support", "ground_anion_electron_binding"}
+        if verdict == "fail" and "state" not in assessments:
+            propositions.add("state_representation_consistency")
+        references = [
+            {"state": state["id"], "assessment": name, "proposition": claim["proposition"]}
+            for name, claim in sorted(assessments.items())
+            if claim.get("verdict") == verdict and claim.get("proposition") in propositions
+        ]
+        if references:
+            result[state["id"]] = references
+    return result
+
+
 def _causes(record: dict) -> set[str]:
     return {
         CAUSES[item["responsibility"]]
@@ -40,13 +58,12 @@ def _unresolved(causes: set[str]) -> dict:
     }
 
 
-def numerical_outcome(record: dict, *, coefficient_exclusions: bool = True) -> dict:
+def numerical_outcome(record: dict) -> dict:
     """Native availability, coefficient use, or calculation; never occurrence."""
     status = record["status"]
     native_statuses = tuple(item["status"] for item in record.get("datasets", []))
     if (
-        coefficient_exclusions
-        and status == "unavailable"
+        status == "unavailable"
         and coefficient_availability_verdict(status, native_statuses) == "fail"
     ):
         return {
@@ -73,8 +90,6 @@ def assessment_outcome(
     assessment: dict,
     states: dict,
     numerical: dict | None = None,
-    *,
-    coefficient_exclusions: bool = True,
 ) -> dict:
     """Follow declared dependencies only for an unresolved named proposition."""
     verdict = assessment["verdict"]
@@ -87,32 +102,28 @@ def assessment_outcome(
         if dependency["verdict"] == "unknown":
             causes.update(_causes(dependency))
     if numerical is not None and assessment.get("proposition") == "rate_coefficient_availability":
-        projected = numerical_outcome(numerical, coefficient_exclusions=coefficient_exclusions)
+        projected = numerical_outcome(numerical)
         causes.update(projected["blocking_causes"])
         if projected["label"] == "conflicting_data":
             causes.add("review_required")
     return _unresolved(causes)
 
 
-def add_labels(
-    states: list[dict], reactions: list[dict], *, coefficient_exclusions: bool = True
-) -> None:
+def add_labels(states: list[dict], reactions: list[dict]) -> None:
     """Attach reproducible labels when creating a new canonical result."""
-    for record, outcome, _ in _label_projections(states, reactions, coefficient_exclusions):
+    for record, outcome, _ in _label_projections(states, reactions):
         record.update(outcome)
 
 
-def validate_labels(
-    states: list[dict], reactions: list[dict], *, coefficient_exclusions: bool = True
-) -> None:
-    """Check projections without reinterpreting evidence or changing old results."""
-    for record, expected, target in _label_projections(states, reactions, coefficient_exclusions):
+def validate_labels(states: list[dict], reactions: list[dict]) -> None:
+    """Check current projections without reinterpreting evidence."""
+    for record, expected, target in _label_projections(states, reactions):
         if any(record.get(name) != value for name, value in expected.items()):
             raise ValueError(f"outcome label contradicts saved verdict or prerequisites: {target}")
 
 
 def _label_projections(
-    states: list[dict], reactions: list[dict], coefficient_exclusions: bool
+    states: list[dict], reactions: list[dict]
 ) -> Iterator[tuple[dict, dict, str]]:
     index = {state["id"]: state for state in states}
     for item in (*states, *reactions):
@@ -123,19 +134,19 @@ def _label_projections(
                     record,
                     index,
                     item.get("data_use"),
-                    coefficient_exclusions=coefficient_exclusions,
                 ),
                 f"{item['id']}.{name}",
             )
     for reaction in reactions:
+        use = reaction.get("data_use")
+        numerical_records = (use, *use["datasets"]) if use is not None else ()
         for record in (
-            reaction["data_use"],
-            *reaction["data_use"]["datasets"],
+            *numerical_records,
             *reaction.get("thermochemical_calculations", {}).values(),
         ):
             yield (
                 record,
-                numerical_outcome(record, coefficient_exclusions=coefficient_exclusions),
+                numerical_outcome(record),
                 reaction["id"],
             )
 
@@ -193,8 +204,9 @@ def coverage(states: list[dict], reactions: list[dict]) -> dict:
         {name for item in reactions for name in item.get("thermochemical_calculations", {})}
     )
     native: dict[str, list[dict]] = {}
-    for reaction in reactions:
-        for record in reaction["data_use"]["datasets"]:
+    coefficients = [reaction["data_use"] for reaction in reactions if "data_use" in reaction]
+    for use in coefficients:
+        for record in use["datasets"]:
             kind = record.get("kind") or "unknown_quantity"
             observable = record.get("observable") or "unspecified"
             key = f"{kind}/{observable}"
@@ -202,7 +214,7 @@ def coverage(states: list[dict], reactions: list[dict]) -> dict:
     return {
         "judgments": judgments,
         "targets": targets,
-        "coefficient_use": _coverage([item["data_use"] for item in reactions]),
+        "coefficient_use": _coverage(coefficients),
         "native_quantities": {name: _coverage(records) for name, records in sorted(native.items())},
         "thermochemical_calculations": {
             quantity: _coverage(

@@ -9,8 +9,10 @@ from reactgen import adopt, export, ingest, yamlio
 from reactgen.assessment import evaluate
 from reactgen.case import Case, Conditions, Limits
 from reactgen.chemistry import parse_equation
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate
 from reactgen.pipeline import analyze
+from reactgen.quantities import assess
 from reactgen.records import ReactionRecord, dataset_payload, normalized_dataset
 from reactgen.selection import DataSelection
 
@@ -32,6 +34,7 @@ def rate(**changes):
         "independent_variable": "gas_temperature",
         "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 500, "unit": "K"},
         "status": "reviewed",
+        "review_scope": ["rate_coefficient"],
         **changes,
     }
 
@@ -64,7 +67,10 @@ def test_reaction_native_id_is_not_reused_as_a_participant_state_id(tmp_path, na
         record["source"] = {"record_id": "channel-1"}
     else:
         source["record_id"] = "channel-1"
-    path = write(tmp_path / "snapshot.yaml", {"source": source, "records": [record]})
+    path = write(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "rate_coefficient", "source": source, "records": [record]},
+    )
     catalog = EvidenceCatalog.load_paths((path,))
     assert {state.id for state in catalog.state_records} == {"e", "Ar@ground"}
     for state in catalog.state_records:
@@ -122,10 +128,21 @@ def test_numerical_subject_survives_ingest_adopt_and_saved_result_validation(tmp
     export.write(bundle, analyze(case, EvidenceCatalog()))
     snapshot = write(
         tmp_path / "snapshot.yaml",
-        {"records": [rate(reaction="e + Ar -> e + Ar", type="elastic")]},
+        {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
+            "records": [rate(reaction="e + Ar -> e + Ar", type="elastic")],
+        },
     )
     assert ingest.ingest(snapshot, bundle, overlay).accepted == 1
-    snapshot = write(snapshot, {"records": [rate(reaction="e + Ne -> e + Ne", type="elastic")]})
+    snapshot = write(
+        snapshot,
+        {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
+            "records": [rate(reaction="e + Ne -> e + Ne", type="elastic")],
+        },
+    )
     report = ingest.ingest(snapshot, bundle, overlay)
     assert report.accepted == 0
     assert "different physical targets" in report.review[0]["reason"]
@@ -210,7 +227,10 @@ def test_ingest_checks_existing_overlay_target_assertions_before_writing(tmp_pat
         overlay,
         {"datasets": {targets["Ne"].id: [rate(reaction="e + Ar -> e + Ar")]}},
     )
-    source = write(tmp_path / "snapshot.yaml", {"records": []})
+    source = write(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 1, "kind": "rate_coefficient", "records": []},
+    )
     before = overlay.read_bytes()
     with pytest.raises(ValueError, match="physical reaction target"):
         ingest.ingest(source, bundle, overlay)
@@ -222,10 +242,12 @@ def test_saved_channel_evidence_cannot_retarget_its_quantities_or_normalize_inva
     path = write(
         tmp_path / "snapshot.yaml",
         {
+            "snapshot_version": 1,
+            "kind": "rate_coefficient",
             "records": [
                 rate(id=gas, reaction=f"e + {gas} -> e + {gas}", type="elastic")
                 for gas in ("Ar", "Ne")
-            ]
+            ],
         },
     )
     result = analyze(atomic_case("mixture", ("Ar", "Ne")), EvidenceCatalog.load_paths((path,)))
@@ -250,7 +272,13 @@ def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_p
     reference = {"temperature_K": 298.15, "basis": "standard_elements", "standard_pressure_Pa": 1e5}
 
     def enthalpy(value):
-        return {"value": value, "unit": "eV", "tier": "reviewed", "formation_reference": reference}
+        return {
+            "value": value,
+            "unit": "eV",
+            "tier": "reviewed",
+            "formation_reference": reference,
+            "review_scope": ["enthalpy_formation_eV"],
+        }
 
     root = tmp_path / "registry"
     write(
@@ -259,7 +287,7 @@ def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_p
             "id": "F",
             "phase": "gas",
             "composition": {"F": 1},
-            "properties": {"enthalpy_formation_eV": enthalpy(1)},
+            "records": [{"properties": {"enthalpy_formation_eV": enthalpy(1)}}],
         },
     )
     original = {"record_id": "original-F2", "properties": {"enthalpy_formation_eV": enthalpy(None)}}
@@ -294,6 +322,14 @@ def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_p
             reaction
             for reaction in result.candidates.reactions.values()
             if reaction.process == "dissociation"
+        )
+        assess(
+            DataRequest(dissociation.id, "delta_h_eV"),
+            candidates=result.candidates,
+            evaluation=result.evaluation,
+            catalog=catalog,
+            conditions=case.conditions,
+            selection=selection,
         )
         calculation = result.evaluation.thermochemical_calculations[dissociation.id]["delta_h_eV"]
         assert calculation.value == expected

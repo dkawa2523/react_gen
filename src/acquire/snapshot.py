@@ -49,6 +49,52 @@ def input_acquisition(input_path: Path) -> RawInput:
     return data, acquisition
 
 
+def manifest_input(input_path: Path, acquisition: dict) -> RawInput | None:
+    """Capture the matching manifest bytes, checking against the parsed declaration."""
+    if "source_manifest" not in acquisition:
+        return None
+    path = input_path.with_name("acquisition.yaml")
+    content = path.read_bytes()
+    if yamlio.load(content) != acquisition["source_manifest"]:
+        raise ValueError(f"{path}: acquisition manifest changed during conversion")
+    raw = raw_input(path.name, content)
+    acquisition["manifest_asset"] = {
+        "path": raw[1]["raw_path"],
+        "sha256": raw[1]["sha256"],
+    }
+    return raw
+
+
+def acquisition_pages(input_path: Path, acquisition: dict) -> tuple[RawInput, ...]:
+    """Carry current HTTP originals with a fetched file, preserving its upstream manifest."""
+    pages = []
+    if manifest := manifest_input(input_path, acquisition):
+        pages.append(manifest)
+    manifest = acquisition.get("source_manifest", {})
+    attempts = deepcopy(manifest.get("http_attempts", []))
+    if not isinstance(attempts, list) or any(not isinstance(row, dict) for row in attempts):
+        raise ValueError("acquisition http_attempts must be a list of mappings")
+    root = input_path.parent.resolve()
+    for attempt in attempts:
+        reference = attempt.get("acquisition")
+        if reference is None:
+            continue
+        if not isinstance(reference, dict) or not {"raw_path", "sha256"} <= reference.keys():
+            raise ValueError("HTTP original must declare raw_path and sha256")
+        path = (root / reference["raw_path"]).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError("HTTP original is outside the input directory")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != reference["sha256"]:
+            raise ValueError("HTTP original checksum mismatch")
+        raw, storage = raw_input(path.name, data)
+        reference.update(storage)
+        pages.append((raw, reference))
+    if attempts:
+        acquisition["http_attempts"] = attempts
+    return tuple(pages)
+
+
 def _manifest(path: Path) -> dict[str, Any]:
     """Read a manifest shape; keep unknown declarations without interpreting them."""
     manifest = yamlio.load(path.read_text(encoding="utf-8"))
@@ -109,6 +155,7 @@ def write(
         if input_data is not None:
             raise ValueError("provide either input_path or an already captured input")
         input_data = input_acquisition(input_path)
+        raw_pages = (*raw_pages, *acquisition_pages(input_path, input_data[1]))
     acquisition = input_data[1] if input_data is not None else None
     saved_source, saved_records = _source_records(source, records, acquisition)
     body = yaml.safe_dump(
@@ -165,7 +212,3 @@ def _replace_bytes(path: Path, data: bytes) -> None:
     finally:
         if staged is not None:
             staged.unlink(missing_ok=True)
-
-
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()

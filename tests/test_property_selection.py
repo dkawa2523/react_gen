@@ -9,9 +9,11 @@ from reactgen import export, yamlio
 from reactgen.assessment import evaluate
 from reactgen.case import Case, Conditions
 from reactgen.chemistry import candidate_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
+from reactgen.quantities import assess
 from reactgen.records import FormationReference, Property, SourceRef, StateRecord, Thermo
 from reactgen.selection import STATE_QUANTITIES, DataSelection
 
@@ -33,6 +35,7 @@ def inputs():
         standard_pressure_Pa=100000,
         provenance=SourceRef(provider="external"),
         method="evaluated",
+        review_scope=("thermochemical_model",),
     )
     reference = FormationReference(298.15, "standard_elements", 100000)
     records = tuple(
@@ -48,6 +51,7 @@ def inputs():
                     formation_reference=reference,
                     provenance=SourceRef(provider="external"),
                     method="evaluated",
+                    review_scope=("enthalpy_formation_eV",),
                 )
             },
             thermo=fit,
@@ -67,17 +71,25 @@ def inputs():
     return reaction, records
 
 
-def run(records, selection=None, temperature=300):
+def run(records, selection=None, temperature=300, quantities=("delta_h_eV", "delta_g_eV")):
     reaction, _ = inputs()
-    return evaluate(
-        CandidateSet(
-            states={record.candidate.id: record.candidate for record in records},
-            reactions={reaction.id: reaction},
-        ),
-        EvidenceCatalog(state_records=tuple(records)),
-        Conditions(gas_temperature_K=temperature),
-        selection,
+    candidates = CandidateSet(
+        states={record.candidate.id: record.candidate for record in records},
+        reactions={reaction.id: reaction},
     )
+    catalog = EvidenceCatalog(state_records=tuple(records))
+    conditions = Conditions(gas_temperature_K=temperature)
+    result = evaluate(candidates, catalog, conditions, selection)
+    for quantity in quantities:
+        assess(
+            DataRequest(reaction.id, quantity),
+            candidates=candidates,
+            evaluation=result,
+            catalog=catalog,
+            conditions=conditions,
+            selection=selection,
+        )
+    return result
 
 
 def alternative(record, *, value=5.0, provider="local_lab", **changes):
@@ -141,8 +153,12 @@ def test_prefer_does_not_choose_a_different_hf_reference_condition():
     )
     selected = run((atom, molecule, local), policy(providers=["local_lab", "external"]))
     calculation = selected.thermochemical_calculations["split"]["delta_h_eV"]
-    assert calculation.status == "unavailable"
-    assert any(item.responsibility == "source_review" for item in calculation.requirements)
+    assert calculation.value == -1.0
+    assert calculation.conditions["delta_h_reference_temperature_K"] == 298.15
+    assert {item["record_id"] for item in calculation.inputs} == {
+        atom.record_id,
+        molecule.record_id,
+    }
 
 
 def test_preferred_unreviewed_or_invalid_value_cannot_hide_a_qualified_value():
@@ -233,7 +249,7 @@ def test_thermal_model_selection_uses_query_domain_and_preserves_hf():
     assert fallback.thermochemical_calculations["split"]["delta_g_eV"].value != pytest.approx(0)
 
 
-def test_source_preference_does_not_choose_a_standard_pressure():
+def test_nasa_standard_pressure_is_resolved_for_the_whole_reaction():
     _, (atom, molecule) = inputs()
     local = replace(
         molecule,
@@ -244,9 +260,33 @@ def test_source_preference_does_not_choose_a_standard_pressure():
             provenance=SourceRef(provider="local_lab"),
         ),
     )
-    selected = run((atom, molecule, local), policy("thermochemical_model", providers=["local_lab"]))
-    assert selected.thermochemical_calculations["split"]["delta_g_eV"].status == "unavailable"
-    assert selected.thermochemical_calculations["split"]["delta_h_eV"].status == "computed"
+    preference = policy("thermochemical_model", providers=["local_lab"])
+    selected = run((atom, molecule, local), preference).thermochemical_calculations["split"]
+    baseline = run((atom, molecule)).thermochemical_calculations["split"]
+    assert selected["delta_g_eV"] == baseline["delta_g_eV"]
+    assert selected["delta_g_eV"].conditions["standard_pressure_Pa"] == 100000
+    assert selected["delta_h_eV"].status == "computed"
+
+    atom_local = replace(
+        atom,
+        record_id="atom:local",
+        thermo=replace(atom.thermo, standard_pressure_Pa=101325),
+    )
+    with_two_references = run((atom_local, local, atom, molecule), preference)
+    gibbs = with_two_references.thermochemical_calculations["split"]["delta_g_eV"]
+    assert gibbs.status == "unavailable"
+    assert gibbs.requirements[0].quantity == "thermochemical_model.standard_pressure_Pa"
+    assert gibbs.requirements[0].responsibility == "source_selection"
+
+    fixed = DataSelection.from_document(
+        {"targets": {molecule.candidate.id: {"thermochemical_model": {"record": local.record_id}}}}
+    )
+    incomplete = run((atom, molecule, local), fixed)
+    assert incomplete.thermochemical_calculations["split"]["delta_g_eV"].status == "unavailable"
+    complete = run((atom, molecule, local, atom_local), fixed)
+    chosen = complete.thermochemical_calculations["split"]["delta_g_eV"]
+    assert chosen.status == "computed"
+    assert chosen.conditions["standard_pressure_Pa"] == 101325
 
 
 def test_multiple_files_merge_and_saved_results_keep_request_and_alternatives(tmp_path: Path):
@@ -265,6 +305,7 @@ def test_multiple_files_merge_and_saved_results_keep_request_and_alternatives(tm
                     tier="reviewed",
                     provenance=SourceRef(provider=provider),
                     formation_reference=FormationReference(298.15, "standard_elements", 100000),
+                    review_scope=("enthalpy_formation_eV",),
                 )
             },
         )
@@ -317,7 +358,13 @@ def test_target_record_override_preserves_other_species_global_fallback():
 
 def test_target_only_case_round_trip_and_saved_request(tmp_path: Path):
     state = candidate_state({"Ar": 1}, 0)
-    prop = Property(1, "eV", tier="reviewed", provenance=SourceRef(provider="local_lab"))
+    prop = Property(
+        1,
+        "eV",
+        tier="reviewed",
+        provenance=SourceRef(provider="local_lab"),
+        review_scope=("enthalpy_formation_eV",),
+    )
     record = StateRecord(
         state.id, state, record_id="local:enthalpy", properties={"enthalpy_formation_eV": prop}
     )
@@ -356,22 +403,61 @@ def test_reaction_target_selection_keeps_other_reaction_candidates_independent()
         "constant",
         unit="m3/s",
         observable="reaction_rate",
-        params={"value": 1e-16},
+        parameters={"value": 1e-16},
         tier="reviewed",
         validity=Validity("gas_temperature", 200, 400, "K"),
         provenance=SourceRef(provider="external"),
+        review_scope=("rate_coefficient",),
     )
     local = replace(
-        dataset, id="local:rate", params={"value": 2e-16}, provenance=SourceRef(provider="local")
+        dataset,
+        id="local:rate",
+        parameters={"value": 2e-16},
+        provenance=SourceRef(provider="local"),
     )
     request = DataSelection.from_document(
         {"targets": {first: {"rate_coefficient": {"record": local.id}}}}
     )
     other = replace(dataset, id="external:other-reaction-rate")
-    selected = analyze(
-        replace(case, data_selection=request),
-        EvidenceCatalog(overlay_datasets={first: (dataset, local), second: (other,)}),
-    )
+    catalog = EvidenceCatalog(overlay_datasets={first: (dataset, local), second: (other,)})
+    selected = analyze(replace(case, data_selection=request), catalog)
     assert selected.evaluation.data_use[first].dataset_id == local.id
     assert selected.evaluation.data_use[second].dataset_id == other.id
-    assert selected.evaluation.data_use[first].selection == request.document()
+    outcome = assess(
+        DataRequest(first, "rate_coefficient"),
+        candidates=selected.candidates,
+        evaluation=selected.evaluation,
+        catalog=catalog,
+        conditions=case.conditions,
+        selection=request,
+    )
+    assert outcome["selection_policy"] == request.for_quantity("rate_coefficient", first).document()
+    assert outcome["selected_record_refs"] == [local.id]
+
+
+@pytest.mark.parametrize("quantity", ["delta_h_standard_eV", "delta_g_standard_eV"])
+def test_standard_quantity_only_uses_the_actual_model_source_ancestry(quantity):
+    _, records = inputs()
+    key = "delta_g_eV" if quantity == "delta_g_standard_eV" else quantity
+    baseline = run(records, quantities=(key,)).thermochemical_calculations["split"]
+    selected = run(
+        records, policy(quantity, mode="only", providers=["external"]), quantities=(key,)
+    )
+    assert selected.thermochemical_calculations["split"][key].value == baseline[key].value
+    excluded = run(
+        records, policy(quantity, mode="only", providers=["not_loaded"]), quantities=(key,)
+    )
+    assert excluded.thermochemical_calculations["split"][key].value is None
+
+
+def test_standard_quantity_only_requires_every_contributing_model_source():
+    _, (atom, molecule) = inputs()
+    changed = replace(atom, thermo=replace(atom.thermo, provenance=SourceRef(provider="other")))
+    selected = run(
+        (changed, molecule),
+        policy("delta_h_standard_eV", mode="only", providers=["external"]),
+        quantities=("delta_h_standard_eV",),
+    )
+    result = selected.thermochemical_calculations["split"]["delta_h_standard_eV"]
+    assert result.value is None
+    assert result.alternatives[0]["value"] is not None

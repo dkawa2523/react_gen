@@ -1,7 +1,8 @@
 schema_version: 1
 id: SiH-
-display_name: SiH-
-composition: {Si: 1, H: 1}
+composition:
+  Si: 1
+  H: 1
 charge: -1
 phase: gas
 classes:
@@ -9,12 +10,46 @@ classes:
 - molecule
 state:
   kind: ground
+records:
+- evidence_tier: reviewed
   existence: confirmed
   existence_source: Gas-phase mass-selected SiH- measured by laser photoelectron spectroscopy.
-  status: reviewed
+  members: []
   method: measured
-  review_scope: [state_existence]
-  source:
+  phase: gas
+  properties: {}
+  provenance:
+    citation: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548
+      (1975)
     provider: AIP
-    citation: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548 (1975)
+    source_id: registry:SiH-
     url: https://doi.org/10.1063/1.430508
+  review_scope:
+  - state_existence
+  source:
+    citation: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548
+      (1975)
+    provider: AIP
+    source_id: registry:SiH-
+    url: https://doi.org/10.1063/1.430508
+  source_declaration:
+    existence: confirmed
+    existence_source: Gas-phase mass-selected SiH- measured by laser photoelectron
+      spectroscopy.
+    kind: ground
+    method: measured
+    review_scope:
+    - state_existence
+    source:
+      citation: A. Kasdan, E. Herbst and W. C. Lineberger, J. Chem. Phys. 62, 541–548
+        (1975)
+      provider: AIP
+      url: https://doi.org/10.1063/1.430508
+    status: reviewed
+  species: SiH-@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  record_id: local-state:1b1a444fe6554e769ccd

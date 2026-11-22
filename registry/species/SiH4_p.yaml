@@ -1,7 +1,8 @@
 schema_version: 1
 id: SiH4+
-display_name: SiH4+
-composition: {Si: 1, H: 4}
+composition:
+  Si: 1
+  H: 4
 charge: 1
 phase: gas
 classes:
@@ -9,12 +10,44 @@ classes:
 - molecule
 state:
   kind: ground
+records:
+- evidence_tier: reviewed
   existence: confirmed
-  existence_source: Mass-selected parent ion observed in the low-temperature photoionization experiment.
-  status: reviewed
+  existence_source: Mass-selected parent ion observed in the low-temperature photoionization
+    experiment.
+  members: []
   method: measured
-  review_scope: [state_existence]
-  source:
-    provider: AIP
+  phase: gas
+  properties: {}
+  provenance:
     citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+    provider: AIP
+    source_id: registry:SiH4+
     url: https://doi.org/10.1063/1.452213
+  review_scope:
+  - state_existence
+  source:
+    citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+    provider: AIP
+    source_id: registry:SiH4+
+    url: https://doi.org/10.1063/1.452213
+  source_declaration:
+    existence: confirmed
+    existence_source: Mass-selected parent ion observed in the low-temperature photoionization
+      experiment.
+    kind: ground
+    method: measured
+    review_scope:
+    - state_existence
+    source:
+      citation: J. Berkowitz et al., J. Chem. Phys. 86, 1235–1248 (1987)
+      provider: AIP
+      url: https://doi.org/10.1063/1.452213
+    status: reviewed
+  species: SiH4+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  record_id: local-state:bab7249a3b30b20873db

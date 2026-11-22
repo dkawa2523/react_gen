@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from reactgen.elements import ATOMIC_NUMBERS
+
 # Charge written after the formula. Digits *before* the sign are a subscript
 # (``SF5-`` is SF5 with charge -1), so a magnitude only counts when a caret or a
 # space separates it, or when it follows the sign.
@@ -20,17 +22,7 @@ CHARGE = re.compile(
 ELEMENT = re.compile(r"([A-Z][a-z]?)(\d*)")
 STATE_IN_PARENS = re.compile(r"\((?P<label>[^)]+)\)$")
 ELECTRON_NAMES = {"e", "e-", "e^-", "electron", "elec"}
-
-# Element symbols this domain uses. Anything outside it is not a formula, which
-# keeps `Ar(+)` from parsing as an element and lets all-caps names be retried.
-# fmt: off
-ELEMENTS = frozenset({
-    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P",
-    "S", "Cl", "Ar", "K", "Ca", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
-    "Ga", "Ge", "As", "Se", "Br", "Kr", "Y", "Zr", "Nb", "Mo", "Ru", "Rh", "Pd", "Ag",
-    "Cd", "In", "Sn", "Sb", "Te", "I", "Xe", "Hf", "Ta", "W", "Pt", "Au", "Hg", "Pb", "Bi",
-})
-# fmt: on
+_STATE_SIGNS = str.maketrans("\u2212\u207b\u208b\uff0d\ufe63\u207a\u208a\uff0b\ufe62", "-----++++")
 
 
 @dataclass(frozen=True)
@@ -60,7 +52,10 @@ def normalize_state(label: str | None) -> str | None:
 
     if not label:
         return None
-    folded = re.sub(r"[_\s\-()]", "", label).lower()
+    # A sign can identify reflection symmetry or a signed projection. Fold
+    # typographic forms of +/- without erasing a sign or interpreting another
+    # symbol (such as an en dash or ±) as one of those scientific labels.
+    folded = re.sub(r"[_\s()]", "", label.translate(_STATE_SIGNS)).lower()
     # Greek letters are written out or abbreviated to their initial.
     for name, initial in (("delta", "d"), ("sigma", "s"), ("pi", "p"), ("gamma", "g")):
         folded = folded.replace(name, initial)
@@ -123,7 +118,7 @@ def parse_formula(text: str | None) -> dict[str, int]:
     counts: dict[str, int] = {}
     consumed = 0
     for element, digits in ELEMENT.findall(text):
-        if element not in ELEMENTS:
+        if element not in ATOMIC_NUMBERS:
             return {}
         count = int(digits) if digits else 1
         if count < 1:

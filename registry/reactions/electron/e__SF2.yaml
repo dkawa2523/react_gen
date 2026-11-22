@@ -14,14 +14,31 @@ channels:
   - species: F
     n: 1
   status: literature_supported
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R9
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 8.0
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R9
-  threshold_eV: 8.0
 - id: e_SF2_ionization_SF2p
   type: ionization
   products:
@@ -30,14 +47,31 @@ channels:
   - species: SF2+
     n: 1
   status: literature_supported
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        record_id: R24
+        source_id: doi:10.1116/1.4853675
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      review_scope:
+      - threshold_eV
+      source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      status: literature_supported
+      unit: eV
+      value: 10.8
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
     url: https://doi.org/10.1116/1.4853675
     record_id: R24
-  threshold_eV: 10.8
 metadata:
   status: literature_supported
   notes:

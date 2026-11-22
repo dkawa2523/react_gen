@@ -26,23 +26,31 @@ def test_overlay_does_not_replace_a_competing_registry_existence_declaration(tmp
             "id": "F",
             "composition": {"F": 1},
             "phase": "gas",
-            "state": {
-                "existence": "unbound",
-                "existence_source": "synthetic negative",
-                "status": "reviewed",
-            },
+            "records": [
+                {
+                    "existence": "unbound",
+                    "existence_source": "synthetic negative",
+                    "status": "reviewed",
+                    "phase": "gas",
+                    "source": {"source_id": "registry:F"},
+                    "review_scope": ["state_existence"],
+                }
+            ],
         },
     )
     overlay = write(
         tmp_path / "overlay.yaml",
         {
-            "states": {
-                "F@ground": {
-                    "existence": "confirmed",
-                    "existence_source": "synthetic positive",
-                    "status": "reviewed",
-                    "phase": "gas",
-                }
+            "state_records": {
+                "F@ground": [
+                    {
+                        "existence": "confirmed",
+                        "existence_source": "synthetic positive",
+                        "status": "reviewed",
+                        "phase": "gas",
+                        "review_scope": ["state_existence"],
+                    }
+                ]
             }
         },
     )
@@ -68,32 +76,33 @@ def test_overlay_state_attributes_and_independent_energy_quality_are_preserved(t
     overlay = write(
         tmp_path / "overlay.yaml",
         {
-            "states": {
-                "Ar@ground": {
-                    "phase": "gas",
-                    "existence": "confirmed",
-                    "existence_source": "synthetic identity",
-                    "status": "reviewed",
-                    "source": {"citation": "individual state source"},
-                    "configuration": "synthetic configuration",
-                    "term": "synthetic term",
-                    "J": "0",
-                    "parity": "even",
-                    "degeneracy": 1,
-                    "lifetime_s": 10,
-                    "excitation_energy_eV": 0,
-                }
-            },
-            "properties": {
-                "Ar@ground": {
-                    "excitation_energy_eV": {
-                        "value": 0,
-                        "unit": "eV",
-                        "source": "independent energy source",
-                        "evidence_tier": "imported",
+            "state_records": {
+                "Ar@ground": [
+                    {
+                        "phase": "gas",
+                        "existence": "confirmed",
+                        "existence_source": "synthetic identity",
+                        "status": "reviewed",
+                        "source": {"citation": "individual state source"},
+                        "configuration": "synthetic configuration",
+                        "term": "synthetic term",
+                        "J": "0",
+                        "parity": "even",
+                        "degeneracy": 1,
+                        "lifetime_s": 10,
+                        "properties": {
+                            "excitation_energy_eV": {
+                                "value": 0,
+                                "unit": "eV",
+                                "source": "independent energy source",
+                                "evidence_tier": "imported",
+                                "review_scope": ["excitation_energy_eV"],
+                            }
+                        },
+                        "review_scope": ["state_existence"],
                     }
-                }
-            },
+                ]
+            }
         },
     )
     record = EvidenceCatalog.load(None, overlay).state_records[0]
@@ -121,7 +130,13 @@ def test_registry_numeric_state_attributes_are_format_checked(tmp_path, value) -
     root = tmp_path / "registry"
     write(
         root / "species" / "Ar.yaml",
-        {"id": "Ar", "composition": {"Ar": 1}, "state": {"lifetime_s": value}},
+        {
+            "id": "Ar",
+            "composition": {"Ar": 1},
+            "records": [
+                {"lifetime_s": value, "status": "draft", "source": {"source_id": "registry:Ar"}}
+            ],
+        },
     )
     with pytest.raises(ValueError, match="numeric"):
         Registry.load(root)
@@ -135,7 +150,21 @@ def test_derived_overlay_uses_the_full_state_identity(tmp_path) -> None:
             "id": "Ar",
             "composition": {"Ar": 1},
             "phase": "gas",
-            "properties": {"mass_amu": {"value": 40, "unit": "amu", "tier": "reviewed"}},
+            "records": [
+                {
+                    "status": "draft",
+                    "phase": "gas",
+                    "properties": {
+                        "mass_amu": {
+                            "value": 40,
+                            "unit": "amu",
+                            "tier": "reviewed",
+                            "review_scope": ["mass_amu"],
+                        }
+                    },
+                    "source": {"source_id": "registry:Ar"},
+                }
+            ],
         },
     )
     write(
@@ -145,12 +174,15 @@ def test_derived_overlay_uses_the_full_state_identity(tmp_path) -> None:
             "composition": {"Ar": 1},
             "phase": "gas",
             "state": {"kind": "electronic", "resolution": "lumped", "label": "4s"},
+            "records": [
+                {"status": "draft", "phase": "gas", "source": {"source_id": "registry:Ar_4s"}}
+            ],
         },
     )
     registry = Registry.load(root)
     expected = registry_state_candidate(registry.species["Ar_4s"])
-    properties = derive.overlay(registry)["properties"]
-    assert expected.id in properties
-    assert "Ar_4s" not in properties
-    overlay = write(tmp_path / "derived.yaml", {"properties": properties})
+    derived = derive.overlay(registry)
+    assert expected.id in derived["state_records"]
+    assert "Ar_4s" not in derived["state_records"]
+    overlay = write(tmp_path / "derived.yaml", derived)
     assert EvidenceCatalog.load(None, overlay).state(expected).match == "exact"

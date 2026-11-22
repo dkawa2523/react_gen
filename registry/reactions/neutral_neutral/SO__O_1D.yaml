@@ -10,18 +10,10 @@ channels:
   - species: SO2
     n: 1
   status: literature_supported
-  source_record:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
-    citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
-      (2014).
-    url: https://doi.org/10.1116/1.4853675
-    record_id: R130
   data:
     datasets:
     - id: ds_SO_O1D_R130_rate
       kind: rate_coefficient
-      representation: constant
       dependent_variable: rate_coefficient
       unit: m3/s
       parameters:
@@ -44,14 +36,23 @@ channels:
           and products checked against the author-uploaded proof. No uncertainty or
           general temperature dependence is established by this constant.
       status: literature_supported
-      preferred: true
       reaction_order: 2
       observable: reaction_rate
+      form: constant
+      review_scope:
+      - rate_coefficient
   stabilization: unspecified
   notes:
   - The source-model equation is a 2-to-1 association with a bimolecular coefficient.
     Neither a photon nor a third body is identified; the stabilization mechanism and
     its condition dependence remain unresolved.
+  provenance:
+    source_type: literature_mechanism
+    source_id: doi:10.1116/1.4853675
+    citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+      (2014).
+    url: https://doi.org/10.1116/1.4853675
+    record_id: R130
 metadata:
   status: literature_supported
   notes:

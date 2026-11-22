@@ -18,10 +18,15 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from html import unescape
+from pathlib import Path
 from urllib.parse import urlencode
 
+from acquire import download, snapshot, targets
+from acquire.results import Acquired, http_originals, source_issue
 from acquire.targets import GroundRequest, records_for
+from reactgen.data_requests import DataRequest
 from reactgen.naming import parse_formula
 
 ROOT = "https://webbook.nist.gov"
@@ -218,3 +223,60 @@ def records(page: Page, request: GroundRequest, source_url: str) -> list[dict]:
             }
         )
     return records_for(request, out, identity=page.identity)
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    data = Acquired()
+    requested = targets.ground_inputs(inputs, requests, data)
+    data.source = {
+        "provider": "nist_webbook",
+        "collection": "SRD69",
+        "citation": inputs.get("citation", "NIST Chemistry WebBook, SRD 69"),
+    }
+    page = inputs.get("page")
+    if page is not None and len(requested) != 1:
+        raise ValueError("a saved WebBook page requires exactly one requested species")
+    pages: list[snapshot.RawInput] = []
+    for request in requested:
+        http_attempts: list[dict] = []
+        source_url = url(request.query)
+        if page is not None:
+            raw, acquisition = snapshot.input_acquisition(Path(page))
+            pages.extend(snapshot.acquisition_pages(Path(page), acquisition))
+        else:
+            got = download.fetch(source_url, expect="html")
+            if got.response is not None:
+                originals, http_attempts = http_originals((got.response,), "nist_webbook")
+                pages.extend(originals)
+                data.source.setdefault("acquisition", {}).setdefault("http_attempts", []).extend(
+                    http_attempts
+                )
+            if got.body is None:
+                data.failures[request.target.id, None] = source_issue(
+                    got, got.error or "no response body"
+                )
+                continue
+            raw, acquisition = snapshot.raw_input("webbook.html", got.body)
+            acquisition["source_manifest"] = {
+                "provider": "nist_webbook",
+                "collection": "SRD69",
+                "requested_url": source_url,
+                "final_url": got.url,
+                "retrieved_at": datetime.now(UTC).isoformat(),
+                "file": acquisition["input_name"],
+                "sha256": acquisition["sha256"],
+            }
+        converted = records(parse(raw.decode("utf-8")), request, source_url)
+        for record in converted:
+            declaration = record["source_declaration"]
+            declaration["acquisition"] = declaration.get("acquisition", {}) | acquisition
+            if http_attempts:
+                declaration["acquisition"]["http_attempts"] = http_attempts
+        data.add(converted, request.target.id)
+        pages.append((raw, acquisition))
+    data.pages = tuple(pages)
+    return data
+
+
+INPUT_FIELDS = frozenset(["citation", "page", "queries", "species"])
+FILE_FIELDS = frozenset(["page", "species"])

@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: O
-display_name: O
 composition:
   O: 1
 charge: 0
@@ -12,146 +11,461 @@ classes:
 state:
   kind: ground
   label: 3P2
-  excitation_energy_eV: 0.0
-  existence: confirmed
-  existence_source: NIST ASD 5.12, O I ground level 3P2; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
-  status: reviewed
-  configuration: 1s2 2s2 2p4
-  term: 3P
-  J: '2'
-  parity: even
-  degeneracy: 5
-  source:
-    citation: NIST ASD 5.12, O I level at 0 eV, J=2, g=5; https://physics.nist.gov/cgi-bin/ASD/energy1.pl?de=0&spectrum=O+I&units=1&format=3&output=0&page_size=15&multiplet_ordered=0&conf_out=on&term_out=on&level_out=on&unc_out=on&j_out=on&g_out=on&biblio=on&temp=&submit=Retrieve+Data
-properties:
-  excitation_energy_eV:
-    value: 0.0
-    unit: eV
-    source: NIST ASD 5.12, O I 3P2 ground-level zero reference; https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html
-    evidence_tier: reviewed
-    uncertainty:
-      absolute: 0.0
-      unit: eV
-  mass_amu:
-    value: 15.9994
-    unit: amu
-    source: NIST Atomic Data for Oxygen
-  polarizability_A3:
-    source: mendeleev package, bundled periodic table, dipole polarizability in atomic units
-    unit: A3
-    value: 0.7854
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic symmetry
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  enthalpy_formation_eV:
-    value: 2.583077
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 17778-80-2, formula verified against the
-      registry
-  ionization_energy_eV:
-    value: 13.618055
-    unit: eV
-    source: NIST ASD 5.12, O I ground to O II ground, L74,L3760; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
-    evidence_tier: reviewed
-    uncertainty:
-      absolute: 7.0e-06
-      unit: eV
-  electron_affinity_eV:
-    value: 1.461113
-    unit: eV
-    source: mendeleev package, bundled periodic table
-  entropy_J_mol_K:
-    value: 161.1
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 17778-80-2, formula verified against the
-      registry
 metadata:
-  status: curated
   notes:
   - Ground-state atomic oxygen produced by O2 dissociation.
-  - The reviewed identity is the O I 3P2 level. Its g=5 does not set thermal populations of the 3P1 and
-    3P0 fine-structure levels. Other properties and the imported thermal O polynomial retain their independent
-    qualifications.
-thermo:
-  high:
-  - 2.56942078
-  - -8.59741137e-05
-  - 4.19484589e-08
-  - -1.00177799e-11
-  - 1.22833691e-15
-  - 29217.5791
-  - 4.78433864
-  low:
-  - 3.1682671
-  - -0.00327931884
-  - 6.64306396e-06
-  - -6.12806624e-09
-  - 2.11265971e-12
-  - 29122.2592
-  - 2.05193346
-  source: cantera bundled thermodynamic data, listed as O in air.yaml
-  t_max: 3500.0
-  t_mid: 1000.0
-  t_min: 200.0
+  - The reviewed identity is the O I 3P2 level. Its g=5 does not set thermal populations
+    of the 3P1 and 3P0 fine-structure levels. Other properties and the imported thermal
+    O polynomial retain their independent qualifications.
 records:
-- record_id: ATcT_1.228:17778-80-2*0
-  species: O
+- J: '2'
+  configuration: 1s2 2s2 2p4
+  degeneracy: 5.0
+  evidence_tier: reviewed
+  existence: confirmed
+  existence_source: NIST ASD 5.12, O I ground level 3P2; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
+  members: []
+  method: unknown
+  parity: even
   phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic symmetry
+      source_declaration:
+        source: atomic symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    electron_affinity_eV:
+      method: unknown
+      provenance:
+        citation: mendeleev package, bundled periodic table
+      review_scope:
+      - electron_affinity_eV
+      source: mendeleev package, bundled periodic table
+      source_declaration:
+        source: mendeleev package, bundled periodic table
+        unit: eV
+        value: 1.461113
+      status: imported
+      unit: eV
+      value: 1.461113
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 17778-80-2,
+          formula verified against the registry
+      review_scope:
+      - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 17778-80-2, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 17778-80-2, formula
+          verified against the registry
+        unit: eV
+        value: 2.583077
+      status: imported
+      unit: eV
+      value: 2.583077
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 17778-80-2,
+          formula verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 17778-80-2, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 17778-80-2, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 161.1
+      status: imported
+      unit: J/mol/K
+      value: 161.1
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: NIST ASD 5.12, O I 3P2 ground-level zero reference; https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html
+      review_scope:
+      - excitation_energy_eV
+      source: NIST ASD 5.12, O I 3P2 ground-level zero reference; https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html
+      source_declaration:
+        evidence_tier: reviewed
+        source: NIST ASD 5.12, O I 3P2 ground-level zero reference; https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html
+        uncertainty:
+          absolute: 0.0
+          unit: eV
+        unit: eV
+        value: 0.0
+      status: imported
+      uncertainty:
+        absolute: 0.0
+      unit: eV
+      value: 0.0
+      evidence_tier: reviewed
+    ionization_energy_eV:
+      method: unknown
+      provenance:
+        citation: NIST ASD 5.12, O I ground to O II ground, L74,L3760; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
+      review_scope:
+      - ionization_energy_eV
+      source: NIST ASD 5.12, O I ground to O II ground, L74,L3760; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
+      source_declaration:
+        evidence_tier: reviewed
+        source: NIST ASD 5.12, O I ground to O II ground, L74,L3760; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
+        uncertainty:
+          absolute: 7.0e-06
+          unit: eV
+        unit: eV
+        value: 13.618055
+      status: imported
+      uncertainty:
+        absolute: 7.0e-06
+      unit: eV
+      value: 13.618055
+      evidence_tier: reviewed
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: NIST Atomic Data for Oxygen
+      review_scope:
+      - mass_amu
+      source: NIST Atomic Data for Oxygen
+      source_declaration:
+        source: NIST Atomic Data for Oxygen
+        unit: amu
+        value: 15.9994
+      status: imported
+      unit: amu
+      value: 15.9994
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: mendeleev package, bundled periodic table, dipole polarizability
+          in atomic units
+      review_scope:
+      - polarizability_A3
+      source: mendeleev package, bundled periodic table, dipole polarizability in
+        atomic units
+      source_declaration:
+        source: mendeleev package, bundled periodic table, dipole polarizability in
+          atomic units
+        unit: A3
+        value: 0.7854
+      status: imported
+      unit: A3
+      value: 0.7854
+      evidence_tier: imported
+  provenance:
+    citation: NIST ASD 5.12, O I level at 0 eV, J=2, g=5; https://physics.nist.gov/cgi-bin/ASD/energy1.pl?de=0&spectrum=O+I&units=1&format=3&output=0&page_size=15&multiplet_ordered=0&conf_out=on&term_out=on&level_out=on&unc_out=on&j_out=on&g_out=on&biblio=on&temp=&submit=Retrieve+Data
+    source_id: registry:O
+  review_scope:
+  - state_existence
+  - excitation_energy_eV
   source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 17778-80-2*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
-  status: imported
-  tier: imported
+    citation: NIST ASD 5.12, O I level at 0 eV, J=2, g=5; https://physics.nist.gov/cgi-bin/ASD/energy1.pl?de=0&spectrum=O+I&units=1&format=3&output=0&page_size=15&multiplet_ordered=0&conf_out=on&term_out=on&level_out=on&unc_out=on&j_out=on&g_out=on&biblio=on&temp=&submit=Retrieve+Data
+    source_id: registry:O
+  source_declaration:
+    J: '2'
+    configuration: 1s2 2s2 2p4
+    degeneracy: 5
+    excitation_energy_eV: 0.0
+    existence: confirmed
+    existence_source: NIST ASD 5.12, O I ground level 3P2; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
+    kind: ground
+    label: 3P2
+    parity: even
+    source:
+      citation: NIST ASD 5.12, O I level at 0 eV, J=2, g=5; https://physics.nist.gov/cgi-bin/ASD/energy1.pl?de=0&spectrum=O+I&units=1&format=3&output=0&page_size=15&multiplet_ordered=0&conf_out=on&term_out=on&level_out=on&unc_out=on&j_out=on&g_out=on&biblio=on&temp=&submit=Retrieve+Data
+    status: reviewed
+    term: 3P
+  species: O@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: 3P
+  thermo:
+    high:
+    - 2.56942078
+    - -8.59741137e-05
+    - 4.19484589e-08
+    - -1.00177799e-11
+    - 1.22833691e-15
+    - 29217.5791
+    - 4.78433864
+    low:
+    - 3.1682671
+    - -0.00327931884
+    - 6.64306396e-06
+    - -6.12806624e-09
+    - 2.11265971e-12
+    - 29122.2592
+    - 2.05193346
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as O in air.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as O in air.yaml
+    source_declaration:
+      high:
+      - 2.56942078
+      - -8.59741137e-05
+      - 4.19484589e-08
+      - -1.00177799e-11
+      - 1.22833691e-15
+      - 29217.5791
+      - 4.78433864
+      low:
+      - 3.1682671
+      - -0.00327931884
+      - 6.64306396e-06
+      - -6.12806624e-09
+      - 2.11265971e-12
+      - 29122.2592
+      - 2.05193346
+      source: cantera bundled thermodynamic data, listed as O in air.yaml
+      t_max: 3500.0
+      t_mid: 1000.0
+      t_min: 200.0
+    status: imported
+    t_max: 3500.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:61996f6660ff88ab20f0
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
   properties:
     enthalpy_formation_eV:
-      value: 246.843
-      unit: kJ/mol
       definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0.0, basis: standard_elements}
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
       method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 17778-80-2*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
       source_declaration:
-        target: O (g), ground atomic oxygen
         atct_formula: O (g)
         published_uncertainty:
           absolute: 0.0021
-          unit: kJ/mol
           interpretation: estimated 95% confidence limit
-- record_id: NASA_TM4513_Cantera_3.2.0:O
-  species: O
-  phase: gas
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: O
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, O, L 1/90
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  status: imported
-  tier: imported
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 17778-80-2*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
+        target: O (g), ground atomic oxygen
+      status: reviewed
+      unit: kJ/mol
+      value: 246.843
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 17778-80-2*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
+  record_id: ATcT_1.228:17778-80-2*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 17778-80-2*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
   source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: O (g)
+          published_uncertainty:
+            absolute: 0.0021
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+          target: O (g), ground atomic oxygen
+        status: reviewed
+        unit: kJ/mol
+        value: 246.843
+    record_id: ATcT_1.228:17778-80-2*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 17778-80-2*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
+    species: O
+    status: imported
+    tier: imported
+  species: O@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
+        temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          O, L 1/90
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: O
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        O, L 1/90
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: L 1/90
+        parent_thermo:
+          high:
+          - 2.54363697
+          - -2.73162486e-05
+          - -4.1902952e-09
+          - 4.95481845e-12
+          - -4.79553694e-16
+          - 29226.012
+          - 4.92229457
+          low:
+          - 3.1682671
+          - -0.00327931884
+          - 6.64306396e-06
+          - -6.12806624e-09
+          - 2.11265971e-12
+          - 29122.2592
+          - 2.05193346
+          phase: gas
+          source:
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, O, L 1/90
+            collection: NASA_TM_4513_gas
+            provider: NASA
+            record_id: O
+            release: Cantera-3.2.0
+            url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, O, L 1/90
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: O
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: 2.582502825324572
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      O, L 1/90
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: O
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:O
+  review_scope: []
+  source:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      O, L 1/90
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: O
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
     source_entry:
-      name: O
       composition:
         O: 1
+      name: O
       thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
         data:
         - - 3.1682671
           - -0.00327931884
@@ -167,38 +481,29 @@ records:
           - -4.79553694e-16
           - 29226.012
           - 4.92229457
+        model: NASA7
         note: L 1/90
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
     thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
       element_basis: elements_standard_states
       formation_temperature_K: 298.15
       primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
       software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
+      standard_pressure_Pa: 100000.0
+  species: O@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
   thermo:
-    low:
-    - 3.1682671
-    - -0.00327931884
-    - 6.64306396e-06
-    - -6.12806624e-09
-    - 2.11265971e-12
-    - 29122.2592
-    - 2.05193346
     high:
     - 2.54363697
     - -2.73162486e-05
@@ -207,28 +512,54 @@ records:
     - -4.79553694e-16
     - 29226.012
     - 4.92229457
-    t_min: 200.0
-    t_mid: 1000.0
-    t_max: 6000.0
-    phase: gas
-    standard_pressure_Pa: 100000.0
-    source: *id001
+    low:
+    - 3.1682671
+    - -0.00327931884
+    - 6.64306396e-06
+    - -6.12806624e-09
+    - 2.11265971e-12
+    - 29122.2592
+    - 2.05193346
     method: calculated
-    evidence_tier: reviewed
-    status: reviewed
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        O, L 1/90
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: O
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
     review_scope:
     - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      O, L 1/90
     source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      snapshot_source:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          O, L 1/90
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: O
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
       source_entry:
-        name: O
         composition:
           O: 1
+        name: O
         thermo:
-          model: NASA7
-          temperature-ranges:
-          - 200.0
-          - 1000.0
-          - 6000.0
           data:
           - - 3.1682671
             - -0.00327931884
@@ -244,83 +575,25 @@ records:
             - -4.79553694e-16
             - 29226.012
             - 4.92229457
+          model: NASA7
           note: L 1/90
-      acquisition:
-        file: nasa_gas.yaml
-        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-        bytes: 276140
+          temperature-ranges:
+          - 200.0
+          - 1000.0
+          - 6000.0
       thermodynamic_reference:
-        standard_pressure_Pa: 100000.0
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
         element_basis: elements_standard_states
         formation_temperature_K: 298.15
         primary_report: https://ntrs.nasa.gov/citations/19940013151
-        section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy
-          Values and Heats of Formation (p.3)
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
         software_default_reference_pressure_Pa: 101325.0
-        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-          YAML does not redefine the numerical source fit.
-      review:
-        date: '2026-10-13'
-        scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-          standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-          occurrence.
-  properties:
-    enthalpy_formation_eV:
-      value: 2.582502825324572
-      unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
         standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
-      review_scope:
-      - enthalpy_formation_eV
-      source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
-        temperature_K: 298.15
-        parent_thermo:
-          low:
-          - 3.1682671
-          - -0.00327931884
-          - 6.64306396e-06
-          - -6.12806624e-09
-          - 2.11265971e-12
-          - 29122.2592
-          - 2.05193346
-          high:
-          - 2.54363697
-          - -2.73162486e-05
-          - -4.1902952e-09
-          - 4.95481845e-12
-          - -4.79553694e-16
-          - 29226.012
-          - 4.92229457
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
-          phase: gas
-          standard_pressure_Pa: 100000.0
-          source:
-            provider: NASA
-            collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
-            record_id: O
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, O,
-              L 1/90
-            url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: L 1/90
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed

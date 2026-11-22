@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: S+
-display_name: S+
 composition:
   S: 1
 charge: 1
@@ -11,28 +10,88 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-metadata:
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:S+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:S+
+      source_declaration: registry:S+
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+  provenance:
+    source_id: registry:S+
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:S+
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: S+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
   status: literature_supported
-properties: {}
-thermo:
-  high:
-  - 2.46524359
-  - 0.000114257212
-  - -1.19572699e-07
-  - 4.38771359e-11
-  - -3.80523639e-15
-  - 153485.422
-  - 5.60821371
-  low:
-  - 2.5
-  - 0.0
-  - 0.0
-  - 0.0
-  - 0.0
-  - 153478.145
-  - 5.43627019
-  source: cantera bundled thermodynamic data, listed as S+ in nasa_gas.yaml
-  t_max: 6000.0
-  t_mid: 1000.0
-  t_min: 298.15
+  thermo:
+    high:
+    - 2.46524359
+    - 0.000114257212
+    - -1.19572699e-07
+    - 4.38771359e-11
+    - -3.80523639e-15
+    - 153485.422
+    - 5.60821371
+    low:
+    - 2.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 153478.145
+    - 5.43627019
+    method: unknown
+    provenance:
+      citation: cantera bundled thermodynamic data, listed as S+ in nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: cantera bundled thermodynamic data, listed as S+ in nasa_gas.yaml
+    source_declaration:
+      high:
+      - 2.46524359
+      - 0.000114257212
+      - -1.19572699e-07
+      - 4.38771359e-11
+      - -3.80523639e-15
+      - 153485.422
+      - 5.60821371
+      low:
+      - 2.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 153478.145
+      - 5.43627019
+      source: cantera bundled thermodynamic data, listed as S+ in nasa_gas.yaml
+      t_max: 6000.0
+      t_mid: 1000.0
+      t_min: 298.15
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 298.15
+    evidence_tier: imported
+  record_id: local-state:ff0b201774c7b8b3c484

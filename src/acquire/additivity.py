@@ -10,8 +10,12 @@ https://cccbdb.nist.gov/
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
+from acquire import cccbdb, targets
+from acquire.results import Acquired
 from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
 
 
 @dataclass(frozen=True)
@@ -111,3 +115,59 @@ def records(found: list[Estimate], citation: str) -> list[dict]:
         for item in found
         if item.known
     ]
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    items = targets.items(inputs, requests)
+    data = Acquired(
+        source={"provider": "internal_additivity"}, targets=[str(item["id"]) for item in items]
+    )
+    listed, issue = cccbdb.acquire_page(inputs, data)
+    if issue:
+        data.failures.update(((target, None), issue) for target in data.targets)
+        return data
+    training = [
+        (dict(key), item.polarizability_A3)
+        for item in listed
+        if (key := cccbdb.composition(item.formula)) is not None
+    ]
+    valid = [
+        item
+        for item in items
+        if item.get("composition")
+        and not item.get("charge")
+        and (item.get("state") or {}).get("kind", "ground") == "ground"
+    ]
+    found = estimate(
+        [
+            (str(item["id"]), dict(item["composition"]))
+            for item in valid
+            if item.get("phase") == "gas"
+        ],
+        training,
+    )
+    for item in items:
+        if item.get("phase") != "gas":
+            data.failures[str(item["id"]), None] = (
+                "not_supported",
+                "gas phase must be explicit; other phases are outside this model",
+            )
+    citation = inputs.get(
+        "citation", f"NIST CCCBDB experimental polarizability list, {cccbdb.LIST_URL}"
+    )
+    data.source.update(
+        {
+            "provider": "internal_additivity",
+            "source_type": "additivity_fit",
+            "citation": citation,
+        }
+    )
+    data.records = records(found, citation)
+    for item in found:
+        if item.error:
+            data.failures[item.species, None] = ("not_supported", item.error)
+    return data
+
+
+INPUT_FIELDS = frozenset(["citation", "page", "species"])
+FILE_FIELDS = frozenset(["page", "species"])

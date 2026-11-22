@@ -1,10 +1,13 @@
 schema_version: 1
 id: NF3_v2_1
-display_name: NF3(v2=1)
 phase: gas
-composition: {N: 1, F: 3}
+composition:
+  N: 1
+  F: 3
 charge: 0
-classes: [neutral, molecule]
+classes:
+- neutral
+- molecule
 molecular_identity:
   smiles: N(F)(F)F
   source:
@@ -16,30 +19,87 @@ molecular_identity:
 state:
   kind: vibrational
   label: v2=1
-  term: X1A1
+records:
+- evidence_tier: reviewed
   existence: confirmed
   existence_source: Observed gas-phase v2 fundamental band of 14NF3.
-  status: reviewed
-  method: spectroscopy
-  review_scope: [state_existence]
-  source: &band_source
-    provider: literature
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and
+          Eq. (4).
+        collection: The Scientific World Journal
+        provider: literature
+        record_id: Najib2013:Table2:NF3:v2
+        url: https://doi.org/10.1155/2013/813249
+      related_state: NF3@ground
+      review_scope:
+      - excitation_energy_eV
+      source: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and Eq.
+        (4).
+      source_declaration:
+        scope: Gas-phase 14NF3 v2=1 band origin relative to v=0, with other modes
+          unexcited. Individual rotational energies are outside this vibrational model.
+        source_license: Creative Commons Attribution License, as declared by the article.
+        uncertainty_definition: One standard deviation from the spectroscopic fit.
+      status: reviewed
+      uncertainty:
+        absolute: 7.3e-06
+      unit: cm^-1
+      value: 647.1340617
+      evidence_tier: reviewed
+  provenance:
+    citation: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and Eq.
+      (4).
     collection: The Scientific World Journal
+    provider: literature
     record_id: Najib2013:Table2:NF3:v2
-    citation: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and Eq. (4).
+    source_id: registry:NF3_v2_1
     url: https://doi.org/10.1155/2013/813249
-properties:
-  excitation_energy_eV:
-    value: 647.1340617
-    unit: cm^-1
-    related_state: NF3@ground
-    source: *band_source
+  review_scope:
+  - state_existence
+  source:
+    citation: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and Eq.
+      (4).
+    collection: The Scientific World Journal
+    provider: literature
+    record_id: Najib2013:Table2:NF3:v2
+    source_id: registry:NF3_v2_1
+    url: https://doi.org/10.1155/2013/813249
+  source_declaration:
+    existence: confirmed
+    existence_source: Observed gas-phase v2 fundamental band of 14NF3.
+    kind: vibrational
+    label: v2=1
     method: spectroscopy
-    evidence_tier: reviewed
+    review_scope:
+    - state_existence
+    source:
+      citation: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and Eq.
+        (4).
+      collection: The Scientific World Journal
+      provider: literature
+      record_id: Najib2013:Table2:NF3:v2
+      url: https://doi.org/10.1155/2013/813249
     status: reviewed
-    review_scope: [excitation_energy_eV]
-    uncertainty: {absolute: 0.0000073, unit: cm^-1}
-    source_declaration:
-      scope: Gas-phase 14NF3 v2=1 band origin relative to v=0, with other modes unexcited. Individual rotational energies are outside this vibrational model.
-      uncertainty_definition: One standard deviation from the spectroscopic fit.
-      source_license: Creative Commons Attribution License, as declared by the article.
+    term: X1A1
+  species: NF3@v2%3D1
+  state:
+    kind: resolved
+    label: v2=1
+    resolution: resolved
+  status: reviewed
+  term: X1A1
+  record_id: source-state:e4618e5fb9c44862d3f3
+  molecular_identity:
+    smiles: N(F)(F)F
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Nitrogen trifluoride (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7783542
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7783542

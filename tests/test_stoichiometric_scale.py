@@ -9,9 +9,11 @@ from reactgen import export
 from reactgen.balance import conservation, imbalance
 from reactgen.case import Case, Conditions, Limits
 from reactgen.chemistry import candidate_state, electron_state, parse_equation
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import Term, side_key
 from reactgen.pipeline import analyze
+from reactgen.quantities import assess
 from reactgen.records import Property, ReactionRecord, RegistryReaction
 
 
@@ -100,7 +102,13 @@ def test_declared_isotope_change_is_not_a_pathway_producer() -> None:
         "elastic",
         states,
         energy_properties={
-            "delta_e_eV": Property(1, "eV", definition="products_minus_reactants", tier="reviewed")
+            "delta_e_eV": Property(
+                1,
+                "eV",
+                definition="products_minus_reactants",
+                tier="reviewed",
+                review_scope=("delta_e_eV",),
+            )
         },
     )
     case = Case(
@@ -130,14 +138,23 @@ def test_fractional_source_equation_retains_identity_through_result_storage(tmp_
     equation, states = parsed
     assert equation[2] == equation[3] == (("Ar@ground", 0.3),)
     record = ReactionRecord("fractional", equation, "neutral", "elastic", states)
-    result = analyze(
-        Case("fractional source", ("Ar",)), EvidenceCatalog(reaction_records=(record,))
-    )
+    case = Case("fractional source", ("Ar",))
+    catalog = EvidenceCatalog(reaction_records=(record,))
+    result = analyze(case, catalog)
     target = next(
         reaction
         for reaction in result.candidates.reactions.values()
         if reaction.equation_key == equation
     )
+    outcome = assess(
+        DataRequest(target.id, "equilibrium_constant_number_density"),
+        candidates=result.candidates,
+        evaluation=result.evaluation,
+        catalog=catalog,
+        conditions=case.conditions,
+        selection=case.data_selection,
+    )
+    assert outcome["status"] == "available"
     export.write(tmp_path / "result", result)
     document = export.read(tmp_path / "result", verify_views=True)
     saved = next(reaction for reaction in document["reactions"] if reaction["id"] == target.id)

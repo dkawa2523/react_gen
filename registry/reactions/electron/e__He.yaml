@@ -12,18 +12,23 @@ channels:
   - species: He_3S
     n: 1
   status: literature_supported
-  threshold_eV: 19.819615
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_type: nist_asd
+      review_scope:
+      - threshold_eV
+      source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      status: literature_supported
+      unit: eV
+      value: 19.819615
+      evidence_tier: curated
+  provenance:
     source_type: nist_asd
     citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
     note: threshold is the 3S level energy; excitation costs exactly that
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: LXCat or an evaluated electron-impact set
-      status: needs_import
-      note: The level energy is exact; the cross section is not acquired.
 - id: e_He_excitation_He_1S
   type: excitation
   products:
@@ -32,15 +37,20 @@ channels:
   - species: He_1S
     n: 1
   status: literature_supported
-  threshold_eV: 20.615775
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_type: nist_asd
+      review_scope:
+      - threshold_eV
+      source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      status: literature_supported
+      unit: eV
+      value: 20.615775
+      evidence_tier: curated
+  provenance:
     source_type: nist_asd
     citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
     note: threshold is the 1S level energy; excitation costs exactly that
-  data:
-    cross_section:
-      path: null
-      format: external_reference_pending_digitization
-      source: LXCat or an evaluated electron-impact set
-      status: needs_import
-      note: The level energy is exact; the cross section is not acquired.

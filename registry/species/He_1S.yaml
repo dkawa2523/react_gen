@@ -1,6 +1,5 @@
 schema_version: 1
 id: He_1S
-display_name: He(1S)
 composition:
   He: 1
 charge: 0
@@ -11,73 +10,199 @@ classes:
 state:
   kind: excited
   label: 1S
-  excitation_energy_eV: 20.615775
-properties:
-  mass_amu:
-    value: 4.0026
-    unit: amu
-    source: same nucleus as He
-  enthalpy_formation_eV:
-    value: 20.615775
-    unit: eV
-    source: He enthalpy plus the level energy
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  polarizability_A3:
-    source: unchanged from He on excitation; mendeleev package, bundled periodic table,
-      dipole polarizability in atomic units
-    unit: A3
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic symmetry
-  collision_radius_A:
-    source: unchanged from He on excitation; chemicals package bundled molecular property
-      tables, CAS 7440-59-7
-    unit: A
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
-  well_depth_K:
-    source: unchanged from He on excitation; chemicals package bundled molecular property
-      tables, CAS 7440-59-7
-    unit: K
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
 metadata:
-  status: literature_supported
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed, which is what lets it accumulate.'
-thermo:
-  high:
-  - 2.5
-  - 0.0
-  - 0.0
-  - 0.0
-  - 0.0
-  - 238490.75707145
-  - 0.928724724
-  low:
-  - 2.5
-  - 0.0
-  - 0.0
-  - 0.0
-  - 0.0
-  - 238490.75707145
-  - 0.928724724
-  source: He polynomial with the 20.62 eV level energy added to the enthalpy constant
-  t_max: 6000.0
-  t_mid: 6000.0
-  t_min: 200.0
 phase: gas
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: unchanged from He on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-59-7
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - collision_radius_A
+      source: unchanged from He on excitation; chemicals package bundled molecular
+        property tables, CAS 7440-59-7
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from He on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-59-7
+        unit: A
+        value: null
+      status: imported
+      unit: A
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic symmetry
+      review_scope:
+      - dipole_moment_D
+      source: atomic symmetry
+      source_declaration:
+        source: atomic symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: He enthalpy plus the level energy
+      review_scope:
+      - enthalpy_formation_eV
+      source: He enthalpy plus the level energy
+      source_declaration:
+        source: He enthalpy plus the level energy
+        unit: eV
+        value: 20.615775
+      status: imported
+      unit: eV
+      value: 20.615775
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:He_1S
+      review_scope:
+      - excitation_energy_eV
+      source: registry:He_1S
+      source_declaration: registry:He_1S
+      status: literature_supported
+      unit: eV
+      value: 20.615775
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: same nucleus as He
+      review_scope:
+      - mass_amu
+      source: same nucleus as He
+      source_declaration:
+        source: same nucleus as He
+        unit: amu
+        value: 4.0026
+      status: imported
+      unit: amu
+      value: 4.0026
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: unchanged from He on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - polarizability_A3
+      source: unchanged from He on excitation; mendeleev package, bundled periodic
+        table, dipole polarizability in atomic units
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from He on excitation; mendeleev package, bundled periodic
+          table, dipole polarizability in atomic units
+        unit: A3
+        value: null
+      status: imported
+      unit: A3
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: unchanged from He on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-59-7
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - well_depth_K
+      source: unchanged from He on excitation; chemicals package bundled molecular
+        property tables, CAS 7440-59-7
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from He on excitation; chemicals package bundled molecular
+          property tables, CAS 7440-59-7
+        unit: K
+        value: null
+      status: imported
+      unit: K
+      evidence_tier: imported
+  provenance:
+    source_id: registry:He_1S
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:He_1S
+  source_declaration:
+    excitation_energy_eV: 20.615775
+    kind: excited
+    label: 1S
+  species: He@1s
+  state:
+    kind: resolved
+    label: 1s
+    resolution: resolved
+  status: literature_supported
+  thermo:
+    high:
+    - 2.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 238490.75707145
+    - 0.928724724
+    low:
+    - 2.5
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 238490.75707145
+    - 0.928724724
+    method: unknown
+    provenance:
+      citation: He polynomial with the 20.62 eV level energy added to the enthalpy
+        constant
+    review_scope:
+    - thermochemical_model
+    source: He polynomial with the 20.62 eV level energy added to the enthalpy constant
+    source_declaration:
+      high:
+      - 2.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 238490.75707145
+      - 0.928724724
+      low:
+      - 2.5
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 238490.75707145
+      - 0.928724724
+      source: He polynomial with the 20.62 eV level energy added to the enthalpy constant
+      t_max: 6000.0
+      t_mid: 6000.0
+      t_min: 200.0
+    status: imported
+    t_max: 6000.0
+    t_mid: 6000.0
+    t_min: 200.0
+    evidence_tier: imported
+  record_id: local-state:041c23fbd4fa6d2cb70a

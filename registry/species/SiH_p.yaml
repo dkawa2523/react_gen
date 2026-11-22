@@ -1,7 +1,8 @@
 schema_version: 1
 id: SiH+
-display_name: SiH+ (X+ 1Sigma+)
-composition: {Si: 1, H: 1}
+composition:
+  Si: 1
+  H: 1
 charge: 1
 phase: gas
 classes:
@@ -9,13 +10,46 @@ classes:
 - molecule
 state:
   kind: ground
-  term: X+ 1Sigma+
+records:
+- evidence_tier: reviewed
   existence: confirmed
-  existence_source: Mass-selected photoelectron spectrum identifies the cation ground state.
-  status: reviewed
+  existence_source: Mass-selected photoelectron spectrum identifies the cation ground
+    state.
+  members: []
   method: measured
-  review_scope: [state_existence]
-  source:
-    provider: AIP
+  phase: gas
+  properties: {}
+  provenance:
     citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+    provider: AIP
+    source_id: registry:SiH+
     url: https://doi.org/10.1063/5.0094863
+  review_scope:
+  - state_existence
+  source:
+    citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+    provider: AIP
+    source_id: registry:SiH+
+    url: https://doi.org/10.1063/5.0094863
+  source_declaration:
+    existence: confirmed
+    existence_source: Mass-selected photoelectron spectrum identifies the cation ground
+      state.
+    kind: ground
+    method: measured
+    review_scope:
+    - state_existence
+    source:
+      citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
+      provider: AIP
+      url: https://doi.org/10.1063/5.0094863
+    status: reviewed
+    term: X+ 1Sigma+
+  species: SiH+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  term: X+ 1Sigma+
+  record_id: local-state:7c6ae18e2efdb4b0ee68

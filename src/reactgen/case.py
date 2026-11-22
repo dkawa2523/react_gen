@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cached_property
@@ -15,13 +16,22 @@ from reactgen.model import (
     ReactionCandidate,
     StateCandidate,
     Term,
+    canonical_family,
+    canonical_process,
     reaction_id,
 )
 from reactgen.naming import parse
 from reactgen.selection import DataSelection
-from reactgen.structure import StructureUnavailable, input_structure, structure_key
+from reactgen.structure import (
+    StructureReference,
+    bind_physical_state,
+    input_structure,
+    physical_state_id,
+)
 
 _MolecularStateBindings = Mapping[str, tuple[StateCandidate, ...]]
+DEFAULT_SCREENING_LAYERS = ("state", "thermochemistry", "kinetics", "energy", "reaction_evidence")
+_SCREENING_FAMILIES = frozenset({"electron", "ion", "neutral", "surface"})
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,7 @@ class Conditions:
     target_state: str | None = None
     target_at_rest: bool | None = None
     collision_pairs: tuple[CollisionPair, ...] = ()
+    thermochemistry_standard_pressure_Pa: float | None = None
 
     def __post_init__(self) -> None:
         for item in fields(self):
@@ -98,7 +109,7 @@ class Conditions:
         values = yamlio.mapping(document, "conditions", {item.name for item in fields(cls)}).copy()
         if "collision_pairs" in values:
             values["collision_pairs"] = _collision_pairs(values["collision_pairs"])
-        for key in CONDITION_INPUT_FIELDS.values():
+        for key in (*CONDITION_INPUT_FIELDS.values(), "thermochemistry_standard_pressure_Pa"):
             value = values.get(key)
             if value is None:
                 continue
@@ -168,6 +179,97 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class Screening:
+    """Choose the candidate grammar scope and the order of optional evaluations."""
+
+    layers: tuple[str, ...] = DEFAULT_SCREENING_LAYERS
+    families: tuple[str, ...] | None = None
+    processes: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.layers, tuple) or any(
+            not isinstance(name, str) or name not in DEFAULT_SCREENING_LAYERS
+            for name in self.layers
+        ):
+            raise ValueError(
+                "screening.layers must use optional layers: "
+                f"{', '.join(DEFAULT_SCREENING_LAYERS)}. Conservation and consistency are automatic"
+            )
+        if len(self.layers) != len(set(self.layers)):
+            raise ValueError("screening.layers must not repeat a layer")
+        if "energy" in self.layers and "state" not in self.layers[: self.layers.index("energy")]:
+            raise ValueError("screening.layers requires state before energy")
+        for name in ("families", "processes"):
+            values = getattr(self, name)
+            if values is None:
+                continue
+            if not isinstance(values, tuple) or any(
+                not isinstance(value, str) or not value.strip() for value in values
+            ):
+                raise ValueError(f"screening.{name} must contain nonempty identifiers")
+            normalize = canonical_family if name == "families" else _screening_process
+            normalized = tuple(sorted({normalize(value) for value in values}))
+            if name == "families" and (invalid := set(normalized) - _SCREENING_FAMILIES):
+                raise ValueError(f"unsupported screening families: {', '.join(sorted(invalid))}")
+            object.__setattr__(self, name, normalized)
+
+    @classmethod
+    def from_document(cls, document: object) -> Screening:
+        data = yamlio.mapping(document, "screening", {item.name for item in fields(cls)})
+        values = {}
+        for name, items in data.items():
+            if not isinstance(items, list):
+                raise ValueError(f"screening.{name} must be a list")
+            values[name] = tuple(items)
+        return cls(**values)
+
+    def document(self) -> dict[str, list[str]]:
+        result = {}
+        if self.layers != DEFAULT_SCREENING_LAYERS:
+            result["layers"] = list(self.layers)
+        if self.families is not None:
+            result["families"] = list(self.families)
+        if self.processes is not None:
+            result["processes"] = list(self.processes)
+        return result
+
+    def includes(self, family: str, process: str) -> bool:
+        if self.families is not None and family not in self.families:
+            return False
+        processes = screening_processes(self.processes, family)
+        return processes is None or process in processes
+
+
+def screening_processes(processes: tuple[str, ...] | None, family: str) -> frozenset[str] | None:
+    """Resolve global and family-specific process names for a single family."""
+    if processes is None:
+        return None
+    matches = set()
+    for entry in processes:
+        qualifier, separator, name = entry.partition(":")
+        if not separator:
+            matches.add(qualifier)
+        elif qualifier == family:
+            matches.add(name)
+    return frozenset(matches)
+
+
+def _screening_process(item: str) -> str:
+    qualifier, separator, written = item.partition(":")
+    process = canonical_process(
+        written if separator else qualifier, family=qualifier if separator else ""
+    )
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", process):
+        raise ValueError(f"unsupported screening process: {item!r}")
+    if not separator:
+        return process
+    family = canonical_family(qualifier)
+    if family not in _SCREENING_FAMILIES:
+        raise ValueError(f"unsupported screening family in process: {item!r}")
+    return f"{family}:{process}"
+
+
+@dataclass(frozen=True)
 class RequestedReaction:
     """One gas-phase hypothesis explicitly submitted for assessment."""
 
@@ -225,8 +327,9 @@ class Case:
     limits: Limits = Limits()
     data_selection: DataSelection = field(default_factory=DataSelection)
     supplies: tuple[str, ...] = ()
-    structures: dict[str, str] = field(default_factory=dict)
+    structures: dict[str, str | StructureReference] = field(default_factory=dict)
     reactions: tuple[RequestedReaction, ...] = ()
+    screening: Screening = Screening()
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -243,14 +346,19 @@ class Case:
             normalized.append(formula(named.composition))
         object.__setattr__(self, "gases", tuple(sorted(set(normalized))))
         self._validate_supplies()
+        self._validate_reactions()
         self._validate_structures()
         if not isinstance(self.surfaces, tuple) or any(
             not isinstance(item, str) or not item.strip() for item in self.surfaces
         ):
             raise ValueError("surfaces must be a list of nonempty identifiers")
         object.__setattr__(self, "surfaces", tuple(sorted(set(self.surfaces))))
-        if not isinstance(self.conditions, Conditions) or not isinstance(self.limits, Limits):
-            raise ValueError("conditions and limits must be validated input types")
+        if (
+            not isinstance(self.conditions, Conditions)
+            or not isinstance(self.limits, Limits)
+            or not isinstance(self.screening, Screening)
+        ):
+            raise ValueError("conditions, limits, and screening must be validated input types")
         if self.limits.max_atoms is None:
             object.__setattr__(
                 self,
@@ -259,7 +367,6 @@ class Case:
             )
         if not isinstance(self.data_selection, DataSelection):
             raise ValueError("data_selection must be a validated DataSelection")
-        self._validate_reactions()
 
     def _validate_reactions(self) -> None:
         if not isinstance(self.reactions, tuple) or any(
@@ -282,15 +389,25 @@ class Case:
 
     def _validate_structures(self) -> None:
         if not isinstance(self.structures, dict):
-            raise ValueError("structures must map input states to SMILES")
-        inputs = {f"{gas}@ground" for gas in self.gases} | set(self.supplies)
-        normalized: dict[str, str] = {}
+            raise ValueError("structures must map declared states to SMILES or source references")
+        inputs = (
+            {f"{gas}@ground" for gas in self.gases}
+            | set(self.supplies)
+            | {state.id for reaction in self.reactions for state in reaction.states}
+        )
+        normalized: dict[str, str | StructureReference] = {}
         for written, smiles in self.structures.items():
             state = parse_state_id(written) if isinstance(written, str) else None
             if state is None or not state.composition or state.id not in inputs:
-                raise ValueError("structures keys must identify an input gas or supply")
-            if not isinstance(smiles, str) or not smiles.strip():
-                raise ValueError("structures values must be nonempty SMILES")
+                raise ValueError(
+                    "structures keys must identify a gas, supply or explicit reaction state"
+                )
+            if isinstance(smiles, dict):
+                smiles = StructureReference.from_document(smiles)
+            if not isinstance(smiles, StructureReference) and (
+                not isinstance(smiles, str) or not smiles.strip()
+            ):
+                raise ValueError("structures values must be nonempty SMILES or {from: evidence}")
             if state.id in normalized and normalized[state.id] != smiles:
                 raise ValueError("conflicting structures for one input state")
             normalized[state.id] = smiles
@@ -298,36 +415,70 @@ class Case:
 
     def input_particles(
         self,
-    ) -> tuple[tuple[StateCandidate, ...], list[dict], dict[str, dict[str, str]]]:
-        """Bind explicit structures and retain the original spelling of mapped inputs."""
+    ) -> tuple[tuple[StateCandidate, ...], list[dict], dict[str, dict]]:
+        """Bind verified graph aliases before constructing the supply set."""
         inputs = {}
         for written in (*self.gases, *self.supplies):
             state = parse_state_id(written)
             if state is None:
                 raise ValueError(f"invalid input particle: {written}")
             inputs[state.id] = state
-        particles = {}
-        gaps = []
-        structure_bindings = {}
-        for state in inputs.values():
-            mapped = self.structures.get(state.id)
-            bound, unavailable = input_structure(state, mapped)
-            if mapped is not None:
-                structure_bindings[state.id] = {"smiles": mapped, "state": bound.id}
-            if unavailable:
-                gaps.append({"target": bound.id, "operation": "graph_input", "reason": unavailable})
-            particles[bound.id] = replace(
-                bound, classes=bound.classes | {"feed"}, introduced_by=("input",), depth=0
+        declarations = dict(inputs)
+        for identifier in self.structures:
+            state = parse_state_id(identifier)
+            if state is None:
+                raise ValueError(f"invalid declared structure state: {identifier}")
+            declarations[identifier] = state
+        bound, gaps, bindings = self._bind_structures(declarations)
+        particles = {
+            state.id: replace(
+                state, classes=state.classes | {"feed"}, introduced_by=("input",), depth=0
             )
+            for nominal, state in bound.items()
+            if nominal in inputs
+        }
         return (
             tuple(particles[identifier] for identifier in sorted(particles)),
             gaps,
-            structure_bindings,
+            bindings,
         )
+
+    def _bind_structures(
+        self, declarations: Mapping[str, StateCandidate]
+    ) -> tuple[dict[str, StateCandidate], list[dict], dict[str, dict]]:
+        """Bind graph declarations independently of which states are supplied."""
+        states = {}
+        gaps = []
+        structure_bindings = {}
+        for identifier, state in declarations.items():
+            mapped = self.structures.get(identifier)
+            if isinstance(mapped, StructureReference):
+                gaps.append(
+                    {
+                        "target": identifier,
+                        "operation": "structure_source",
+                        "reason": "resolve the declared source structure against evidence",
+                    }
+                )
+                mapped = None
+            bound, unavailable = input_structure(state, mapped)
+            if unavailable is None:
+                bound = bind_physical_state(bound, {})
+            if isinstance(mapped, str):
+                structure_bindings[state.id] = {"smiles": mapped, "state": bound.id}
+            elif bound.id != state.id and state.structure is not None:
+                structure_bindings[state.id] = {
+                    "smiles": state.structure.removeprefix("smiles:"),
+                    "state": bound.id,
+                }
+            if unavailable:
+                gaps.append({"target": bound.id, "operation": "graph_input", "reason": unavailable})
+            states[identifier] = bound
+        return states, gaps, structure_bindings
 
     def bound_conditions(
         self,
-        particles: tuple[StateCandidate, ...],
+        aliases: Mapping[str, str],
         molecular_states: _MolecularStateBindings | None = None,
     ) -> Conditions:
         """Resolve participant roles against supplied and individually identified states."""
@@ -336,43 +487,55 @@ class Case:
             conditions,
             projectile_state=_bound_role(
                 conditions.projectile_state,
-                particles,
+                aliases,
                 "conditions.projectile_state",
                 molecular_states,
             ),
             target_state=_bound_role(
-                conditions.target_state, particles, "conditions.target_state", molecular_states
+                conditions.target_state, aliases, "conditions.target_state", molecular_states
             ),
             collision_pairs=tuple(
-                _bound_collision_pair(pair, particles, index, molecular_states)
+                _bound_collision_pair(pair, aliases, index, molecular_states)
                 for index, pair in enumerate(conditions.collision_pairs)
             ),
         )
 
     def bound_reactions(
         self,
-        particles: tuple[StateCandidate, ...],
+        aliases: Mapping[str, str],
         molecular_states: _MolecularStateBindings | None = None,
     ) -> tuple[RequestedReaction, ...]:
-        """Bind feed aliases and independently identified levels to equation participants."""
+        """Apply explicit aliases and preserve unassigned product structures."""
+        # Scoped level records also apply to a product with a named level.
+        # Structure-free products use only input or verified Registry aliases.
+        product_levels = {
+            identifier: targets
+            for identifier, targets in (molecular_states or {}).items()
+            if targets and all(state.state.label for state in targets)
+        }
+
+        def bind_side(
+            terms: tuple[Term, ...], scoped: _MolecularStateBindings | None
+        ) -> tuple[Term, ...]:
+            return tuple(
+                Term(
+                    _bound_role(
+                        term.species, aliases, f"reaction participant {term.species}", scoped
+                    )
+                    or term.species,
+                    term.n,
+                )
+                for term in terms
+            )
+
         bound = []
         for item in self.reactions:
-            identifiers = {
-                state.id: _bound_participant(
-                    state, particles, f"reactions participant {state.id}", molecular_states
-                )
-                for state in item.states
-            }
-            if any(original != resolved for original, resolved in identifiers.items()):
-                reaction = replace(
-                    item.candidate,
-                    reactants=tuple(
-                        Term(identifiers[term.species], term.n) for term in item.candidate.reactants
-                    ),
-                    products=tuple(
-                        Term(identifiers[term.species], term.n) for term in item.candidate.products
-                    ),
-                )
+            reaction = replace(
+                item.candidate,
+                reactants=bind_side(item.candidate.reactants, molecular_states),
+                products=bind_side(item.candidate.products, product_levels),
+            )
+            if reaction.equation_key != item.candidate.equation_key:
                 item = replace(item, equation=reaction.equation)
             bound.append(item)
         return tuple(bound)
@@ -409,23 +572,28 @@ class Case:
             tuple(supplies),
             data.get("structures", {}),
             tuple(_requested_reaction(record, index) for index, record in enumerate(reactions, 1)),
+            Screening.from_document(data.get("screening", {})),
         )
 
     def document(self) -> dict:
-        document = asdict(self)
-        document["gases"] = list(self.gases)
-        document["surfaces"] = list(self.surfaces)
-        document["supplies"] = list(self.supplies)
-        document["conditions"] = self.conditions.document()
-        document["limits"] = self.limits.document()
+        document = {
+            "name": self.name,
+            "gases": list(self.gases),
+            "surfaces": list(self.surfaces),
+            "supplies": list(self.supplies),
+            "conditions": self.conditions.document(),
+            "structures": {
+                target: value.document() if isinstance(value, StructureReference) else value
+                for target, value in self.structures.items()
+            },
+            "limits": self.limits.document(),
+        }
         if self.data_selection.quantities or self.data_selection.targets:
             document["data_selection"] = self.data_selection.document()
-        else:
-            del document["data_selection"]
         if self.reactions:
             document["reactions"] = [item.document() for item in self.reactions]
-        else:
-            del document["reactions"]
+        if screening := self.screening.document():
+            document["screening"] = screening
         return document
 
 
@@ -460,7 +628,7 @@ def _collision_pairs(value: object) -> tuple[CollisionPair, ...]:
 
 def _bound_collision_pair(
     pair: CollisionPair,
-    particles: tuple[StateCandidate, ...],
+    aliases: Mapping[str, str],
     index: int,
     molecular_states: _MolecularStateBindings | None,
 ) -> CollisionPair:
@@ -468,11 +636,11 @@ def _bound_collision_pair(
     return replace(
         pair,
         projectile_state=_bound_role(
-            pair.projectile_state, particles, f"{subject}.projectile_state", molecular_states
+            pair.projectile_state, aliases, f"{subject}.projectile_state", molecular_states
         )
         or pair.projectile_state,
         target_state=_bound_role(
-            pair.target_state, particles, f"{subject}.target_state", molecular_states
+            pair.target_state, aliases, f"{subject}.target_state", molecular_states
         )
         or pair.target_state,
     )
@@ -480,43 +648,20 @@ def _bound_collision_pair(
 
 def _bound_role(
     identifier: str | None,
-    particles: tuple[StateCandidate, ...],
+    aliases: Mapping[str, str],
     subject: str,
     molecular_states: _MolecularStateBindings | None,
 ) -> str | None:
-    if identifier is not None and (state := parse_state_id(identifier)) is not None:
-        return _bound_participant(state, particles, subject, molecular_states)
-    return identifier
-
-
-def _bound_participant(
-    requested: StateCandidate,
-    particles: tuple[StateCandidate, ...],
-    subject: str,
-    molecular_states: _MolecularStateBindings | None,
-) -> str:
-    if any(item.id == requested.id for item in particles):
-        return requested.id
-    comparable = [item for item in particles if item.key[:-1] == requested.key[:-1]]
-    if requested.structure is not None and comparable:
-        graph = _optional_graph_key(requested)
-        comparable = [
-            item for item in comparable if graph is not None and _optional_graph_key(item) == graph
-        ]
-    if not comparable and molecular_states is not None:
-        comparable = list(molecular_states.get(requested.id, ()))
+    if identifier is None:
+        return None
+    if identifier in aliases:
+        return aliases[identifier]
+    comparable = molecular_states.get(identifier, ()) if molecular_states is not None else ()
     if len(comparable) > 1:
         raise ValueError(
             f"{subject} is ambiguous; choose one of {', '.join(item.id for item in comparable)}"
         )
-    return comparable[0].id if comparable else requested.id
-
-
-def _optional_graph_key(state: StateCandidate) -> str | None:
-    try:
-        return structure_key(state)
-    except StructureUnavailable:
-        return None
+    return comparable[0].id if comparable else physical_state_id(identifier)
 
 
 def _validated_condition(name: str, value: object) -> object:
@@ -548,7 +693,7 @@ def _validated_number(name: str, value: object) -> float:
     if not isfinite(number):
         raise ValueError(f"conditions.{name} must be a finite number")
     if number < 0 or (
-        (name.endswith("temperature_K") or name.endswith("temperature_eV")) and number == 0
+        name.endswith(("temperature_K", "temperature_eV", "standard_pressure_Pa")) and number == 0
     ):
         raise ValueError(f"conditions.{name} is outside its physical domain")
     return number

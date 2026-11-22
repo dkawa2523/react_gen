@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from reactgen import export
-from reactgen.assessment import assess_consistency, assess_reaction_evidence
-from reactgen.case import Case, Conditions, Limits
+from reactgen.assessment import assess_reaction_evidence
+from reactgen.case import Case, Conditions, Limits, Screening
 from reactgen.evidence import (
     EvidenceCatalog,
     ReactionEvidence,
@@ -19,8 +19,10 @@ from reactgen.evidence import (
 from reactgen.model import CandidateSet
 from reactgen.numeric import DataUse, data_use
 from reactgen.pipeline import analyze
+from reactgen.process import assess_consistency
 from reactgen.records import RegistryReaction, dataset_payload, normalized_dataset
 from reactgen.registry import Registry
+from reactgen.structure import physical_equation_key
 
 ROOT = Path(__file__).resolve().parents[1] / "registry"
 JPL_CHANNELS = (
@@ -63,7 +65,7 @@ def _use(registry: Registry, channel_id: str, conditions: Conditions) -> DataUse
 
 
 def test_ground_oxygen_dissociation_and_ionization_use_distinct_endpoint_energies(
-    registry: Registry, catalog: EvidenceCatalog
+    catalog: EvidenceCatalog,
 ) -> None:
     case = Case(
         "oxygen screening",
@@ -83,10 +85,13 @@ def test_ground_oxygen_dissociation_and_ionization_use_distinct_endpoint_energie
         ("e_O2_dissociation_O_O", 41269.19 * 1.239841984e-4, "pass"),
         ("e_O2_ionization", 12.0697, "fail"),
     ):
-        channel = registry_reaction_candidate(_channel(registry, channel_id), registry.species)
-        assert channel is not None
-        assert result.reaction_assessments[channel.id]["energy"].verdict == verdict
-        margin = result.thermochemical_calculations[channel.id]["collision_energy_margin_eV"]
+        (candidate_id,) = (
+            identifier
+            for identifier, evidence in result.reaction_evidence.items()
+            if any(record.id == channel_id for record in evidence.exact_records)
+        )
+        assert result.reaction_assessments[candidate_id]["energy"].verdict == verdict
+        margin = result.thermochemical_calculations[candidate_id]["collision_energy_margin_eV"]
         assert margin.value == pytest.approx(6 - endpoint)
 
 
@@ -164,10 +169,64 @@ def test_jpl_channels_do_not_extrapolate_beyond_the_evaluated_data_range(
         assert result.value is None
 
 
+def test_jpl_term_channel_uses_the_same_candidate_as_the_declared_level_transfer(
+    registry: Registry, catalog: EvidenceCatalog
+) -> None:
+    source = registry_reaction_candidate(_channel(registry, JPL_CHANNELS[0]), registry.species)
+    assert source is not None
+    case = Case(
+        "oxygen transfer",
+        ("O2",),
+        Conditions(gas_temperature_K=298),
+        limits=Limits(max_atoms=2, max_depth=1),
+        supplies=("O@1d2", "e"),
+    )
+    result = analyze(case, catalog)
+    equation = physical_equation_key(
+        source.equation_key, result.metadata.get("verified_state_aliases", {})
+    )
+    same_equation = [
+        reaction
+        for reaction in result.candidates.reactions.values()
+        if reaction.equation_key == equation
+    ]
+    assert [item.process for item in same_equation] == ["level_transfer"]
+    use = result.evaluation.data_use[same_equation[0].id]
+    assert use.status == "coefficient"
+
+
+def test_jpl_quenching_term_retains_one_channel_for_overlapping_process_scopes(
+    registry: Registry, catalog: EvidenceCatalog
+) -> None:
+    source = registry_reaction_candidate(
+        _channel(registry, "O1D_N2_quenching_O3P_term"), registry.species
+    )
+    assert source is not None
+    case = Case(
+        "oxygen quenching",
+        ("N2",),
+        Conditions(gas_temperature_K=298),
+        limits=Limits(max_atoms=2, max_depth=1),
+        supplies=("O@1d2",),
+        screening=Screening(processes=("neutral:quenching", "neutral:level_transfer")),
+    )
+    result = analyze(case, catalog)
+    (reaction,) = (
+        item
+        for item in result.candidates.reactions.values()
+        if item.equation_key == source.equation_key
+    )
+    assert reaction.id == source.id
+    assert "process_classification" not in reaction.transformation
+    assert result.evaluation.data_use[reaction.id].status == "coefficient"
+
+
 def test_jpl_rate_needs_gas_temperature_not_electron_temperature(registry: Registry) -> None:
     result = _use(registry, JPL_CHANNELS[0], Conditions(electron_temperature_eV=1))
     assert result.status == "needs_input"
-    assert result.required_inputs == ("gas_temperature",)
+    assert {
+        item.quantity for item in result.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert result.value is None
 
 
@@ -175,24 +234,24 @@ def test_source_branching_declarations_survive_without_invented_combined_errors(
     registry: Registry,
 ) -> None:
     first, second = (_channel(registry, channel_id).datasets[0] for channel_id in JPL_CHANNELS)
-    assert first.params["branching_fraction"] + second.params["branching_fraction"] == 1
-    assert first.params["branching_fraction_uncertainty"] == 0.2
-    assert second.params["branching_fraction_minimum"] == 0
-    assert second.params["branching_fraction_maximum"] == 0.4
+    assert first.parameters["branching_fraction"] + second.parameters["branching_fraction"] == 1
+    assert first.parameters["branching_fraction_uncertainty"] == 0.2
+    assert second.parameters["branching_fraction_minimum"] == 0
+    assert second.parameters["branching_fraction_maximum"] == 0.4
     for dataset in (first, second):
         assert dataset.tier == "derived"
-        assert dataset.params["A"] == pytest.approx(
-            dataset.params["source_total_A"] * 1e-6 * dataset.params["branching_fraction"],
+        assert dataset.parameters["A"] == pytest.approx(
+            dataset.parameters["source_total_A"] * 1e-6 * dataset.parameters["branching_fraction"],
             rel=1e-12,
             abs=0,
         )
         assert dataset.parameter_units["source_total_A"] == "cm3/s"
-        assert dataset.params["b"] == 0
-        assert dataset.params["Ea"] == -55
+        assert dataset.parameters["b"] == 0
+        assert dataset.parameters["Ea"] == -55
         assert dataset.parameter_units["Ea"] == "K"
         assert dataset.reaction_order == 2
         assert dataset.uncertainty is not None
-        assert dataset.uncertainty.bounds(dataset.params["A"]) is None
+        assert dataset.uncertainty.bounds(dataset.parameters["A"]) is None
         assert normalized_dataset(dataset_payload(dataset)) == dataset
 
 
@@ -201,14 +260,14 @@ def test_self_quenching_preserves_the_reported_absolute_error_and_original_units
 ) -> None:
     # Wildt et al. 1988, DOI 10.1016/0301-0104(88)80027-2, primary abstract.
     dataset = _channel(registry, "O2a_O2_self_quenching").datasets[0]
-    assert dataset.params["value"] == pytest.approx(
-        dataset.params["source_value"] * 1e-6, rel=1e-12, abs=0
+    assert dataset.parameters["value"] == pytest.approx(
+        dataset.parameters["source_value"] * 1e-6, rel=1e-12, abs=0
     )
     assert dataset.uncertainty is not None
     assert dataset.uncertainty.absolute == pytest.approx(
-        dataset.params["source_uncertainty"] * 1e-6, rel=1e-12, abs=0
+        dataset.parameters["source_uncertainty"] * 1e-6, rel=1e-12, abs=0
     )
-    assert dataset.uncertainty.bounds(dataset.params["value"]) == pytest.approx(
+    assert dataset.uncertainty.bounds(dataset.parameters["value"]) == pytest.approx(
         (1.3e-24, 1.7e-24), rel=1e-12, abs=0
     )
     assert dataset.parameter_units["source_value"] == "cm3/s"
@@ -226,7 +285,7 @@ def test_unknown_product_scope_precedes_missing_measurement_temperature(
 ) -> None:
     result = _use(registry, "O2a_O2_self_quenching", conditions)
     assert result.status == "unavailable"
-    assert result.required_inputs == ()
+    assert not any(item.responsibility == "user_inputs" for item in result.requirements)
     assert result.value is None
     assert result.datasets[0].reason == "total data do not determine this product channel"
     dataset = _channel(registry, "O2a_O2_self_quenching").datasets[0]
@@ -253,7 +312,6 @@ def test_primary_abstract_total_rates_do_not_attest_exact_state_products(
     assert channel.status == "needs_review"
     dataset = channel.datasets[0]
     assert dataset.status == "literature_supported"
-    assert dataset.reviewed  # Independent numerical transcription qualification.
     assert dataset.channel_scope == "total_process"
     assert dataset.reaction_order == 2
     assert dataset.observable == "reaction_rate"
@@ -287,12 +345,10 @@ def test_total_rate_declarations_survive_canonical_result_roundtrip(
     saved = export.read(tmp_path, verify_views=True)
     for channel_id, source_value in original_values.items():
         channel = _channel(registry, channel_id)
-        candidate = registry_reaction_candidate(channel, registry.species)
-        assert candidate is not None
         dataset = channel.datasets[0]
-        assert dataset.params["source_value"] == pytest.approx(source_value, rel=1e-12, abs=0)
+        assert dataset.parameters["source_value"] == pytest.approx(source_value, rel=1e-12, abs=0)
         assert dataset.parameter_units["source_value"] == "cm3/s"
-        assert dataset.params["value"] == pytest.approx(source_value * 1e-6, rel=1e-12, abs=0)
+        assert dataset.parameters["value"] == pytest.approx(source_value * 1e-6, rel=1e-12, abs=0)
         assert dataset.unit == "m3/s"
         assert (
             "sciencedirect.com/science/article/abs/pii/" in dataset.source["primary_abstract_url"]
@@ -300,7 +356,11 @@ def test_total_rate_declarations_survive_canonical_result_roundtrip(
         assert dataset.source["measurement"]
         assert dataset.source["applicability_review"]
         assert normalized_dataset(dataset_payload(dataset)) == dataset
-        reaction = next(item for item in saved["reactions"] if item["id"] == candidate.id)
+        (reaction,) = (
+            item
+            for item in saved["reactions"]
+            if any(record["id"] == channel_id for record in item["evidence"]["records"])
+        )
         declaration = next(
             item
             for record in reaction["evidence"]["records"]

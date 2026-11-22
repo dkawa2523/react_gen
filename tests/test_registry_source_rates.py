@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from reactgen.assessment import assess_consistency, assess_reaction_evidence
+from reactgen.assessment import assess_reaction_evidence
 from reactgen.case import Conditions
 from reactgen.evidence import (
     EvidenceCatalog,
@@ -15,6 +15,7 @@ from reactgen.evidence import (
 )
 from reactgen.model import CandidateSet
 from reactgen.numeric import data_use
+from reactgen.process import assess_consistency
 from reactgen.records import RegistryReaction, dataset_payload, normalized_dataset
 from reactgen.registry import Registry
 from reactgen.selection import DataSelection
@@ -72,8 +73,8 @@ def test_oxygen_state_footnote_retains_both_explicit_source_model_channels(
         )
         assert channel.type == "association"
         dataset = channel.datasets[0]
-        assert dataset.params["source_value"] == pytest.approx(rate, rel=1e-12, abs=0)
-        assert dataset.params["value"] == pytest.approx(rate * 1e-6, rel=1e-12, abs=0)
+        assert dataset.parameters["source_value"] == pytest.approx(rate, rel=1e-12, abs=0)
+        assert dataset.parameters["value"] == pytest.approx(rate * 1e-6, rel=1e-12, abs=0)
         assert dataset.reaction_order == 2
         assert "footnote a" in dataset.source["source_table"]
 
@@ -93,8 +94,8 @@ def test_tabulated_constants_keep_unknown_applicability_after_user_conditions(
         assert dataset.reaction_order == 2
         assert dataset.observable == "reaction_rate"
         assert dataset.validity is None
-        assert dataset.params["value"] == pytest.approx(
-            dataset.params["source_value"] * 1e-6, rel=1e-12, abs=0
+        assert dataset.parameters["value"] == pytest.approx(
+            dataset.parameters["source_value"] * 1e-6, rel=1e-12, abs=0
         )
 
     channel, dataset = next(entry for entry in entries if entry[0].source["record_id"] == "R119")
@@ -104,8 +105,10 @@ def test_tabulated_constants_keep_unknown_applicability_after_user_conditions(
     evidence = ReactionEvidence(overlay_datasets=(dataset,))
     for conditions in (Conditions(), Conditions(gas_temperature_K=700)):
         value = data_use(reaction, evidence, conditions)
-        assert value.status == "needs_input"
-        assert value.required_inputs == ("dataset_applicability_conditions",)
+        assert value.status == "unavailable"
+        assert {(item.responsibility, item.quantity) for item in value.requirements} == {
+            ("source_information", "dataset_applicability_conditions")
+        }
 
 
 def test_reviewed_son_heavy_particle_constants_are_only_the_declared_model_point(
@@ -126,8 +129,8 @@ def test_reviewed_son_heavy_particle_constants_are_only_the_declared_model_point
         assert dataset.validity.minimum == dataset.validity.maximum == 700
         assert dataset.validity.unit == "K"
         assert dataset.unit == "m3/s"
-        assert dataset.params["value"] == pytest.approx(
-            dataset.params["source_value"] * 1e-6, rel=1e-12, abs=0
+        assert dataset.parameters["value"] == pytest.approx(
+            dataset.parameters["source_value"] * 1e-6, rel=1e-12, abs=0
         )
 
     channel, dataset = next(
@@ -140,8 +143,12 @@ def test_reviewed_son_heavy_particle_constants_are_only_the_declared_model_point
     scoped = data_use(reaction, evidence, Conditions(gas_temperature_K=700))
     assert scoped.status == "coefficient"
     assert scoped.unit == "m3/s"
-    assert scoped.value == pytest.approx(dataset.params["value"], rel=1e-12, abs=0)
-    assert data_use(reaction, evidence, Conditions()).required_inputs == ("gas_temperature",)
+    assert scoped.value == pytest.approx(dataset.parameters["value"], rel=1e-12, abs=0)
+    assert {
+        item.quantity
+        for item in data_use(reaction, evidence, Conditions()).requirements
+        if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert data_use(reaction, evidence, Conditions(gas_temperature_K=300)).status == "unavailable"
 
 
@@ -211,7 +218,9 @@ def test_evaluated_quenching_rates_use_source_term_scope_and_explicit_temperatur
         assert value.datasets[0].status == "out_of_range"
     missing = data_use(reaction, evidence, Conditions(electron_temperature_eV=1), selection)
     assert missing.status == "needs_input"
-    assert missing.required_inputs == ("gas_temperature",)
+    assert {
+        item.quantity for item in missing.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.gas_temperature_K"}
     assert (
         states[registry_state_candidate(registry.species["O_3P"]).id].state.resolution == "lumped"
     )
@@ -225,9 +234,11 @@ def test_term_summed_source_does_not_supply_an_individual_fine_structure_rate(
     assert level.key != term.key
     assert term.state.resolution == "lumped"
     assert term.state.label == "3p"
-    assert registry.species["O_3P"].state.energy_eV is None
-    assert registry.species["O_3P"].thermo is None
-    assert not registry.species["O_3P"].properties
+    assert all(
+        record.value("excitation_energy_eV") is None for record in registry.species["O_3P"].records
+    )
+    assert all(record.thermo is None for record in registry.species["O_3P"].records)
+    assert all(not record.properties for record in registry.species["O_3P"].records)
     for channel in registry.channels[("neutral_neutral", "O_1D", "O2")]:
         reaction = registry_reaction_candidate(channel, registry.species)
         assert reaction is not None

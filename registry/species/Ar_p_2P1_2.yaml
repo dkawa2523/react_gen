@@ -1,6 +1,5 @@
 schema_version: 1
 id: Ar+_2P1_2
-display_name: Ar+(2P1/2)
 composition:
   Ar: 1
 charge: 1
@@ -12,32 +11,103 @@ classes:
 state:
   kind: electronic
   label: 2P1/2
+records:
+- J: 1/2
   configuration: 3s2 3p5
-  term: 2P
-  J: '1/2'
-  parity: odd
-  degeneracy: 2
+  degeneracy: 2.0
+  evidence_tier: reviewed
   existence: confirmed
-  existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar II level table.
-  status: reviewed
+  existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar II level
+    table.
+  members: []
   method: evaluated
-  review_scope: [state_existence]
-  source: &level_source
-    provider: NIST
-    collection: SRD108
-    release: '1.1.2'
-    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic Data, Ar II level table, YKH85.
-    url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
-properties:
-  excitation_energy_eV:
-    value: 1431.5831
-    unit: cm-1
-    related_state: Ar+@ground
-    source: *level_source
-    evidence_tier: reviewed
-    status: reviewed
-    method: evaluated
-    review_scope: [excitation_energy_eV]
-    uncertainty:
-      absolute: 0.0007
+  parity: odd
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: evaluated
+      provenance:
+        citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+          Data, Ar II level table, YKH85.
+        collection: SRD108
+        provider: NIST
+        release: 1.1.2
+        url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
+      related_state: Ar+@ground
+      review_scope:
+      - excitation_energy_eV
+      source: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, Ar II level table, YKH85.
+      source_declaration:
+        evidence_tier: reviewed
+        method: evaluated
+        related_state: Ar+@ground
+        review_scope:
+        - excitation_energy_eV
+        source:
+          citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+            Data, Ar II level table, YKH85.
+          collection: SRD108
+          provider: NIST
+          release: 1.1.2
+          url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
+        status: reviewed
+        uncertainty:
+          absolute: 0.0007
+          unit: cm-1
+        unit: cm-1
+        value: 1431.5831
+      status: reviewed
+      uncertainty:
+        absolute: 0.0007
       unit: cm-1
+      value: 1431.5831
+      evidence_tier: reviewed
+  provenance:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, Ar II level table, YKH85.
+    collection: SRD108
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:Ar+_2P1_2
+    url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
+  review_scope:
+  - state_existence
+  source:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, Ar II level table, YKH85.
+    collection: SRD108
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:Ar+_2P1_2
+    url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
+  source_declaration:
+    J: 1/2
+    configuration: 3s2 3p5
+    degeneracy: 2
+    existence: confirmed
+    existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar II level
+      table.
+    kind: electronic
+    label: 2P1/2
+    method: evaluated
+    parity: odd
+    review_scope:
+    - state_existence
+    source:
+      citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, Ar II level table, YKH85.
+      collection: SRD108
+      provider: NIST
+      release: 1.1.2
+      url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
+    status: reviewed
+    term: 2P
+  species: Ar+@2p1%2F2
+  state:
+    kind: resolved
+    label: 2p1/2
+    resolution: resolved
+  status: reviewed
+  term: 2P
+  record_id: local-state:e0174169cf2f0a0932bf

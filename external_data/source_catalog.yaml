@@ -5,10 +5,10 @@ policy:
   catalog_scope: Access routes and quantities; registration does not approve scientific
     records or grant redistribution rights. Providers may also be supplied explicitly
     in user data without catalog registration.
+  capabilities: Executable quantities are supplied by acquire.sources; provides on
+    manual routes describes declared source quantities without an executable adapter.
 sources:
 - source_id: lxcat
-  provides:
-  - electron_cross_section
   access: manual_export
   converters:
   - acquire lxcat EXPORT.txt --out WORK
@@ -22,8 +22,6 @@ sources:
     - momentum_transfer
     - channel_scope
 - source_id: umist
-  provides:
-  - two_body_rate_coefficient
   access: manual_release
   converters:
   - acquire umist RATE.rates --out WORK
@@ -38,8 +36,6 @@ sources:
   format: umist
   format_version: RATE22
 - source_id: nist_asd
-  provides:
-  - atomic_state_energy
   access: explicit_public_query
   converters:
   - acquire asd ELEMENT --out WORK
@@ -51,8 +47,6 @@ sources:
     - level_assignment
     - metastable_or_resonant_class
 - source_id: nist_cccbdb
-  provides:
-  - polarizability
   access: saved_html_or_explicit_public_query
   converters:
   - acquire cccbdb RESULT.yaml --page PAGE.html --out WORK
@@ -64,8 +58,6 @@ sources:
     - formula
     - electronic_state
 - source_id: cantera
-  provides:
-  - nasa7
   access: optional_local_package
   converters:
   - acquire nasa RESULT.yaml --out WORK
@@ -78,9 +70,6 @@ sources:
     - charge
     - temperature_range
 - source_id: chemicals
-  provides:
-  - transport_property
-  - formation_enthalpy
   access: optional_local_package
   converters:
   - acquire molecular RESULT.yaml --out WORK
@@ -94,8 +83,6 @@ sources:
     - formula
     - state
 - source_id: pubchem
-  provides:
-  - identity
   access: explicit_public_api
   converters:
   - acquire pubchem RESULT.yaml --out WORK
@@ -109,7 +96,7 @@ sources:
   scope: identity is not reaction evidence
 - source_id: atct
   provides:
-  - formation_enthalpy
+  - enthalpy_formation_eV
   access: manual_snapshot
   converters: []
   endpoint: https://atct.anl.gov/index.html
@@ -122,8 +109,7 @@ sources:
     - sign_convention
     - uncertainty
 - source_id: vamdc
-  provides:
-  - state_and_collision_records
+  provides: []
   access: manual_snapshot
   converters: []
   endpoint: https://vamdc.org/
@@ -135,9 +121,9 @@ sources:
     - state_mapping
     - unit
     - channel_scope
+  record_scope: state_and_collision_records
 - source_id: openadas
-  provides:
-  - atomic_collision_data
+  provides: []
   access: manual_snapshot
   converters: []
   endpoint: https://open.adas.ac.uk/
@@ -149,9 +135,9 @@ sources:
     - species_mapping
     - unit
     - range
+  record_scope: atomic_collision_data
 - source_id: qdb
-  provides:
-  - plasma_reaction_and_cross_section
+  provides: []
   access: licensed_manual_snapshot
   converters: []
   endpoint: https://quantemoldb.com/reactions/api-docs/
@@ -163,10 +149,8 @@ sources:
     - state_mapping
     - unit
     - channel_scope
+  record_scope: plasma_reaction_and_cross_section
 - source_id: mendeleev
-  provides:
-  - atomic_ionization_energy
-  - atomic_electron_affinity
   access: optional_local_package
   converters:
   - acquire atoms ELEMENT --out WORK
@@ -174,8 +158,6 @@ sources:
   rights:
     status: check_source_and_upstream
 - source_id: pyromat
-  provides:
-  - ideal_gas_enthalpy
   access: optional_local_package
   converters:
   - acquire idealgas SPECIES.yaml --out WORK
@@ -183,8 +165,6 @@ sources:
   rights:
     status: check_source_and_upstream
 - source_id: internal_vibration
-  provides:
-  - effective_vibrational_quantum
   access: local_calculation
   converters:
   - acquire vibration SPECIES.yaml --out WORK
@@ -192,8 +172,6 @@ sources:
   rights:
     status: check_source_and_upstream
 - source_id: internal_additivity
-  provides:
-  - estimated_polarizability
   access: local_calculation
   converters:
   - acquire additivity RESULT.yaml --out WORK
@@ -201,10 +179,6 @@ sources:
   rights:
     status: check_source_and_upstream
 - source_id: nist_webbook
-  provides:
-  - formation_enthalpy
-  - ionization_energy
-  - electron_affinity
   access: saved_html_or_explicit_public_query
   converters:
   - acquire webbook SPECIES.yaml --page PAGE.html --out WORK
@@ -213,8 +187,6 @@ sources:
   rights:
     status: check_source_and_upstream
 - source_id: iaea_collisiondb
-  provides:
-  - integral_cross_section_table
   access: saved_download_file
   converters:
   - acquire collisiondb DATASET.txt --out WORK
@@ -246,24 +218,24 @@ sources:
   rights:
     status: check_source_and_upstream
 - source_id: aladdin
-  provides:
-  - atomic_collision_records
+  provides: []
   access: manual_snapshot
   converters: []
   endpoint: https://www-amdis.iaea.org/ALADDIN/
   rights:
     status: check_source_and_upstream
+  record_scope: atomic_collision_records
 - source_id: nifs
-  provides:
-  - collision_and_surface_records
+  provides: []
   access: manual_snapshot
   converters: []
   endpoint: https://dbshino.nifs.ac.jp/nifsdb/nifs_db/top
   rights:
     status: check_source_and_upstream
+  record_scope: collision_and_surface_records
 - source_id: jpl
   provides:
-  - evaluated_rate_coefficient
+  - rate_coefficient
   access: manual_snapshot
   converters: []
   endpoint: https://science.jpl.nasa.gov/projects/data-evaluation/
@@ -271,25 +243,25 @@ sources:
     status: check_source_and_upstream
 - source_id: iupac
   provides:
-  - evaluated_rate_coefficient
+  - rate_coefficient
   access: manual_snapshot
   converters: []
   endpoint: https://iupac-aeris.ipsl.fr/
   rights:
     status: check_source_and_upstream
 - source_id: local_registry
-  provides:
-  - local_scientific_records
+  provides: []
   access: local_records
   converters: []
   endpoint: null
   rights:
     status: check_source_and_upstream
+  record_scope: local_scientific_records
 - source_id: internal_file
-  provides:
-  - user_scientific_records
+  provides: []
   access: manual_snapshot
   converters: []
   endpoint: null
   rights:
     status: check_source_and_upstream
+  record_scope: user_scientific_records

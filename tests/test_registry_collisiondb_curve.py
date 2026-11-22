@@ -9,7 +9,7 @@ from reactgen.case import Case, Conditions, Limits
 from reactgen.evidence import EvidenceCatalog
 from reactgen.numeric import assess_dataset, data_use, table_points
 from reactgen.pipeline import analyze
-from reactgen.presentation import registered_records
+from reactgen.presentation import numerical_records, registered_records
 from reactgen.registry import Registry, registry_reaction_candidate
 
 ROOT = Path(__file__).resolve().parents[1] / "registry"
@@ -54,9 +54,11 @@ def test_hydrogen_source_curve_keeps_its_quantity_domain_and_conversion_boundary
 
     use = data_use(reaction, evidence, Conditions(electron_energy_eV=40))
     assert use.value is None
-    assert use.status == "needs_input"
-    assert "electron_energy_distribution" in use.required_inputs
-    assert "eedf_integration" in use.required_transforms
+    assert use.status == "needs_transform"
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }
 
     case = Case(
         "hydrogen",
@@ -66,9 +68,14 @@ def test_hydrogen_source_curve_keeps_its_quantity_domain_and_conversion_boundary
         limits=Limits(max_atoms=1, max_depth=1),
     )
     result = export.document(analyze(case, catalog))
-    shown = registered_records(result, reaction.id, "cross_section")
+    (saved_reaction,) = [
+        row
+        for row in result["reactions"]
+        if any(record["id"] == dataset.id for record in numerical_records(row))
+    ]
+    shown = registered_records(result, saved_reaction["id"], "cross_section")
     listed = next(record for record in shown["records"] if record["id"] == dataset.id)
     assert listed["native_evaluation"]["status"] == "valid"
     assert "value" not in listed["native_evaluation"]
-    assert shown["coefficient_use"]["status"] == "needs_input"
+    assert shown["coefficient_use"]["status"] == "needs_transform"
     assert "value" not in shown["coefficient_use"]

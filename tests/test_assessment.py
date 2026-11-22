@@ -8,19 +8,25 @@ from pathlib import Path
 import pytest
 
 from reactgen.assessment import (
-    assess_consistency,
-    assess_kinetics,
     assess_reaction_evidence,
     assess_state,
     assess_thermochemistry,
     evaluate,
+    kinetics_assessment,
 )
 from reactgen.case import Case, Conditions, Limits, RequestedReaction
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.generate import candidates
 from reactgen.model import CandidateSet, ReactionCandidate, Term, reaction_id
+from reactgen.numeric import data_use
 from reactgen.pipeline import analyze
+from reactgen.process import (
+    assess_consistency,
+    checked_balance,
+    conservation_assessment,
+    equation_assessment,
+)
 from reactgen.records import (
     NumericDataset,
     Property,
@@ -222,7 +228,13 @@ def test_unbalanced_explicit_electron_relation_cannot_supply_a_state_gap() -> No
         (ground, upper),
         channel_scope="energy_relation",
         energy_properties={
-            "delta_e_eV": Property(2, "eV", tier="reviewed", definition="products_minus_reactants")
+            "delta_e_eV": Property(
+                2,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                review_scope=("delta_e_eV",),
+            )
         },
     )
     malformed = replace(
@@ -230,7 +242,13 @@ def test_unbalanced_explicit_electron_relation_cannot_supply_a_state_gap() -> No
         id="missing-outgoing-electron",
         equation_key=replace(reaction, products=(Term(upper.id),)).equation_key,
         energy_properties={
-            "delta_e_eV": Property(3, "eV", tier="reviewed", definition="products_minus_reactants")
+            "delta_e_eV": Property(
+                3,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                review_scope=("delta_e_eV",),
+            )
         },
     )
     states = {state.id: state for state in (ground, upper, electron_state())}
@@ -254,7 +272,13 @@ def test_only_a_pure_energy_relation_can_omit_the_zero_reference_electron() -> N
         (neutral, ion),
         channel_scope="energy_relation",
         energy_properties={
-            "delta_e_eV": Property(2, "eV", tier="reviewed", definition="products_minus_reactants")
+            "delta_e_eV": Property(
+                2,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                review_scope=("delta_e_eV",),
+            )
         },
     )
     generated = CandidateSet(
@@ -300,7 +324,11 @@ def test_element_imbalance_cannot_cancel_between_source_relations() -> None:
                     channel_scope="energy_relation",
                     energy_properties={
                         "delta_e_eV": Property(
-                            value, "eV", tier="reviewed", definition="products_minus_reactants"
+                            value,
+                            "eV",
+                            tier="reviewed",
+                            definition="products_minus_reactants",
+                            review_scope=("delta_e_eV",),
                         )
                     },
                 )
@@ -319,10 +347,12 @@ def test_element_imbalance_cannot_cancel_between_source_relations() -> None:
         )
 
 
-def _rate(value: float = 1e-15, **changes: object) -> NumericDataset:
+def _rate(
+    value: float = 1e-15, *, kind: str = "rate_coefficient", **changes: object
+) -> NumericDataset:
     data = {
         "id": "rate",
-        "kind": "rate_coefficient",
+        "kind": kind,
         "form": "constant",
         "unit": "m3/s",
         "independent_variable": "gas_temperature",
@@ -335,17 +365,19 @@ def _rate(value: float = 1e-15, **changes: object) -> NumericDataset:
             "unit": "K",
         },
         "status": "reviewed",
+        "review_scope": [kind],
     }
     data.update(changes)
     return normalized_dataset(data)
 
 
 def _use(*datasets: NumericDataset, conditions: Conditions | None = None):
-    return assess_kinetics(
+    use = data_use(
         _reaction(),
         ReactionEvidence(overlay_datasets=datasets),
         conditions if conditions is not None else Conditions(gas_temperature_K=300),
     )
+    return kinetics_assessment(use), use
 
 
 def _state_evidence(state, **changes: object) -> StateEvidence:
@@ -357,6 +389,7 @@ def _state_evidence(state, **changes: object) -> StateEvidence:
         tier="reviewed",
         status="reviewed",
         **changes,
+        review_scope=("state_existence",),
     )
     return StateEvidence("exact", (record,))
 
@@ -368,7 +401,11 @@ def _energy_record(reaction: ReactionCandidate, threshold: float) -> ReactionEvi
         reaction.family,
         reaction.process,
         (),
-        energy_properties={"threshold_eV": Property(threshold, "eV", tier="reviewed")},
+        energy_properties={
+            "threshold_eV": Property(
+                threshold, "eV", tier="reviewed", review_scope=("threshold_eV",)
+            )
+        },
         status="reviewed",
         tier="reviewed",
     )
@@ -378,7 +415,9 @@ def _energy_record(reaction: ReactionCandidate, threshold: float) -> ReactionEvi
 def test_reviewed_mass_does_not_establish_anion_existence() -> None:
     anion = candidate_state({"C": 1, "F": 4}, -1)
     record = StateRecord(
-        anion.id, anion, properties={"mass_amu": Property(88, "amu", tier="reviewed")}
+        anion.id,
+        anion,
+        properties={"mass_amu": Property(88, "amu", tier="reviewed", review_scope=("mass_amu",))},
     )
     catalog = EvidenceCatalog(state_records=(record,))
     result = evaluate(CandidateSet({anion.id: anion}), catalog, Conditions())
@@ -443,7 +482,7 @@ def test_affinity_inference_uses_declared_units_and_strictly_positive_binding(
     generated = candidates(("Ar",))
     state = generated.states["Ar-@ground"]
     parent = generated.states["Ar@ground"]
-    prop = Property(value, unit, tier="reviewed")
+    prop = Property(value, unit, tier="reviewed", review_scope=("electron_affinity_eV",))
     all_evidence = {parent.id: _state_evidence(parent, properties={"electron_affinity_eV": prop})}
     assert (
         assess_state(state, StateEvidence("none", ()), generated, all_evidence).verdict == expected
@@ -455,7 +494,12 @@ def test_conflicting_state_properties_are_not_selected_by_input_order() -> None:
     state, parent = generated.states["Ar-@ground"], generated.states["Ar@ground"]
     records = tuple(
         _state_evidence(
-            parent, properties={"electron_affinity_eV": Property(value, "eV", tier="reviewed")}
+            parent,
+            properties={
+                "electron_affinity_eV": Property(
+                    value, "eV", tier="reviewed", review_scope=("electron_affinity_eV",)
+                )
+            },
         ).records[0]
         for value in (0.5, 1.0)
     )
@@ -475,22 +519,45 @@ def test_penning_deficit_is_not_an_unconditional_prohibition(tier: str, resoluti
     target = candidate_state({"O": 2}, 0)
     ion = candidate_state({"O": 2}, charge=1)
     ground = candidate_state({"Ar": 1}, 0)
-    generated = CandidateSet({state.id: state for state in (excited, target, ion, ground)}, {})
+    generated = CandidateSet(
+        {state.id: state for state in (excited, target, ion, ground, electron_state())}, {}
+    )
     reaction = _reaction(
         "penning_ionization",
         (Term(excited.id), Term(target.id)),
         (Term(ground.id), Term(ion.id), Term("e")),
         "neutral",
     )
-    record = StateRecord(excited.id, excited, energy_eV=10.0, tier=tier)
+    record = StateRecord(
+        excited.id,
+        excited,
+        properties={
+            "excitation_energy_eV": Property(
+                10.0, "eV", tier=tier, review_scope=("excitation_energy_eV",)
+            )
+        },
+    )
     states = {
         excited.id: StateEvidence("exact", (record,)),
         target.id: _state_evidence(
-            target, properties={"ionization_energy_eV": Property(12.0, "eV", tier="reviewed")}
+            target,
+            properties={
+                "ionization_energy_eV": Property(
+                    12.0, "eV", tier="reviewed", review_scope=("ionization_energy_eV",)
+                )
+            },
         ),
     }
+    reaction_balance = checked_balance(reaction, generated.states)
+    _, matched_process = equation_assessment(reaction, generated.states, reaction_balance)
     result, _ = assess_thermochemistry(
-        reaction, generated, states, ReactionEvidence(), Conditions()
+        reaction,
+        generated,
+        states,
+        ReactionEvidence(),
+        Conditions(),
+        conservation=conservation_assessment(reaction, reaction_balance),
+        process=matched_process,
     )
     assert result.verdict == "unknown"
 
@@ -539,8 +606,10 @@ def test_overlapping_constant_values_including_zero_cannot_be_arbitrarily_select
 def test_undeclared_constant_applicability_does_not_produce_a_ready_coefficient() -> None:
     result, use = _use(_rate(validity=None, independent_variable=None))
     assert result.verdict == "unknown"
-    assert use.status == "needs_input"
-    assert "dataset_applicability_conditions" in use.required_inputs
+    assert use.status == "unavailable"
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("source_information", "dataset_applicability_conditions")
+    }
 
 
 def test_temperature_quantity_and_temperature_unit_are_separate() -> None:
@@ -568,24 +637,27 @@ def test_sticking_is_a_bounded_probability_requiring_flux_conversion() -> None:
         "surface",
         surface="wall",
     )
-    data = replace(
-        _rate(1.5), kind="sticking_coefficient", observable="sticking_probability", unit="1"
-    )
-    result, use = assess_kinetics(
+    data = _rate(1.5, kind="sticking_coefficient", observable="sticking_probability", unit="1")
+    use = data_use(
         reaction, ReactionEvidence(overlay_datasets=(data,)), Conditions(gas_temperature_K=300)
     )
+    result = kinetics_assessment(use)
     assert result.verdict == "fail"
     assert use.status == "unavailable"
-    result, use = assess_kinetics(
+    use = data_use(
         reaction,
-        ReactionEvidence(overlay_datasets=(replace(data, params={"value": 0.5}),)),
+        ReactionEvidence(overlay_datasets=(replace(data, parameters={"value": 0.5}),)),
         Conditions(gas_temperature_K=300),
     )
+    result = kinetics_assessment(use)
     assert result.verdict == "unknown"
     assert use.value == 0.5
     assert use.unit == "1"
-    assert "surface_incident_flux_model" in use.required_inputs
-    assert "surface_flux_conversion" in use.required_transforms
+    assert use.status == "needs_transform"
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "surface_incident_flux_model"),
+        ("transforms", "surface_flux_conversion"),
+    }
 
 
 def test_cross_section_needs_distribution_and_integration_even_when_te_is_given(
@@ -604,21 +676,24 @@ def test_cross_section_needs_distribution_and_integration_even_when_te_is_given(
             "validity": {"quantity": "electron_energy", "minimum": 1, "maximum": 10, "unit": "eV"},
             "asset": path.name,
             "status": "reviewed",
+            "review_scope": ["cross_section"],
         },
         base=tmp_path,
     )
     result, use = _use(data, conditions=Conditions(electron_temperature_eV=3))
     assert result.verdict == "unknown"
-    assert use.status == "needs_input"
-    assert use.required_inputs == ("electron_energy_distribution",)
-    assert use.required_transforms == ("eedf_integration",)
+    assert use.status == "needs_transform"
+    assert {(item.responsibility, item.quantity) for item in use.requirements} == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }
 
 
 def test_arrhenius_declared_convention_is_evaluated() -> None:
     data = replace(
         _rate(),
         form="arrhenius",
-        params={"A": 2e-15, "b": 1.0, "Ea": 0.0},
+        parameters={"A": 2e-15, "b": 1.0, "Ea": 0.0},
         reference_temperature_K=300,
         parameter_units={"Ea": "eV"},
     )
@@ -647,7 +722,13 @@ def test_zero_measurement_absolute_uncertainty_is_converted_with_its_unit() -> N
 def test_affinity_uncertainty_crossing_zero_cannot_decide_binding() -> None:
     generated = candidates(("Ar",))
     state, parent = generated.states["Ar-@ground"], generated.states["Ar@ground"]
-    affinity = Property(0.5, "eV", tier="reviewed", uncertainty=Uncertainty(absolute=1.0))
+    affinity = Property(
+        0.5,
+        "eV",
+        tier="reviewed",
+        uncertainty=Uncertainty(absolute=1.0),
+        review_scope=("electron_affinity_eV",),
+    )
     evidence = {parent.id: _state_evidence(parent, properties={"electron_affinity_eV": affinity})}
     assert assess_state(state, StateEvidence("none", ()), generated, evidence).verdict == "unknown"
 
@@ -674,7 +755,9 @@ def test_invalid_uncertainty_cannot_change_binding_or_support_a_rate(
 ) -> None:
     generated = candidates(("Ar",))
     state, parent = generated.states["Ar-@ground"], generated.states["Ar@ground"]
-    affinity = Property(0.5, "eV", tier="reviewed", uncertainty=uncertainty)
+    affinity = Property(
+        0.5, "eV", tier="reviewed", uncertainty=uncertainty, review_scope=("electron_affinity_eV",)
+    )
     evidence = {parent.id: _state_evidence(parent, properties={"electron_affinity_eV": affinity})}
     assert assess_state(state, StateEvidence("none", ()), generated, evidence).verdict == "unknown"
     result, use = _use(replace(_rate(), uncertainty=uncertainty))
@@ -703,7 +786,7 @@ def test_missing_temperature_does_not_use_overflowing_uncertainty_samples() -> N
     data = replace(
         _rate(),
         form="arrhenius",
-        params={"A": 1e307, "b": 1.0, "Ea": 0.0},
+        parameters={"A": 1e307, "b": 1.0, "Ea": 0.0},
         reference_temperature_K=300,
         parameter_units={"Ea": "eV"},
         uncertainty=Uncertainty(factor=10),
@@ -725,7 +808,7 @@ def test_table_and_arrhenius_values_are_compared_at_the_supplied_condition(tmp_p
     arrhenius = replace(
         _rate(id="arrhenius"),
         form="arrhenius",
-        params={"A": 1e-15, "b": 0.0, "Ea": 0.0},
+        parameters={"A": 1e-15, "b": 0.0, "Ea": 0.0},
         reference_temperature_K=300,
         parameter_units={"Ea": "eV"},
     )
@@ -770,7 +853,10 @@ def test_supported_temperature_inputs_resolve_their_own_numeric_quantity(
     assert use.status == "coefficient"
     unresolved, missing = _use(dataset, conditions=Conditions(gas_temperature_K=600))
     assert unresolved.verdict == "unknown"
-    assert quantity in missing.required_inputs
+    assert any(
+        item.responsibility == "user_inputs" and item.quantity.startswith("conditions.")
+        for item in missing.requirements
+    )
 
 
 def test_unspecified_temperature_is_source_repair_not_an_input_request() -> None:

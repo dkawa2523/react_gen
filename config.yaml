@@ -1,0 +1,13 @@
+case: cases/ar/case.yaml
+evidence: [registry]
+requirements:
+  states: [mass_amu]
+  reactions: [state_energy_difference_eV]
+providers: []
+output:
+  directory: workflow_result
+  selection:
+    verdicts: {conservation: pass, consistency: pass}
+    level_resolution: resolved
+  views:
+    - {kind: network}

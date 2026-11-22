@@ -1,6 +1,5 @@
 schema_version: 1
 id: O_3P1
-display_name: O(3P1)
 composition:
   O: 1
 charge: 0
@@ -13,31 +12,102 @@ classes:
 state:
   kind: electronic
   label: 3P1
+records:
+- J: '1'
   configuration: 2s2 2p4
-  term: 3P
-  J: '1'
-  parity: even
-  degeneracy: 3
+  degeneracy: 3.0
+  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, O I level table.
-  status: reviewed
+  members: []
   method: evaluated
-  review_scope: [state_existence]
-  source: &level_source
-    provider: NIST
+  parity: even
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: evaluated
+      provenance:
+        citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+          Data, O I level table, MG93.
+        collection: SRD108
+        provider: NIST
+        release: 1.1.2
+        url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+      related_state: O@ground
+      review_scope:
+      - excitation_energy_eV
+      source: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, O I level table, MG93.
+      source_declaration:
+        evidence_tier: reviewed
+        method: evaluated
+        related_state: O@ground
+        review_scope:
+        - excitation_energy_eV
+        source:
+          citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+            Data, O I level table, MG93.
+          collection: SRD108
+          provider: NIST
+          release: 1.1.2
+          url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+        status: reviewed
+        uncertainty:
+          note: The source level table supplies no numerical uncertainty for this
+            entry.
+        unit: cm-1
+        value: 158.265
+      status: reviewed
+      uncertainty:
+        note: The source level table supplies no numerical uncertainty for this entry.
+      unit: cm-1
+      value: 158.265
+      evidence_tier: reviewed
+  provenance:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, O I level table, MG93.
     collection: SRD108
-    release: '1.1.2'
-    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic Data, O I level table, MG93.
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:O_3P1
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
-properties:
-  excitation_energy_eV:
-    value: 158.265
-    unit: cm-1
-    related_state: O@ground
-    source: *level_source
-    evidence_tier: reviewed
-    status: reviewed
+  review_scope:
+  - state_existence
+  source:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, O I level table, MG93.
+    collection: SRD108
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:O_3P1
+    url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+  source_declaration:
+    J: '1'
+    configuration: 2s2 2p4
+    degeneracy: 3
+    existence: confirmed
+    existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, O I level
+      table.
+    kind: electronic
+    label: 3P1
     method: evaluated
-    review_scope: [excitation_energy_eV]
-    uncertainty:
-      note: The source level table supplies no numerical uncertainty for this entry.
+    parity: even
+    review_scope:
+    - state_existence
+    source:
+      citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, O I level table, MG93.
+      collection: SRD108
+      provider: NIST
+      release: 1.1.2
+      url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+    status: reviewed
+    term: 3P
+  species: O@3p1
+  state:
+    kind: resolved
+    label: 3p1
+    resolution: resolved
+  status: reviewed
+  term: 3P
+  record_id: local-state:2908114119f254296653

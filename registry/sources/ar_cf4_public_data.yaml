@@ -1,7 +1,7 @@
 schema_version: 1
 scope: Ar/CF4 public-data starter registry
 numeric_cross_sections: not_imported
-thermochemistry_convention: enthalpy_formation_eV is eV per molecule; deltaE_products_minus_reactants_eV > 0 means endothermic.
+thermochemistry_convention: enthalpy_formation_eV is eV per molecule; delta_e_eV > 0 means endothermic.
 main_sources:
   nist_chemistry_webbook: species molecular weights, gas-phase thermochemistry, ion energetics for CF4/CF3/CF2/F.
   nist_atomic_data: Ar and F atomic ionization energies and atomic weights.

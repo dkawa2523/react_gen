@@ -5,14 +5,19 @@ from pathlib import Path
 import pytest
 
 from reactgen import yamlio
-from reactgen.assessment import assess_consistency
 from reactgen.case import Case, Limits
 from reactgen.chemistry import candidate_state, electron_state, parse_equation
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
+from reactgen.process import assess_consistency
 from reactgen.records import ReactionRecord, RegistryReaction
 from reactgen.registry import Registry
+from reactgen.transformations import (
+    bind_transformation_states,
+    state_role_bindings,
+    transformation_witnesses,
+)
 
 
 def registry_file(root: Path, products: list[dict], *, projectile: str = "e") -> Path:
@@ -34,7 +39,7 @@ def registry_file(root: Path, products: list[dict], *, projectile: str = "e") ->
                         "type": "elastic",
                         "products": products,
                         "status": "reviewed",
-                        "source_record": {"source_id": "synthetic-boundary"},
+                        "provenance": {"source_id": "synthetic-boundary"},
                         "review_scope": ["channel_assertion"],
                     }
                 ],
@@ -192,3 +197,40 @@ def test_registry_rejects_one_numerical_id_on_different_channels(
         (path.parent / f"{index}.yaml").write_text(yamlio.dump(document), encoding="utf-8")
     with pytest.raises(ValueError, match="different physical targets: same-record"):
         Registry.load(root)
+
+
+def test_transformation_binding_preserves_repeated_roles_and_raw_graph_declarations():
+    declaration = {
+        "kind": "alternatives",
+        "alternatives": [
+            {
+                "kind": "two_level_transition",
+                "initial": ["source_ground", "source_ground"],
+                "final": ["source_excited", "source_excited"],
+            },
+            {
+                "kind": "graph_edit",
+                "parent": "source_ground",
+                "fragments": ["source_excited", "source_excited"],
+                "reactant_graphs": [{"state": "source_ground", "mapped_smiles": "[Ar:1]"}],
+                "products": [{"state": "source_excited", "mapped_smiles": "[Ar:1]"}],
+                "source_note": "source_ground",
+            },
+        ],
+    }
+    bound = bind_transformation_states(
+        declaration, {"source_ground": "Ar@ground", "source_excited": "Ar@1s5"}
+    )
+    level, graph = transformation_witnesses(bound)
+    assert state_role_bindings(level) == {
+        "initial": ("Ar@ground", "Ar@ground"),
+        "final": ("Ar@1s5", "Ar@1s5"),
+    }
+    assert state_role_bindings(graph) == {
+        "parent": ("Ar@ground",),
+        "fragments": ("Ar@1s5", "Ar@1s5"),
+    }
+    assert graph["reactant_graphs"] == [{"state": "Ar@ground", "mapped_smiles": "[Ar:1]"}]
+    assert graph["products"] == [{"state": "Ar@1s5", "mapped_smiles": "[Ar:1]"}]
+    assert graph["source_note"] == "source_ground"
+    assert declaration["alternatives"][0]["initial"] == ["source_ground", "source_ground"]

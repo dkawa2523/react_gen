@@ -19,9 +19,11 @@ from reactgen.assessment import (
 )
 from reactgen.case import Case, Conditions, Limits
 from reactgen.chemistry import candidate_state, electron_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
+from reactgen.quantities import assess as assess_quantity
 from reactgen.records import FormationReference, Property, StateRecord, Thermo, state_record_payload
 
 
@@ -84,6 +86,7 @@ def declarations() -> tuple[StateRecord, ...]:
                     0.0,
                     "eV",
                     tier="reviewed",
+                    review_scope=("enthalpy_formation_eV",),
                     formation_reference=FormationReference(0, "standard_elements", 100000),
                 )
             },
@@ -111,9 +114,18 @@ def thermal_evaluation(records: tuple[StateRecord, ...]):
     candidates = CandidateSet(
         states={state.id: state for state in (atom, molecule)}, reactions={reaction.id: reaction}
     )
-    return evaluate(
-        candidates, EvidenceCatalog(state_records=records), Conditions(gas_temperature_K=300)
-    )
+    catalog = EvidenceCatalog(state_records=records)
+    conditions = Conditions(gas_temperature_K=300)
+    result = evaluate(candidates, catalog, conditions)
+    for quantity in ("delta_h_eV", "delta_g_eV", "equilibrium_constant_number_density"):
+        assess_quantity(
+            DataRequest(reaction.id, quantity),
+            candidates=candidates,
+            evaluation=result,
+            catalog=catalog,
+            conditions=conditions,
+        )
+    return result
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -137,10 +149,13 @@ def test_existence_conflict_preserves_exact_quantity_identity_and_conditional_th
         actual.state_assessments[state_id]["thermochemistry"]
         == (baseline.state_assessments[state_id]["thermochemistry"])
     )
-    assert actual.thermochemistry == baseline.thermochemistry
-    values = actual.thermochemistry["split"]
-    assert values["delta_h_eV"] == -2.0
-    assert {"delta_g_eV", "equilibrium_constant_number_density"} <= values.keys()
+    assert actual.thermochemical_calculations == baseline.thermochemical_calculations
+    values = actual.thermochemical_calculations["split"]
+    assert values["delta_h_eV"].value == -2.0
+    assert all(
+        values[quantity].status == "computed"
+        for quantity in ("delta_g_eV", "equilibrium_constant_number_density")
+    )
     assert _energy_property_bounds(matched, "ionization_energy_eV")[0] == (9.0, 9.0)
 
 
@@ -150,7 +165,13 @@ def test_conflicting_existence_survives_snapshot_ingest_adopt_without_losing_qua
     records = declarations()
     source = tmp_path / "snapshot.yaml"
     source.write_text(
-        yamlio.dump({"snapshot_version": 1, "records": [state_record_payload(r) for r in records]}),
+        yamlio.dump(
+            {
+                "snapshot_version": 1,
+                "kind": "state_property",
+                "records": [state_record_payload(r) for r in records],
+            }
+        ),
         encoding="utf-8",
     )
     case = Case(
@@ -187,7 +208,10 @@ def test_conflicting_existence_survives_snapshot_ingest_adopt_without_losing_qua
         assert "existence assertions conflict" in judgments["state"].message
         assert judgments["thermochemistry"].verdict == "pass"
         assert _energy_property_bounds(evidence, "ionization_energy_eV")[0] == (9.0, 9.0)
-        assert analysis.evaluation.thermochemistry == direct.evaluation.thermochemistry
+        assert (
+            analysis.evaluation.thermochemical_calculations
+            == direct.evaluation.thermochemical_calculations
+        )
         document = export.document(analysis)
         saved = next(state for state in document["states"] if state["id"] == "F2@ground")
         assert saved["evidence"]["match"] == "exact"
@@ -240,7 +264,13 @@ def test_a_different_physical_target_still_cannot_supply_qualified_quantities(
 def test_an_explicit_existence_conflict_cannot_be_overridden_by_affinity_inference() -> None:
     neutral, anion = (candidate_state({"F": 1}, charge) for charge in (0, -1))
     affinity = StateRecord(
-        "affinity", neutral, properties={"electron_affinity_eV": Property(1, "eV", tier="reviewed")}
+        "affinity",
+        neutral,
+        properties={
+            "electron_affinity_eV": Property(
+                1, "eV", tier="reviewed", review_scope=("electron_affinity_eV",)
+            )
+        },
     )
     conflict = StateRecord(
         "explicit conflict", anion, status="conflicting", review_scope=("state_existence",)

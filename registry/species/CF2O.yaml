@@ -1,10 +1,6 @@
 schema_version: 1
 phase: gas
 id: CF2O
-display_name: COF2
-aliases:
-- carbonyl fluoride
-- COF2
 composition:
   C: 1
   F: 2
@@ -16,262 +12,383 @@ classes:
 state:
   kind: ground
   label: X
-  excitation_energy_eV: 0.0
-  existence: confirmed
-  existence_source: Gas-phase microwave rotational spectra establish the ground carbonyl fluoride structure.
-  status: reviewed
-  source:
-    provider: literature
-    record_id: 10.1016/0022-2852(74)90226-4
-    citation: The microwave spectrum and structure of carbonyl fluoride, J. Mol. Spectrosc. 50, 182–201 (1974)
-    url: https://doi.org/10.1016/0022-2852(74)90226-4
-  method: spectroscopy
-  review_scope: [state_existence]
 metadata:
-  status: literature_supported
   notes:
   - Stable oxygenated fluorocarbon product; canonical registry ID follows CF2O.
-properties:
-  enthalpy_formation_eV:
-    value: -6.287484
-    unit: eV
-    source: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula verified against the
-      registry
-  entropy_J_mol_K:
-    value: 258.88
-    unit: J/mol/K
-    source: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula verified against the
-      registry
-  vibrational_quantum_eV:
-    value: 0.1198
-    unit: eV
-    source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500 K
-  dipole_moment_D:
-    source: chemicals package bundled molecular property tables, CAS 353-50-4
-    unit: D
-    value: 0.95
-thermo:
-  low:
-  - 2.12979489
-  - 0.0141019723
-  - -5.94381359e-06
-  - -5.3054479e-09
-  - 3.97367469e-12
-  - -78174.5339
-  - 15.1109092
-  high:
-  - 6.8163173
-  - 0.00316473282
-  - -1.21776269e-06
-  - 2.05582261e-10
-  - -1.26893125e-14
-  - -79548.2716
-  - -9.52864574
-  t_min: 200.0
-  t_mid: 1000.0
-  t_max: 6000.0
-  phase: gas
-  standard_pressure_Pa: 100000.0
-  source: &id001
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: COF2
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, COF2, TPIS91
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  method: calculated
-  evidence_tier: reviewed
-  status: reviewed
-  review_scope:
-  - thermochemical_model
-  source_declaration:
-    source_entry:
-      name: COF2
-      composition:
-        C: 1
-        O: 1
-        F: 2
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 2.12979489
-          - 0.0141019723
-          - -5.94381359e-06
-          - -5.3054479e-09
-          - 3.97367469e-12
-          - -78174.5339
-          - 15.1109092
-        - - 6.8163173
-          - 0.00316473282
-          - -1.21776269e-06
-          - 2.05582261e-10
-          - -1.26893125e-14
-          - -79548.2716
-          - -9.52864574
-        note: TPIS91
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-    previous_registry_declaration:
-      high:
-      - 6.8163173
-      - 0.00316473282
-      - -1.21776269e-06
-      - 2.05582261e-10
-      - -1.26893125e-14
-      - -79548.2716
-      - -9.52864574
-      low:
-      - 2.12979489
-      - 0.0141019723
-      - -5.94381359e-06
-      - -5.3054479e-09
-      - 3.97367469e-12
-      - -78174.5339
-      - 15.1109092
-      source: cantera bundled thermodynamic data, listed as COF2 in nasa_gas.yaml
-      t_max: 6000.0
-      t_mid: 1000.0
-      t_min: 200.0
 records:
-- record_id: ATcT_1.228:353-50-4*0
-  species: CF2O
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Gas-phase microwave rotational spectra establish the ground carbonyl
+    fluoride structure.
+  members: []
+  method: unknown
   phase: gas
-  source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 353-50-4*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=153
-  status: imported
-  tier: imported
   properties:
-    enthalpy_formation_eV:
-      value: -603.33
-      unit: kJ/mol
-      definition: standard_formation_enthalpy
-      formation_reference: {temperature_K: 0.0, basis: standard_elements}
-      method: evaluated
-      evidence_tier: reviewed
-      status: reviewed
-      review_scope: [enthalpy_formation_eV]
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled molecular property tables, CAS 353-50-4
+      review_scope:
+      - dipole_moment_D
+      source: chemicals package bundled molecular property tables, CAS 353-50-4
       source_declaration:
-        target: CF2O (g), carbonyl fluoride O=C(F)F
-        atct_formula: CF2O (g)
-        published_uncertainty:
-          absolute: 0.40
-          unit: kJ/mol
-          interpretation: estimated 95% confidence limit
-- record_id: NASA_TM4513_Cantera_3.2.0:COF2
-  species: CF2O
-  phase: gas
-  source: *id001
-  status: imported
-  tier: imported
-  source_declaration:
-    source_entry:
-      name: COF2
-      composition:
-        C: 1
-        O: 1
-        F: 2
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 200.0
-        - 1000.0
-        - 6000.0
-        data:
-        - - 2.12979489
-          - 0.0141019723
-          - -5.94381359e-06
-          - -5.3054479e-09
-          - 3.97367469e-12
-          - -78174.5339
-          - 15.1109092
-        - - 6.8163173
-          - 0.00316473282
-          - -1.21776269e-06
-          - 2.05582261e-10
-          - -1.26893125e-14
-          - -79548.2716
-          - -9.52864574
-        note: TPIS91
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
-  properties:
+        source: chemicals package bundled molecular property tables, CAS 353-50-4
+        unit: D
+        value: 0.95
+      status: imported
+      unit: D
+      value: 0.95
+      evidence_tier: imported
     enthalpy_formation_eV:
-      value: -6.633094782435507
-      unit: eV
-      definition: standard_formation_enthalpy
-      formation_reference:
-        temperature_K: 298.15
-        basis: standard_elements
-        standard_pressure_Pa: 100000.0
-      source: *id001
-      method: calculated
-      evidence_tier: derived
-      status: derived
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula
+          verified against the registry
       review_scope:
       - enthalpy_formation_eV
+      source: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula
+        verified against the registry
       source_declaration:
-        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15 K) equals assigned
-          standard formation enthalpy under NASA TM-4513 reference.
+        source: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula
+          verified against the registry
+        unit: eV
+        value: -6.287484
+      status: imported
+      unit: eV
+      value: -6.287484
+      evidence_tier: imported
+    entropy_J_mol_K:
+      method: unknown
+      provenance:
+        citation: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula
+          verified against the registry
+      review_scope:
+      - entropy_J_mol_K
+      source: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula
+        verified against the registry
+      source_declaration:
+        source: chemicals package bundled thermodynamic tables, CAS 353-50-4, formula
+          verified against the registry
+        unit: J/mol/K
+        value: 258.88
+      status: imported
+      unit: J/mol/K
+      value: 258.88
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:CF2O
+      review_scope:
+      - state_existence
+      source: registry:CF2O
+      source_declaration: registry:CF2O
+      status: reviewed
+      unit: eV
+      value: 0.0
+      evidence_tier: reviewed
+    vibrational_quantum_eV:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - vibrational_quantum_eV
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1198
+      status: imported
+      unit: eV
+      value: 0.1198
+      evidence_tier: imported
+  provenance:
+    citation: The microwave spectrum and structure of carbonyl fluoride, J. Mol. Spectrosc.
+      50, 182–201 (1974)
+    provider: literature
+    record_id: 10.1016/0022-2852(74)90226-4
+    source_id: registry:CF2O
+    url: https://doi.org/10.1016/0022-2852(74)90226-4
+  review_scope:
+  - state_existence
+  source:
+    citation: The microwave spectrum and structure of carbonyl fluoride, J. Mol. Spectrosc.
+      50, 182–201 (1974)
+    provider: literature
+    record_id: 10.1016/0022-2852(74)90226-4
+    source_id: registry:CF2O
+    url: https://doi.org/10.1016/0022-2852(74)90226-4
+  source_declaration:
+    excitation_energy_eV: 0.0
+    existence: confirmed
+    existence_source: Gas-phase microwave rotational spectra establish the ground
+      carbonyl fluoride structure.
+    kind: ground
+    label: X
+    method: spectroscopy
+    review_scope:
+    - state_existence
+    source:
+      citation: The microwave spectrum and structure of carbonyl fluoride, J. Mol.
+        Spectrosc. 50, 182–201 (1974)
+      provider: literature
+      record_id: 10.1016/0022-2852(74)90226-4
+      url: https://doi.org/10.1016/0022-2852(74)90226-4
+    status: reviewed
+  species: COF2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: reviewed
+  thermo:
+    high:
+    - 6.8163173
+    - 0.00316473282
+    - -1.21776269e-06
+    - 2.05582261e-10
+    - -1.26893125e-14
+    - -79548.2716
+    - -9.52864574
+    low:
+    - 2.12979489
+    - 0.0141019723
+    - -5.94381359e-06
+    - -5.3054479e-09
+    - 3.97367469e-12
+    - -78174.5339
+    - 15.1109092
+    method: calculated
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        COF2, TPIS91
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: COF2
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      COF2, TPIS91
+    source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      previous_registry_declaration:
+        high:
+        - 6.8163173
+        - 0.00316473282
+        - -1.21776269e-06
+        - 2.05582261e-10
+        - -1.26893125e-14
+        - -79548.2716
+        - -9.52864574
+        low:
+        - 2.12979489
+        - 0.0141019723
+        - -5.94381359e-06
+        - -5.3054479e-09
+        - 3.97367469e-12
+        - -78174.5339
+        - 15.1109092
+        source: cantera bundled thermodynamic data, listed as COF2 in nasa_gas.yaml
+        t_max: 6000.0
+        t_mid: 1000.0
+        t_min: 200.0
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      source_entry:
+        composition:
+          C: 1
+          F: 2
+          O: 1
+        name: COF2
+        thermo:
+          data:
+          - - 2.12979489
+            - 0.0141019723
+            - -5.94381359e-06
+            - -5.3054479e-09
+            - 3.97367469e-12
+            - -78174.5339
+            - 15.1109092
+          - - 6.8163173
+            - 0.00316473282
+            - -1.21776269e-06
+            - 2.05582261e-10
+            - -1.26893125e-14
+            - -79548.2716
+            - -9.52864574
+          model: NASA7
+          note: TPIS91
+          temperature-ranges:
+          - 200.0
+          - 1000.0
+          - 6000.0
+      thermodynamic_reference:
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
+        element_basis: elements_standard_states
+        formation_temperature_K: 298.15
+        primary_report: https://ntrs.nasa.gov/citations/19940013151
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
+        software_default_reference_pressure_Pa: 101325.0
+        standard_pressure_Pa: 100000.0
+    standard_pressure_Pa: 100000.0
+    status: reviewed
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 200.0
+    evidence_tier: reviewed
+  record_id: source-state:8e7af7308f3f4282718a
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        temperature_K: 0.0
+      method: evaluated
+      provenance:
+        citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+          Network v1.228, Argonne National Laboratory (2026)
+        collection: Thermochemical Network
+        provider: ATcT
+        record_id: 353-50-4*0
+        release: '1.228'
+        url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=153
+      review_scope:
+      - enthalpy_formation_eV
+      source: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      source_declaration:
+        atct_formula: CF2O (g)
+        published_uncertainty:
+          absolute: 0.4
+          interpretation: estimated 95% confidence limit
+          unit: kJ/mol
+        snapshot_source:
+          citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+            Network v1.228, Argonne National Laboratory (2026)
+          collection: Thermochemical Network
+          provider: ATcT
+          record_id: 353-50-4*0
+          release: '1.228'
+          url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=153
+        target: CF2O (g), carbonyl fluoride O=C(F)F
+      status: reviewed
+      unit: kJ/mol
+      value: -603.33
+      evidence_tier: reviewed
+  provenance:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 353-50-4*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=153
+  record_id: ATcT_1.228:353-50-4*0
+  review_scope: []
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 353-50-4*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=153
+  source_declaration:
+    phase: gas
+    properties:
+      enthalpy_formation_eV:
+        definition: standard_formation_enthalpy
+        evidence_tier: reviewed
+        formation_reference:
+          basis: standard_elements
+          temperature_K: 0.0
+        method: evaluated
+        review_scope:
+        - enthalpy_formation_eV
+        source_declaration:
+          atct_formula: CF2O (g)
+          published_uncertainty:
+            absolute: 0.4
+            interpretation: estimated 95% confidence limit
+            unit: kJ/mol
+          target: CF2O (g), carbonyl fluoride O=C(F)F
+        status: reviewed
+        unit: kJ/mol
+        value: -603.33
+    record_id: ATcT_1.228:353-50-4*0
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 353-50-4*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=153
+    species: CF2O
+    status: imported
+    tier: imported
+  species: COF2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported
+- evidence_tier: imported
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    enthalpy_formation_eV:
+      definition: standard_formation_enthalpy
+      formation_reference:
+        basis: standard_elements
+        standard_pressure_Pa: 100000.0
         temperature_K: 298.15
+      method: calculated
+      provenance:
+        citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+          COF2, TPIS91
+        collection: NASA_TM_4513_gas
+        provider: NASA
+        record_id: COF2
+        release: Cantera-3.2.0
+        url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      review_scope:
+      - enthalpy_formation_eV
+      source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        COF2, TPIS91
+      source_declaration:
+        avogadro_mol_inverse: 6.02214076e+23
+        derivation: NASA7 H(T)=R*T*(a1+a2*T/2+a3*T^2/3+a4*T^3/4+a5*T^4/5+a6/T); H(298.15
+          K) equals assigned standard formation enthalpy under NASA TM-4513 reference.
+        gas_constant_J_mol_K: 8.314462618
+        joule_per_eV: 1.602176634e-19
+        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+        parent_source_note: TPIS91
         parent_thermo:
-          low:
-          - 2.12979489
-          - 0.0141019723
-          - -5.94381359e-06
-          - -5.3054479e-09
-          - 3.97367469e-12
-          - -78174.5339
-          - 15.1109092
           high:
           - 6.8163173
           - 0.00316473282
@@ -280,24 +397,115 @@ records:
           - -1.26893125e-14
           - -79548.2716
           - -9.52864574
-          t_min: 200.0
-          t_mid: 1000.0
-          t_max: 6000.0
+          low:
+          - 2.12979489
+          - 0.0141019723
+          - -5.94381359e-06
+          - -5.3054479e-09
+          - 3.97367469e-12
+          - -78174.5339
+          - 15.1109092
           phase: gas
-          standard_pressure_Pa: 100000.0
           source:
-            provider: NASA
+            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+              nasa_gas.yaml, COF2, TPIS91
             collection: NASA_TM_4513_gas
-            release: Cantera-3.2.0
+            provider: NASA
             record_id: COF2
-            citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, COF2,
-              TPIS91
+            release: Cantera-3.2.0
             url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-        gas_constant_J_mol_K: 8.314462618
-        avogadro_mol_inverse: 6.02214076e+23
-        joule_per_eV: 1.602176634e-19
-        qualification: Value calculated from a specific numerical fit. Fit rounding and original data
-          uncertainty are not quantified; this is not an independently measured or recommended formation
-          enthalpy.
-        parent_source_note: TPIS91
-        parent_input_sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+          standard_pressure_Pa: 100000.0
+          t_max: 6000.0
+          t_mid: 1000.0
+          t_min: 200.0
+        qualification: Value calculated from a specific numerical fit. Fit rounding
+          and original data uncertainty are not quantified; this is not an independently
+          measured or recommended formation enthalpy.
+        snapshot_source:
+          citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0
+            nasa_gas.yaml, COF2, TPIS91
+          collection: NASA_TM_4513_gas
+          provider: NASA
+          record_id: COF2
+          release: Cantera-3.2.0
+          url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        temperature_K: 298.15
+      status: derived
+      unit: eV
+      value: -6.633094782435507
+      evidence_tier: derived
+  provenance:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      COF2, TPIS91
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: COF2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  record_id: NASA_TM4513_Cantera_3.2.0:COF2
+  review_scope: []
+  source:
+    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      COF2, TPIS91
+    collection: NASA_TM_4513_gas
+    provider: NASA
+    record_id: COF2
+    release: Cantera-3.2.0
+    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+  source_declaration:
+    acquisition:
+      bytes: 276140
+      file: nasa_gas.yaml
+      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+    review:
+      date: '2026-10-13'
+      scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+        and original standard reference; not experimental accuracy, state existence,
+        electronic populations, or reaction occurrence.
+    source_entry:
+      composition:
+        C: 1
+        F: 2
+        O: 1
+      name: COF2
+      thermo:
+        data:
+        - - 2.12979489
+          - 0.0141019723
+          - -5.94381359e-06
+          - -5.3054479e-09
+          - 3.97367469e-12
+          - -78174.5339
+          - 15.1109092
+        - - 6.8163173
+          - 0.00316473282
+          - -1.21776269e-06
+          - 2.05582261e-10
+          - -1.26893125e-14
+          - -79548.2716
+          - -9.52864574
+        model: NASA7
+        note: TPIS91
+        temperature-ranges:
+        - 200.0
+        - 1000.0
+        - 6000.0
+    thermodynamic_reference:
+      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+        omission in Cantera YAML does not redefine the numerical source fit.
+      element_basis: elements_standard_states
+      formation_temperature_K: 298.15
+      primary_report: https://ntrs.nasa.gov/citations/19940013151
+      section: Standard States, Reference States, and Fundamental Constants (p.2);
+        Assigned Enthalpy Values and Heats of Formation (p.3)
+      software_default_reference_pressure_Pa: 101325.0
+      standard_pressure_Pa: 100000.0
+  species: COF2@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: imported

@@ -5,6 +5,7 @@ from __future__ import annotations
 import bz2
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ import yaml
 from acquire import collisiondb, download, exomol, nasa, targets, webbook
 from acquire.cli import main
 from reactgen.assessment import assess_state_thermochemistry
-from reactgen.case import Case, Conditions, Limits
+from reactgen.case import Case, Conditions, Limits, RequestedReaction
 from reactgen.chemistry import parse_state_id
 from reactgen.evidence import EvidenceCatalog, snapshot_state
 from reactgen.export import read, write
@@ -145,7 +146,12 @@ def test_webbook_retry_failure_preserves_previous_snapshot_and_originals(tmp_pat
     monkeypatch.setattr(download, "fetch", lambda *_args, **_kwargs: next(responses))
     assert main(["webbook", str(species), "--out", str(out)]) == 1
     after = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
-    assert after == before
+    # A failed attempt is now retained separately; the prior scientific
+    # snapshot and all originals it references remain unchanged.
+    for path, content in before.items():
+        if path.as_posix() != "attempts.yaml":
+            assert after[path] == content
+    assert "503" in (out / "attempts.yaml").read_text(encoding="utf-8")
 
 
 def collision_file(tmp_path: Path, **changed) -> Path:
@@ -259,7 +265,11 @@ def test_collisiondb_fit_scope_and_origin_are_not_measurement_uncertainty(tmp_pa
     record = collisiondb.record(item, tmp_path / "out")
     assert record["method"] == "calculated"
     assert record["validity"]["minimum"] == 0.021
-    assert record["threshold_eV"] == 0.02
+    assert record["energy_properties"]["threshold_eV"] == {
+        "value": 0.02,
+        "unit": "eV",
+        "status": "imported",
+    }
     assert record["uncertainty"] == {"relative": 0.05}
     assert record["source_declaration"]["metadata"]["fit"]["fit_unc_perc"] == 1.3
 
@@ -427,3 +437,119 @@ def test_exomol_refuses_wrong_isotope_or_reference(diatomic_files):
         exomol.records(definition, states, "H2@ground;structure=smiles:[2H][2H]", 1, [2])
     with pytest.raises(ValueError, match="specified ground row"):
         exomol.records(definition, states, ground, 3, [2])
+
+
+def test_exomol_open_shell_uses_full_electronic_assignment_and_reference(tmp_path):
+    pytest.importorskip("rdkit.Chem")
+    definition = tmp_path / "14N-16O__demo.def.json"
+    states = tmp_path / "14N-16O__demo.states"
+    columns = (
+        "ID",
+        "E",
+        "gtot",
+        "J",
+        "unc",
+        "+/-",
+        "e/f",
+        "ElecState",
+        "v",
+        "hunda:Lambda",
+        "hunda:Sigma",
+        "hunda:Omega",
+        "Auxiliary:SourceType",
+    )
+    definition.write_text(
+        json.dumps(
+            {
+                "isotopologue": {
+                    "iso_formula": "(14N)(16O)",
+                    "iso_slug": "14N-16O",
+                    "inchi": "InChI=1S/NO/c1-2",
+                },
+                "dataset": {
+                    "name": "demo",
+                    "version": 20250101,
+                    "states": {
+                        "number_of_states": 3,
+                        "quantum_case_label": "dos",
+                        "hyperfine_resolved_dataset": False,
+                        "states_file_fields": [{"name": name} for name in columns],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    raw = (
+        "1 0.0 6 0.5 0.01 + e X(2Pi) 0 1 -0.5 0.5 Ma\n"
+        "2 99.0 12 1.5 NaN + f X(2Pi) 0 1 0.5 1.5 Ca\n"
+        "3 40000.0 6 0.5 0.2 + e A(2Sigma+) 0 0 0.5 0.5 Ma\n"
+    )
+    states.write_text(raw, encoding="utf-8")
+    ground = "NO@ground;structure=smiles:[14N]=[16O]"
+    out = tmp_path / "snapshot"
+    assert (
+        main(
+            [
+                "exomol",
+                str(definition),
+                str(states),
+                "--ground",
+                ground,
+                "--ground-row",
+                "1",
+                "--rows",
+                "2",
+                "3",
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    source = out / "snapshot.yaml"
+    payload = yaml.safe_load(source.read_bytes())
+    low, high = payload["records"]
+    assert low["method"] == "calculated"
+    assert "uncertainty" not in low
+    assert high["method"] == "evaluated"
+    assert high["uncertainty"] == {"absolute": 0.2, "unit": "cm^-1"}
+    declared = high["source_declaration"]
+    assert declared["ground"]["quantum_assignment"]["J"] == "1/2"
+    assert declared["quantum_assignment"]["hunda:Omega"] == "1/2"
+    assert "A(2Sigma+)" in parse_state_id(high["species"]).state.label
+    assert high["candidate_scope"] == "reference_only"
+
+    case = Case(
+        "open-shell spectroscopy",
+        ("NO",),
+        Conditions(collision_energy_eV=5, collision_energy_frame="com"),
+        limits=Limits(max_depth=1, max_atoms=2),
+        supplies=("e",),
+        structures={"NO": "[14N]=[16O]"},
+    )
+    catalog = EvidenceCatalog.load_paths((source,))
+    assert high["species"] not in analyze(case, catalog).candidates.states
+    request = RequestedReaction(
+        f"e + {high['related_state']} -> e + {high['species']}", "excitation"
+    )
+    case = replace(case, reactions=(request,))
+    target = request.candidate.id
+    pending = analyze(case, catalog).evaluation.reaction_assessments[target]
+    high.update(status="reviewed", evidence_tier="reviewed")
+    source.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    result = tmp_path / "result"
+    write(result, analyze(case, EvidenceCatalog.load_paths((source,))))
+    saved = next(
+        item for item in read(result, verify_views=True)["reactions"] if item["id"] == target
+    )
+    assert pending["energy"].verdict == "unknown"
+    assert saved["assessments"]["energy"]["verdict"] == "pass"
+    assert saved["assessments"]["reaction_evidence"]["verdict"] == "unknown"
+    assert saved["thermochemical_calculations"]["state_energy_difference_eV"][
+        "value"
+    ] == pytest.approx(4.959368)
+
+    states.write_text(raw.rsplit("\n", 2)[0] + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="row count"):
+        exomol.records(definition, states, ground, 1, [2])

@@ -1,6 +1,5 @@
 schema_version: 1
 id: O_1S
-display_name: O(1S)
 composition:
   O: 1
 charge: 0
@@ -13,39 +12,132 @@ classes:
 state:
   kind: electronic
   label: 1S
+records:
+- J: '0'
   configuration: 2s2 2p4
-  term: 1S
-  J: '0'
-  parity: even
-  degeneracy: 1
+  degeneracy: 1.0
+  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, O I level table.
-  status: reviewed
+  members: []
   method: evaluated
-  review_scope: [state_existence]
-  source: &level_source
-    provider: NIST
+  parity: even
+  phase: gas
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: atomic parity
+      review_scope:
+      - dipole_moment_D
+      source: atomic parity
+      source_declaration:
+        source: atomic parity
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: evaluated
+      provenance:
+        citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+          Data, O I level table, MG93.
+        collection: SRD108
+        provider: NIST
+        release: 1.1.2
+        url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+      related_state: O@ground
+      review_scope:
+      - excitation_energy_eV
+      source: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, O I level table, MG93.
+      source_declaration:
+        evidence_tier: reviewed
+        method: evaluated
+        related_state: O@ground
+        review_scope:
+        - excitation_energy_eV
+        source:
+          citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+            Data, O I level table, MG93.
+          collection: SRD108
+          provider: NIST
+          release: 1.1.2
+          url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+        status: reviewed
+        uncertainty:
+          note: The source level table supplies no numerical uncertainty for this
+            entry.
+        unit: cm-1
+        value: 33792.583
+      status: reviewed
+      uncertainty:
+        note: The source level table supplies no numerical uncertainty for this entry.
+      unit: cm-1
+      value: 33792.583
+      evidence_tier: reviewed
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: same nucleus as O
+      review_scope:
+      - mass_amu
+      source: same nucleus as O
+      source_declaration:
+        source: same nucleus as O
+        unit: amu
+        value: 15.9994
+      status: imported
+      unit: amu
+      value: 15.9994
+      evidence_tier: imported
+  provenance:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, O I level table, MG93.
     collection: SRD108
-    release: '1.1.2'
-    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic Data, O I level table, MG93.
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:O_1S
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
-properties:
-  excitation_energy_eV:
-    value: 33792.583
-    unit: cm-1
-    related_state: O@ground
-    source: *level_source
-    evidence_tier: reviewed
-    status: reviewed
+  review_scope:
+  - state_existence
+  source:
+    citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+      Data, O I level table, MG93.
+    collection: SRD108
+    provider: NIST
+    release: 1.1.2
+    source_id: registry:O_1S
+    url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+  source_declaration:
+    J: '0'
+    configuration: 2s2 2p4
+    degeneracy: 1
+    existence: confirmed
+    existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, O I level
+      table.
+    kind: electronic
+    label: 1S
     method: evaluated
-    review_scope: [excitation_energy_eV]
-    uncertainty:
-      note: The source level table supplies no numerical uncertainty for this entry.
-  mass_amu:
-    value: 15.9994
-    unit: amu
-    source: same nucleus as O
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: atomic parity
+    parity: even
+    review_scope:
+    - state_existence
+    source:
+      citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
+        Data, O I level table, MG93.
+      collection: SRD108
+      provider: NIST
+      release: 1.1.2
+      url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+    status: reviewed
+    term: 1S
+  species: O@1s
+  state:
+    kind: resolved
+    label: 1s
+    resolution: resolved
+  status: reviewed
+  term: 1S
+  record_id: local-state:3b5e0e95fb55519c14ae

@@ -14,14 +14,31 @@ channels:
   - species: O
     n: 1
   status: literature_supported
-  source_record:
+  energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014), Table 1.
+        record_id: R16
+        source_id: doi:10.1007/s11090-013-9513-1
+        source_type: literature_mechanism
+        url: https://doi.org/10.1007/s11090-013-9513-1
+      review_scope:
+      - threshold_eV
+      source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
+        Table 1.
+      status: literature_supported
+      unit: eV
+      value: 13.5
+      evidence_tier: curated
+  provenance:
     source_type: literature_mechanism
     source_id: doi:10.1007/s11090-013-9513-1
     citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
       Table 1.
     url: https://doi.org/10.1007/s11090-013-9513-1
     record_id: R16
-  threshold_eV: 13.5
 metadata:
   status: literature_supported
   notes:

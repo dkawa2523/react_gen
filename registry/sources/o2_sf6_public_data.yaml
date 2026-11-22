@@ -98,5 +98,5 @@ main_sources:
 numeric_cross_sections: site_local_process_resolved_o2_and_total_ionization_imports_available
 schema_version: 1
 scope: O2 and SF6 reusable reaction records for low-pressure plasma network generation
-thermochemistry_convention: enthalpy_formation_eV is eV per molecule; deltaE_products_minus_reactants_eV
+thermochemistry_convention: enthalpy_formation_eV is eV per molecule; delta_e_eV
   > 0 means endothermic.

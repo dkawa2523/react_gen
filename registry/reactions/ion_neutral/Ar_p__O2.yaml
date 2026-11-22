@@ -12,13 +12,10 @@ channels:
   - species: O2+
     n: 1
   status: needs_review
-  dnt_class: long_range_charge_exchange
-  deltaE_products_minus_reactants_eV: -3.68991
   data:
     datasets:
     - id: ds_Arp_O2_charge_transfer_rate_1977
       kind: rate_coefficient
-      representation: constant
       independent_variable: null
       dependent_variable: rate_coefficient
       observable: reaction_rate
@@ -36,18 +33,35 @@ channels:
           and Ion Physics 25, 211-227 (1977).
         url: https://doi.org/10.1016/0020-7381(77)80050-8
         primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
-        measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in the abstract.
-        applicability_review: Numerical gas and ion temperatures, relative collision-energy distribution, reactant internal-state populations and product-state branching are not verified in the accessible primary abstract.
+        measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s
+          for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in the
+          abstract.
+        applicability_review: Numerical gas and ion temperatures, relative collision-energy
+          distribution, reactant internal-state populations and product-state branching
+          are not verified in the accessible primary abstract.
       status: literature_supported
-      preferred: true
       notes:
       - Measured rarefied-plasma-jet value; no unsupported temperature extrapolation
         is applied.
+      form: constant
+      review_scope:
+      - rate_coefficient
   notes:
   - Products are measured by Flesch, Nourbakhsh, and Ng, JCP 92, 3590-3604 (1990),
     doi:10.1063/1.457867.
   - Energy defect is derived from the NIST Ar and O2 ionization energies.
-  - The candidate equation is retained; the accessible primary abstract does not establish the full exact-state product channel.
+  - The candidate equation is retained; the accessible primary abstract does not establish
+    the full exact-state product channel.
+  energy_properties:
+    delta_e_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - delta_e_eV
+      status: needs_review
+      unit: eV
+      value: -3.68991
+      evidence_tier: imported
 metadata:
   status: curated
   notes:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 
 import pytest
@@ -39,7 +40,7 @@ def _dataset(
     document = {
         "id": identifier,
         "kind": kind,
-        "representation": "constant",
+        "form": "constant",
         "unit": {"rate_coefficient": "m3/s", "cross_section": "m2", "sticking_coefficient": "1"}[
             kind
         ],
@@ -59,6 +60,7 @@ def _dataset(
         "source": {"provider": provider, "collection": collection},
         "method": method,
         "status": "reviewed",
+        "review_scope": [kind],
     }
     document.update(changes)
     return normalized_dataset(document)
@@ -140,6 +142,41 @@ def test_direct_api_requires_validated_selection_types() -> None:
         _use(_dataset("rate"), selection={"quantities": {}})
 
 
+def test_source_policies_own_both_mapping_levels_and_preserve_copy_and_document_apis() -> None:
+    first = QuantitySelection(record="first")
+    second = QuantitySelection(record="second")
+    quantities = {"mass_amu": first}
+    target_quantities = {"mass_amu": first}
+    targets = {"Ar@ground": target_quantities}
+    selection = DataSelection(quantities, targets)
+    original = selection.document()
+
+    quantities["mass_amu"] = second
+    target_quantities["mass_amu"] = second
+    targets.clear()
+    assert selection.document() == original
+    for policies, key in (
+        (selection.quantities, "mass_amu"),
+        (selection.targets, "Ar@ground"),
+        (selection.targets["Ar@ground"], "mass_amu"),
+    ):
+        with pytest.raises(TypeError):
+            policies[key] = second
+
+    projected = selection.document()
+    projected["quantities"]["mass_amu"]["record"] = "second"
+    projected["targets"]["Ar@ground"].clear()
+    assert selection.document() == original
+    assert DataSelection.from_document(original) == deepcopy(selection) == selection
+    assert replace(selection) == selection
+    changed = replace(selection, quantities=quantities)
+    assert changed.for_quantity("mass_amu") == second
+    assert changed.for_quantity("mass_amu", "Ar@ground") == first
+    case = Case("policy copy", ("Ar",), data_selection=selection)
+    assert deepcopy(case).document() == case.document()
+    assert Case.from_document(case.document()) == case
+
+
 def test_method_provider_collection_priorities_are_lexicographic() -> None:
     records = [
         _dataset("measured", provider="first", method="measured"),
@@ -158,7 +195,6 @@ def test_method_provider_collection_priorities_are_lexicographic() -> None:
     second = _use(*reversed(records), selection=request)
     assert first == second
     assert first.dataset_id == "evaluated-collection"
-    assert first.selection == request.document()
     assert len(first.datasets) == 4
 
 
@@ -207,12 +243,12 @@ def test_only_excludes_unspecified_providers_without_discarding_their_assessment
     assert {item.dataset_id for item in result.datasets} == {"inside", "outside"}
 
 
-def test_only_without_offered_records_returns_unavailable_and_keeps_the_request() -> None:
+def test_only_without_offered_records_returns_source_selection_work() -> None:
     request = _selection(mode="only", providers=["missing"])
     result = _use(_dataset("rate"), selection=request)
     assert result.status == "unavailable"
     assert result.dataset_id is result.value is None
-    assert result.selection == request.document()
+    assert {item.responsibility for item in result.requirements} == {"source_selection"}
     assert "no eligible record satisfies the only request" in result.reason
 
 
@@ -254,16 +290,27 @@ def test_preferred_source_missing_conditions_is_not_replaced_by_a_ready_fallback
     )
     assert result.status == "needs_input"
     assert result.dataset_id == "requested"
-    assert result.required_inputs == ("electron_temperature",)
+    assert {
+        item.quantity for item in result.requirements if item.responsibility == "user_inputs"
+    } == {"conditions.electron_temperature_eV"}
     assert "fallback used" not in result.reason
 
 
-def test_same_rank_missing_conditions_remain_unresolved() -> None:
+@pytest.mark.parametrize("selection", [None, _selection(providers=["provider-a"])])
+def test_unqualified_source_applicability_does_not_erase_an_independent_rate(
+    selection: DataSelection | None,
+) -> None:
     pending = _dataset("pending", validity=None)
-    result = _use(_dataset("ready"), pending, selection=_selection(providers=["provider-a"]))
-    assert result.status == "needs_input"
-    assert result.dataset_id is result.value is None
-    assert result.required_inputs == ("dataset_applicability_conditions",)
+    result = _use(_dataset("ready"), pending, selection=selection)
+    assert result.status == "coefficient"
+    assert result.dataset_id == "ready"
+    assert result.value == 1e-15
+    assert result.requirements == ()
+    held = next(item for item in result.datasets if item.dataset_id == "pending")
+    assert held.status == "unavailable"
+    assert {(item.responsibility, item.quantity) for item in held.requirements} == {
+        ("source_information", "dataset_applicability_conditions")
+    }
 
 
 def test_record_selection_keeps_other_qualified_disagreement() -> None:
@@ -319,17 +366,6 @@ def test_record_selection_does_not_resolve_a_duplicate_id_conflict() -> None:
     assert result.disagreements == ("same",)
 
 
-def test_new_request_overrides_data_preferred_only_for_its_quantity() -> None:
-    records = [_dataset("legacy", preferred=True), _dataset("requested", provider="target")]
-    legacy = _use(*records)
-    requested = _use(*records, selection=_selection(providers=["target"]))
-    assert legacy.dataset_id == "legacy"
-    assert "deprecated" in legacy.reason
-    assert "migrate to data_selection" in legacy.reason
-    assert requested.dataset_id == "requested"
-    assert "deprecated" not in requested.reason
-
-
 def test_equal_values_have_a_stable_representative_after_unit_conversion() -> None:
     first = _dataset("a", unit="cm3/s", value=1e-9)
     second = _dataset("z")
@@ -347,17 +383,18 @@ def test_other_numeric_quantities_use_the_request_and_keep_conversion_requiremen
     reaction = REACTION
     if kind == "sticking_coefficient":
         reaction = replace(REACTION, family="surface", surface="SiO2")
-    first = _dataset("a", kind=kind, value=0.1, provider="other", preferred=True)
+    first = _dataset("a", kind=kind, value=0.1, provider="other")
     second = _dataset("b", kind=kind, value=0.2, provider="target")
     result = _use(
         first, second, reaction=reaction, selection=_selection(kind, providers=["target"])
     )
     assert result.dataset_id == "b"
     assert result.kind == kind
-    assert result.status == "needs_input"
-    assert result.required_transforms == (
-        ("eedf_integration",) if kind == "cross_section" else ("surface_flux_conversion",)
-    )
+    assert result.status == "needs_transform"
+    assert {
+        item.quantity for item in result.requirements if item.responsibility == "transforms"
+    } == {"eedf_integration" if kind == "cross_section" else "surface_flux_conversion"}
+    assert not any(item.responsibility == "user_inputs" for item in result.requirements)
     assert result.disagreements == ("a",)
 
 

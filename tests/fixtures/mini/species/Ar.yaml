@@ -1,11 +1,93 @@
 phase: gas
 id: Ar
-composition: {Ar: 1}
+composition:
+  Ar: 1
 charge: 0
-classes: [neutral, atom]
-properties:
-  mass_amu: {value: 39.948, unit: amu, source: fixture}
-  polarizability_A3: {value: 1.64, unit: A3, source: fixture}
-  dipole_moment_D: {value: 0.0, unit: D, source: fixture}
-  collision_radius_A: {value: 1.88, unit: A, source: fixture}
-metadata: {status: curated}
+classes:
+- neutral
+- atom
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: fixture
+      review_scope:
+      - collision_radius_A
+      source: fixture
+      source_declaration:
+        source: fixture
+        unit: A
+        value: 1.88
+      status: imported
+      unit: A
+      value: 1.88
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: ground-state atomic parity
+      review_scope:
+      - dipole_moment_D
+      source: ground-state atomic parity
+      source_declaration:
+        evidence_tier: derived
+        review_scope:
+        - dipole_moment_D
+        source: ground-state atomic parity
+        status: reviewed
+        unit: D
+        value: 0.0
+      status: reviewed
+      unit: D
+      value: 0.0
+      evidence_tier: derived
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: fixture
+      review_scope:
+      - mass_amu
+      source: fixture
+      source_declaration:
+        source: fixture
+        unit: amu
+        value: 39.948
+      status: imported
+      unit: amu
+      value: 39.948
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: fixture
+      review_scope:
+      - polarizability_A3
+      source: fixture
+      source_declaration:
+        source: fixture
+        unit: A3
+        value: 1.64
+      status: imported
+      unit: A3
+      value: 1.64
+      evidence_tier: imported
+  provenance:
+    source_id: registry:Ar
+  review_scope: []
+  source:
+    source_id: registry:Ar
+  source_declaration: {}
+  species: Ar@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: curated
+  record_id: local-state:d831abfb32986fe5d9bd
+state: {}

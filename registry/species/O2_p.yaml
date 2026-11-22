@@ -1,7 +1,6 @@
 schema_version: 1
 phase: gas
 id: O2+
-display_name: O2+
 composition:
   O: 2
 charge: 1
@@ -11,120 +10,176 @@ classes:
 state:
   kind: ground
   label: X2Pi_g
-  excitation_energy_eV: 0.0
-properties:
-  mass_amu:
-    value: 31.9982514
-    unit: amu
-    source: O2 molecular mass minus electron mass
-  polarizability_A3:
-    value: null
-    unit: A3
-    source: null
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: homonuclear molecular-ion symmetry
-  collision_radius_A:
-    value: null
-    unit: A
-    source: null
-  enthalpy_formation_eV:
-    value: 12.0697
-    unit: eV
-    source: derived from O2 reference enthalpy and NIST evaluated ionization energy
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
 metadata:
-  status: curated
   notes:
-  - Ground-state molecular oxygen cation produced by electron ionization and charge transfer.
-thermo:
-  low:
-  - 4.61017167
-  - -0.00635951952
-  - 1.42425624e-05
-  - -1.20997923e-08
-  - 3.70956878e-12
-  - 139742.229
-  - -0.201326874
-  high:
-  - 3.31675922
-  - 0.00111522244
-  - -3.83492556e-07
-  - 5.72784687e-11
-  - -2.77648381e-15
-  - 139876.823
-  - 5.44726476
-  t_min: 298.15
-  t_mid: 1000.0
-  t_max: 6000.0
+  - Ground-state molecular oxygen cation produced by electron ionization and charge
+    transfer.
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
   phase: gas
-  standard_pressure_Pa: 100000.0
+  properties:
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: homonuclear molecular-ion symmetry
+      review_scope:
+      - dipole_moment_D
+      source: homonuclear molecular-ion symmetry
+      source_declaration:
+        source: homonuclear molecular-ion symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    enthalpy_formation_eV:
+      method: unknown
+      provenance:
+        citation: derived from O2 reference enthalpy and NIST evaluated ionization
+          energy
+      review_scope:
+      - enthalpy_formation_eV
+      source: derived from O2 reference enthalpy and NIST evaluated ionization energy
+      source_declaration:
+        source: derived from O2 reference enthalpy and NIST evaluated ionization energy
+        unit: eV
+        value: 12.0697
+      status: imported
+      unit: eV
+      value: 12.0697
+      evidence_tier: imported
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:O2+
+      review_scope:
+      - excitation_energy_eV
+      source: registry:O2+
+      source_declaration: registry:O2+
+      status: curated
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: O2 molecular mass minus electron mass
+      review_scope:
+      - mass_amu
+      source: O2 molecular mass minus electron mass
+      source_declaration:
+        source: O2 molecular mass minus electron mass
+        unit: amu
+        value: 31.9982514
+      status: imported
+      unit: amu
+      value: 31.9982514
+      evidence_tier: imported
+  provenance:
+    source_id: registry:O2+
+  review_scope:
+  - excitation_energy_eV
   source:
-    provider: NASA
-    collection: NASA_TM_4513_gas
-    release: Cantera-3.2.0
-    record_id: O2+
-    citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml, O2+, TPIS89
-    url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-  method: calculated
-  evidence_tier: imported
-  status: imported
-  review_scope: []
+    source_id: registry:O2+
   source_declaration:
-    source_entry:
-      name: O2+
-      composition:
-        O: 2
-        E: -1
-      thermo:
-        model: NASA7
-        temperature-ranges:
-        - 298.15
-        - 1000.0
-        - 6000.0
-        data:
-        - - 4.61017167
-          - -0.00635951952
-          - 1.42425624e-05
-          - -1.20997923e-08
-          - 3.70956878e-12
-          - 139742.229
-          - -0.201326874
-        - - 3.31675922
-          - 0.00111522244
-          - -3.83492556e-07
-          - 5.72784687e-11
-          - -2.77648381e-15
-          - 139876.823
-          - 5.44726476
-        note: TPIS89
-    acquisition:
-      file: nasa_gas.yaml
-      requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-      retrieved_at: '2026-10-12T22:35:37.626859+00:00'
-      sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
-      bytes: 276140
-    thermodynamic_reference:
-      standard_pressure_Pa: 100000.0
-      element_basis: elements_standard_states
-      formation_temperature_K: 298.15
-      primary_report: https://ntrs.nasa.gov/citations/19940013151
-      section: Standard States, Reference States, and Fundamental Constants (p.2); Assigned Enthalpy Values
-        and Heats of Formation (p.3)
-      software_default_reference_pressure_Pa: 101325.0
-      adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar; omission in Cantera
-        YAML does not redefine the numerical source fit.
-    review:
-      date: '2026-10-13'
-      scope: NASA7 transcription, gas composition/charge, declared temperature intervals and original
-        standard reference; not experimental accuracy, state existence, electronic populations, or reaction
-        occurrence.
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X2Pi_g
+  species: O2+@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: curated
+  thermo:
+    high:
+    - 3.31675922
+    - 0.00111522244
+    - -3.83492556e-07
+    - 5.72784687e-11
+    - -2.77648381e-15
+    - 139876.823
+    - 5.44726476
+    low:
+    - 4.61017167
+    - -0.00635951952
+    - 1.42425624e-05
+    - -1.20997923e-08
+    - 3.70956878e-12
+    - 139742.229
+    - -0.201326874
+    method: calculated
+    phase: gas
+    provenance:
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        O2+, TPIS89
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: O2+
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    review_scope:
+    - thermochemical_model
+    source: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+      O2+, TPIS89
+    source_declaration:
+      acquisition:
+        bytes: 276140
+        file: nasa_gas.yaml
+        final_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        requested_url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+        retrieved_at: '2026-10-12T22:35:37.626859+00:00'
+        sha256: 4de6199d65d2d3db782e30573720c723130953707336add59713b02d8667e4db
+      review:
+        date: '2026-10-13'
+        scope: NASA7 transcription, gas composition/charge, declared temperature intervals
+          and original standard reference; not experimental accuracy, state existence,
+          electronic populations, or reaction occurrence.
+      source_entry:
+        composition:
+          E: -1
+          O: 2
+        name: O2+
+        thermo:
+          data:
+          - - 4.61017167
+            - -0.00635951952
+            - 1.42425624e-05
+            - -1.20997923e-08
+            - 3.70956878e-12
+            - 139742.229
+            - -0.201326874
+          - - 3.31675922
+            - 0.00111522244
+            - -3.83492556e-07
+            - 5.72784687e-11
+            - -2.77648381e-15
+            - 139876.823
+            - 5.44726476
+          model: NASA7
+          note: TPIS89
+          temperature-ranges:
+          - 298.15
+          - 1000.0
+          - 6000.0
+      thermodynamic_reference:
+        adopted_pressure_reason: Original NASA TM-4513 ideal-gas reference is 1 bar;
+          omission in Cantera YAML does not redefine the numerical source fit.
+        element_basis: elements_standard_states
+        formation_temperature_K: 298.15
+        primary_report: https://ntrs.nasa.gov/citations/19940013151
+        section: Standard States, Reference States, and Fundamental Constants (p.2);
+          Assigned Enthalpy Values and Heats of Formation (p.3)
+        software_default_reference_pressure_Pa: 101325.0
+        standard_pressure_Pa: 100000.0
+    standard_pressure_Pa: 100000.0
+    status: imported
+    t_max: 6000.0
+    t_mid: 1000.0
+    t_min: 298.15
+    evidence_tier: imported
+  record_id: local-state:f9457ebfa6fe96f5d3b7

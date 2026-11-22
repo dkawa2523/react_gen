@@ -1,4 +1,4 @@
-"""Optional, local graph edits on explicitly supplied SMILES.
+"""Optional, local graph edits on identified SMILES.
 
 RDKit owns graph parsing/canonicalisation. The recipes below own only declared
 Lewis bond/charge/radical changes; they do not identify spin, a minimum or a
@@ -15,7 +15,7 @@ from importlib import import_module
 from itertools import combinations
 from typing import Any, Literal
 
-from reactgen.balance import nuclide_correspondence
+from reactgen.balance import declares_nuclides, nuclide_correspondence
 from reactgen.chemistry import candidate_state, is_atom, parse_state_id, state_id
 from reactgen.model import (
     EquationKey,
@@ -33,10 +33,38 @@ class StructureUnavailable(ValueError):
 
 
 @dataclass(frozen=True)
+class StructureReference:
+    """Explicitly use a source-declared graph as a model input, not existence evidence."""
+
+    @classmethod
+    def from_document(cls, value: object) -> StructureReference:
+        if value != {"from": "evidence"}:
+            raise ValueError("a structure reference must be {from: evidence}")
+        return cls()
+
+    def document(self) -> dict[str, str]:
+        return {"from": "evidence"}
+
+
+@dataclass(frozen=True)
 class GraphEdit:
     process: str
     products: tuple[StateCandidate, ...]
     transformation: dict
+
+
+_PAIR_EDIT_ACTIONS = {
+    "isotope_exchange": {"isotope_exchange"},
+    "radical_recombination": {"form"},
+    "radical_addition": {"pi_addition"},
+    "coordinate_addition": {"form", "coordinate_form"},
+    "insertion": {"insert"},
+    "radical_abstraction": {"hydrogen_transfer"},
+    "substitution": {"substitute", "heterolytic_substitution"},
+    "radical_disproportionation": {"disproportionation"},
+}
+PAIR_EDIT_PROCESSES = frozenset(_PAIR_EDIT_ACTIONS)
+_PROCESS_ACTIONS = {"dissociation": {"break", "coordinate_break"}, **_PAIR_EDIT_ACTIONS}
 
 
 @lru_cache(maxsize=1)
@@ -73,6 +101,8 @@ def _read(smiles: str) -> Any:
     mol = chem.MolFromSmiles(smiles, sanitize=False)
     if mol is None:
         raise ValueError("invalid SMILES structure")
+    if mol.GetStereoGroups():
+        raise StructureUnavailable("enhanced stereo groups need an explicit absolute SMILES")
     mol.UpdatePropertyCache(strict=False)
     expanded = chem.AddHs(mol)
     # Once the graph contains its hydrogen inventory, a later bond or charge
@@ -254,7 +284,11 @@ def fragment_edits(state: StateCandidate, depth: int) -> Iterator[GraphEdit | No
 
 
 def pair_edits(
-    left: StateCandidate, right: StateCandidate, depth: int
+    left: StateCandidate,
+    right: StateCandidate,
+    depth: int,
+    *,
+    processes: frozenset[str] = PAIR_EDIT_PROCESSES,
 ) -> Iterator[GraphEdit | None]:
     """Finite local recipes over explicit graphs; no inferred spin/TS model."""
     chem = _chem()
@@ -266,32 +300,36 @@ def pair_edits(
         for state, mol in ((left, first), (right, second))
     ]
     split = first.GetNumAtoms()
-    yield from _radical_pair_edits(combined, split, depth, mappings)
+    yield from _radical_pair_edits(combined, split, depth, mappings, processes)
     for donor, lo, hi in ((first, split, combined.GetNumAtoms()), (second, 0, split)):
         offset = 0 if donor is first else split
         for bond in donor.GetBonds():
             a, b = bond.GetBeginAtomIdx() + offset, bond.GetEndAtomIdx() + offset
             for attacker in range(lo, hi):
-                for result in _bond_attack(combined, attacker, a, b, bond.GetBondType(), depth):
+                for result in _bond_attack(
+                    combined, attacker, a, b, bond.GetBondType(), depth, processes
+                ):
                     yield _mapped(result, mappings)
 
 
 def _radical_pair_edits(
-    combined: Any, split: int, depth: int, mappings: list[dict]
+    combined: Any, split: int, depth: int, mappings: list[dict], processes: frozenset[str]
 ) -> Iterator[GraphEdit | None]:
     for a in range(split):
         for b in range(split, combined.GetNumAtoms()):
             aa, bb = combined.GetAtomWithIdx(a), combined.GetAtomWithIdx(b)
-            if aa.GetNumRadicalElectrons() and bb.GetNumRadicalElectrons():
+            radicals = aa.GetNumRadicalElectrons() and bb.GetNumRadicalElectrons()
+            if radicals and "radical_recombination" in processes:
                 yield _mapped(_join_radicals(combined, a, b, depth), mappings)
-                for result in _disproportionation(combined, a, b, depth):
-                    yield _mapped(result, mappings)
-                for result in _disproportionation(combined, b, a, depth):
-                    yield _mapped(result, mappings)
-            if _donor(aa) and _acceptor(bb):
-                yield _mapped(_coordinate(combined, a, b, depth), mappings)
-            if _donor(bb) and _acceptor(aa):
-                yield _mapped(_coordinate(combined, b, a, depth), mappings)
+            if radicals and "radical_disproportionation" in processes:
+                for receiver, donor in ((a, b), (b, a)):
+                    for result in _disproportionation(combined, receiver, donor, depth):
+                        yield _mapped(result, mappings)
+            if "coordinate_addition" in processes:
+                if _donor(aa) and _acceptor(bb):
+                    yield _mapped(_coordinate(combined, a, b, depth), mappings)
+                if _donor(bb) and _acceptor(aa):
+                    yield _mapped(_coordinate(combined, b, a, depth), mappings)
 
 
 def _mapped(result: GraphEdit | None, mappings: list[dict]) -> GraphEdit | None:
@@ -300,6 +338,44 @@ def _mapped(result: GraphEdit | None, mappings: list[dict]) -> GraphEdit | None:
         if result is None
         else replace(result, transformation={**result.transformation, "reactant_graphs": mappings})
     )
+
+
+def abstraction_transfer_roles(transformation: dict) -> dict | None:
+    """Project a generated H-abstraction atom map to its inventory transfer roles."""
+    if transformation.get("kind") != "graph_edit" or len(transformation["edits"]) != 1:
+        return None
+    (edit,) = transformation["edits"]
+    if edit["action"] != "hydrogen_transfer":
+        return None
+    centre, hydrogen, receiver = edit["atoms"]
+    initial = _mapped_atom_owners(transformation["reactant_graphs"])
+    final = _mapped_atom_owners(transformation["products"])
+    donor, acceptor = initial[centre], initial[receiver]
+    donor_product, acceptor_product = final[centre], final[receiver]
+    if donor == acceptor or donor_product == acceptor_product or initial[hydrogen] != donor:
+        return None
+    expected = {
+        atom: donor_product if owner == donor and atom != hydrogen else acceptor_product
+        for atom, owner in initial.items()
+    }
+    if final != expected:
+        return None
+    return {
+        "donor": donor,
+        "acceptor": acceptor,
+        "donor_product": donor_product,
+        "acceptor_product": acceptor_product,
+        "group": {"H": 1},
+        "group_charge": 0,
+    }
+
+
+def _mapped_atom_owners(entries: list[dict]) -> dict[int, str]:
+    return {
+        atom.GetAtomMapNum(): entry["state"]
+        for entry in entries
+        for atom in _read(entry["mapped_smiles"]).GetAtoms()
+    }
 
 
 def _join_radicals(mol: Any, a: int, b: int, depth: int) -> GraphEdit | None:
@@ -354,11 +430,15 @@ def _coordinate(mol: Any, donor: int, acceptor: int, depth: int) -> GraphEdit | 
 
 
 def _bond_attack(
-    mol: Any, attacker: int, a: int, b: int, bond_type: Any, depth: int
+    mol: Any, attacker: int, a: int, b: int, bond_type: Any, depth: int, processes: frozenset[str]
 ) -> Iterator[GraphEdit | None]:
     chem = _chem()
     active = mol.GetAtomWithIdx(attacker)
-    if bond_type == chem.BondType.DOUBLE and active.GetNumRadicalElectrons():
+    if (
+        "radical_addition" in processes
+        and bond_type == chem.BondType.DOUBLE
+        and active.GetNumRadicalElectrons()
+    ):
         for near, far in ((a, b), (b, a)):
             yield _from_edits(
                 mol,
@@ -368,10 +448,10 @@ def _bond_attack(
             )
     if bond_type != chem.BondType.SINGLE:
         return
-    if active.GetNumRadicalElectrons() >= 2:
+    if "insertion" in processes and active.GetNumRadicalElectrons() >= 2:
         yield _insertion(mol, attacker, a, b, depth)
     for centre, leaving in ((a, b), (b, a)):
-        yield from _substitution(mol, attacker, centre, leaving, depth)
+        yield from _substitution(mol, attacker, centre, leaving, depth, processes)
 
 
 def _insertion(mol: Any, attacker: int, a: int, b: int, depth: int) -> GraphEdit | None:
@@ -381,12 +461,12 @@ def _insertion(mol: Any, attacker: int, a: int, b: int, depth: int) -> GraphEdit
 
 
 def _substitution(
-    mol: Any, attacker: int, centre: int, leaving: int, depth: int
+    mol: Any, attacker: int, centre: int, leaving: int, depth: int, processes: frozenset[str]
 ) -> Iterator[GraphEdit | None]:
     active, gone = mol.GetAtomWithIdx(attacker), mol.GetAtomWithIdx(leaving)
     roles = [attacker, centre, leaving]
     if _labelled_atom_exchange(mol, roles):
-        if active.GetIsotope() != gone.GetIsotope():
+        if "isotope_exchange" in processes and active.GetIsotope() != gone.GetIsotope():
             yield _from_edits(
                 mol,
                 "isotope_exchange",
@@ -396,21 +476,24 @@ def _substitution(
         # An H atom abstracting H from an isotope-labelled hydrogen diatom
         # generates the same graph inventory as a swap (or the input pair).
         # Abstraction from other molecules makes distinct products.
-        if gone.GetAtomicNum() == 1 and (
-            mol.GetNumAtoms() > 3 or mol.GetAtomWithIdx(centre).GetAtomicNum() != 1
+        if (
+            "radical_abstraction" in processes
+            and gone.GetAtomicNum() == 1
+            and (mol.GetNumAtoms() > 3 or mol.GetAtomWithIdx(centre).GetAtomicNum() != 1)
         ):
             yield _hydrogen_transfer(mol, attacker, centre, leaving, depth)
         return
     if active.GetNumRadicalElectrons():
-        yield _from_edits(
-            mol,
-            "substitution",
-            [{"action": "substitute", "atoms": [attacker + 1, centre + 1, leaving + 1]}],
-            depth,
-        )
-        if gone.GetSymbol() == "H":
+        if "substitution" in processes:
+            yield _from_edits(
+                mol,
+                "substitution",
+                [{"action": "substitute", "atoms": [attacker + 1, centre + 1, leaving + 1]}],
+                depth,
+            )
+        if "radical_abstraction" in processes and gone.GetSymbol() == "H":
             yield _hydrogen_transfer(mol, attacker, centre, leaving, depth)
-    if active.GetFormalCharge() < 0 and gone.GetDegree() == 1:
+    if "substitution" in processes and active.GetFormalCharge() < 0 and gone.GetDegree() == 1:
         yield _from_edits(
             mol,
             "substitution",
@@ -482,23 +565,13 @@ def validate_graph_transformation(
 
 
 def _process_actions(process: str, transformation: dict) -> bool:
-    actions = {
-        "dissociation": {"break", "coordinate_break"},
-        "isotope_exchange": {"isotope_exchange"},
-        "radical_recombination": {"form"},
-        "radical_addition": {"pi_addition"},
-        "coordinate_addition": {"form", "coordinate_form"},
-        "insertion": {"insert"},
-        "radical_abstraction": {"hydrogen_transfer"},
-        "substitution": {"substitute", "heterolytic_substitution"},
-        "radical_disproportionation": {"disproportionation"},
-    }
+    actions = _PROCESS_ACTIONS.get(process)
     edits = transformation.get("edits")
     matches = (
-        process in actions
+        actions is not None
         and isinstance(edits, list)
         and bool(edits)
-        and all(isinstance(edit, dict) and edit.get("action") in actions[process] for edit in edits)
+        and all(isinstance(edit, dict) and edit.get("action") in actions for edit in edits)
     )
     if not matches or not isinstance(edits, list):
         return False
@@ -650,6 +723,23 @@ def physical_state_id(identifier: str) -> str:
     return _with_structure(state, structure).id if structure != state.structure else identifier
 
 
+def state_domains_overlap(first: StateCandidate, second: StateCandidate) -> bool:
+    """A known shared constituent makes this an inclusion, not a level change."""
+    left = set(first.members or (physical_state_id(first.id),))
+    right = set(second.members or (physical_state_id(second.id),))
+    return bool(left & right)
+
+
+def unscoped_opaque_structure(state: StateCandidate) -> bool:
+    """Only graph, standard identifiers or an explicit authority establish a shared name."""
+    structure = state.structure
+    if structure is None or structure.startswith(("smiles:", "InChI=", "InChIKey=", "CAS=")):
+        return False
+    prefix, separator, local = structure.partition(":")
+    authority, scoped, identifier = local.partition(":")
+    return not (separator and prefix == "source" and authority and scoped and identifier)
+
+
 def saved_structure_alias_matches(
     source: str, target: str, *, allow_unverified: bool = True
 ) -> bool:
@@ -759,17 +849,26 @@ def endpoint_structure_matches(first: StateKey, second: StateKey) -> bool:
     left, right = first[-1], second[-1]
     if left == right:
         return True
-    if (
-        first[1] == second[1]
-        or left is None
-        or right is None
-        or not (left.startswith("smiles:") and right.startswith("smiles:"))
-    ):
+    if left is None or right is None:
+        # For a single atom the unlabelled graph adds no nuclear information.
+        return first[0] == second[0] and _unlabelled_atom(first if left else second)
+    if first[1] == second[1] or not (left.startswith("smiles:") and right.startswith("smiles:")):
         return False
     try:
         return _charge_partner_graph(first[0], first[1], left) == _charge_partner_graph(
             second[0], second[1], right
         )
+    except ValueError:
+        return False
+
+
+def _unlabelled_atom(key: StateKey) -> bool:
+    composition = dict(key[0])
+    if not is_atom(composition) or not (key[-1] or "").startswith("smiles:"):
+        return False
+    state = candidate_state(composition, key[1], structure=key[-1])
+    try:
+        return not declares_nuclides(state) and nuclear_connectivity(state) is not None
     except ValueError:
         return False
 
@@ -808,17 +907,46 @@ def charge_target_correspondence(initial: StateCandidate, final: StateCandidate)
     if initial.composition != final.composition or initial.phase != final.phase:
         return False
     isotopes = nuclide_correspondence(initial, final)
-    if (
-        isotopes is False
-        or initial.structure == final.structure
-        or None in {initial.structure, final.structure}
-    ):
+    if isotopes is False or initial.structure == final.structure:
         return isotopes
     start, end = nuclear_connectivity(initial), nuclear_connectivity(final)
-    return False if start is not None and end is not None and start != end else isotopes
+    if start is not None and end is not None and start != end:
+        return False
+    if (has_declared_stereo(initial) or has_declared_stereo(final)) and not (
+        endpoint_structure_matches(physical_state_key(initial), physical_state_key(final))
+    ):
+        # Bare adjacency cannot distinguish stereoisomers. Require matching
+        # stereochemical graphs before attributing an intact charge step.
+        return None
+    return isotopes
 
 
-def nuclear_connectivity(state: StateCandidate) -> str | None:
+def has_declared_stereo(state: StateCandidate) -> bool:
+    """Recognize an explicit stereochemical SMILES declaration."""
+    return bool(
+        state.structure
+        and state.structure.startswith("smiles:")
+        and any(marker in state.structure for marker in ("@", "/", "\\"))
+    )
+
+
+def named_adiabatic_structure_matches(first: StateCandidate, second: StateCandidate) -> bool:
+    """Check explicit changed-bond graphs for a separately named charge relation.
+
+    In an adiabatic charge change the electronic bond order can change while
+    retaining the labelled nuclei and their connectivity. Bare adjacency
+    cannot confirm a stereochemical assignment.
+    """
+    if first.charge == second.charge or has_declared_stereo(first) or has_declared_stereo(second):
+        return False
+    try:
+        left = nuclear_connectivity(first, keep_nuclides=True)
+        return left is not None and left == nuclear_connectivity(second, keep_nuclides=True)
+    except ValueError:
+        return False
+
+
+def nuclear_connectivity(state: StateCandidate, *, keep_nuclides: bool = False) -> str | None:
     """Compare atom connectivity across charge stages without Lewis assignments.
 
     The element graph includes explicit hydrogens. Isotope conservation is
@@ -835,6 +963,8 @@ def nuclear_connectivity(state: StateCandidate) -> str | None:
     for atom in molecule.GetAtoms():
         node = chem.Atom(atom.GetAtomicNum())
         node.SetNoImplicit(True)
+        if keep_nuclides:
+            node.SetIsotope(atom.GetIsotope())
         graph.AddAtom(node)
     for bond in molecule.GetBonds():
         graph.AddBond(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx(), chem.BondType.SINGLE)

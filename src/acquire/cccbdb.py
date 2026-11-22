@@ -9,8 +9,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 
+from acquire import download, snapshot, targets
+from acquire.results import Acquired, http_originals, source_issue
 from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
 from reactgen.naming import parse_formula
 
 LIST_URL = "https://cccbdb.nist.gov/pollistx.asp"
@@ -58,19 +63,6 @@ def parse(body: str) -> list[Listed]:
             )
         )
     return found
-
-
-def fetch(offline: str | None = None) -> tuple[list[Listed], str | None]:
-    """The list, from the network or from a saved copy of the same page."""
-
-    if offline is not None:
-        return parse(offline), None
-    from acquire.download import fetch as retrieve
-
-    got = retrieve(LIST_URL, expect="html")
-    if not got.ok or got.body is None:
-        return [], got.error or "no body"
-    return parse(got.body.decode("utf-8", "replace")), None
 
 
 def composition(formula: str) -> tuple[tuple[str, int], ...] | None:
@@ -146,3 +138,57 @@ def records(
             }
         )
     return out
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    data = Acquired()
+    requested = targets.ground_inputs(inputs, requests, data)
+    citation = inputs.get("citation", f"NIST CCCBDB experimental polarizability list, {LIST_URL}")
+    data.source = {"provider": "nist_cccbdb", "source_type": "cccbdb", "citation": citation}
+    found, issue = acquire_page(inputs, data)
+    for request in requested:
+        if issue:
+            data.failures[request.target.id, None] = issue
+            continue
+        key = tuple(sorted(request.target.composition.items()))
+        identity = (
+            request.declared.get("source_species")
+            or request.declared.get("query")
+            or request.target.structure
+        )
+        converted = records(
+            found, {key: request.target.id}, citation, {key: identity} if identity else None
+        )
+        data.add(targets.records_for(request, converted), request.target.id)
+    return data
+
+
+def acquire_page(inputs: dict, data: Acquired) -> tuple[list[Listed], tuple[str, str] | None]:
+    """Acquire the shared training/measurement page without discarding its originals."""
+    if inputs.get("page"):
+        data.raw = snapshot.input_acquisition(Path(inputs["page"]))
+        data.pages = snapshot.acquisition_pages(Path(inputs["page"]), data.raw[1])
+    else:
+        got = download.fetch(LIST_URL, expect="html")
+        attempts: list[dict] = []
+        if got.response is not None:
+            data.pages, attempts = http_originals((got.response,), "nist_cccbdb")
+            data.source["acquisition"] = {"http_attempts": attempts}
+        if got.body is None:
+            return [], source_issue(got, got.error or "no CCCBDB response body")
+        data.raw = snapshot.raw_input("cccbdb.html", got.body)
+        data.raw[1]["source_manifest"] = {
+            "provider": "nist_cccbdb",
+            "requested_url": LIST_URL,
+            "final_url": got.url,
+            "file": "cccbdb.html",
+            "sha256": data.raw[1]["sha256"],
+            "retrieved_at": datetime.now(UTC).isoformat(),
+        }
+        if attempts:
+            data.raw[1]["http_attempts"] = attempts
+    return parse(data.raw[0].decode("utf-8", "replace")), None
+
+
+INPUT_FIELDS = frozenset(["citation", "page", "queries", "species"])
+FILE_FIELDS = frozenset(["page", "species"])

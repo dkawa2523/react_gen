@@ -1,9 +1,51 @@
 schema_version: 1
 phase: gas
 id: SO2F
-display_name: SO2F
-composition: {S: 1, O: 2, F: 1}
+composition:
+  S: 1
+  O: 2
+  F: 1
 charge: 0
-classes: [neutral, radical, molecule]
-state: {kind: ground, label: X, excitation_energy_eV: 0.0}
-metadata: {status: literature_supported}
+classes:
+- neutral
+- radical
+- molecule
+state:
+  kind: ground
+  label: X
+records:
+- evidence_tier: curated
+  existence: unknown
+  members: []
+  method: unknown
+  phase: gas
+  properties:
+    excitation_energy_eV:
+      method: unknown
+      provenance:
+        citation: registry:SO2F
+      review_scope:
+      - excitation_energy_eV
+      source: registry:SO2F
+      source_declaration: registry:SO2F
+      status: literature_supported
+      unit: eV
+      value: 0.0
+      evidence_tier: curated
+  provenance:
+    source_id: registry:SO2F
+  review_scope:
+  - excitation_energy_eV
+  source:
+    source_id: registry:SO2F
+  source_declaration:
+    excitation_energy_eV: 0.0
+    kind: ground
+    label: X
+  species: SO2F@ground
+  state:
+    kind: ground
+    label: ''
+    resolution: resolved
+  status: literature_supported
+  record_id: local-state:25a5162df7eb37744fef

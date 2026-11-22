@@ -8,7 +8,8 @@ the energy unit are declared, rather than inferred from a parameter name.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from itertools import combinations, pairwise
 from math import exp, inf, isclose, isfinite, log
 
@@ -20,7 +21,11 @@ from reactgen.model import (
     ReactionCandidate,
     Requirement,
     binary_collision_partners,
-    numerical_requirement_fields,
+)
+from reactgen.qualification import (
+    checked_use,
+    competing_reaction_records,
+    requested_quantity_records,
 )
 from reactgen.records import (
     TIER_RANK,
@@ -36,8 +41,20 @@ from reactgen.records import (
     review_scope_covers,
     scientific_datasets_equivalent,
 )
+from reactgen.screening import CollisionCondition, resolve_collision
 from reactgen.selection import NUMERICAL_QUANTITIES, DataSelection, QuantitySelection
 from reactgen.units import EV_PER_K, canonical_axis_unit, energy_eV, numerical_unit, quantity_value
+
+_ENTRANCE_ENERGIES = frozenset({"collision_energy", "electron_energy", "ion_energy"})
+_OPERATING_PRESSURES = frozenset({"gas_pressure", "pressure"})
+
+
+@dataclass(frozen=True)
+class _PointEnergy:
+    value: float | None = None
+    description: str = ""
+    requirements: tuple[Requirement, ...] = ()
+    in_scope: bool = True
 
 
 @dataclass(frozen=True)
@@ -52,14 +69,6 @@ class DatasetAssessment:
     scope: str = ""
     requirements: tuple[Requirement, ...] = ()
 
-    @property
-    def required_inputs(self) -> tuple[str, ...]:
-        return numerical_requirement_fields(self.requirements)[0]
-
-    @property
-    def required_transforms(self) -> tuple[str, ...]:
-        return numerical_requirement_fields(self.requirements)[1]
-
 
 @dataclass(frozen=True)
 class DataUse:
@@ -71,7 +80,6 @@ class DataUse:
     unit: str | None = None
     estimated: bool = False
     datasets: tuple[DatasetAssessment, ...] = ()
-    selection: dict = field(default_factory=dict)
     disagreements: tuple[str, ...] = ()
     scope: str = (
         "Rate-coefficient use from supplied evidence under supplied conditions; "
@@ -79,14 +87,6 @@ class DataUse:
         "does not supply a coefficient without its separate conversion."
     )
     requirements: tuple[Requirement, ...] = ()
-
-    @property
-    def required_inputs(self) -> tuple[str, ...]:
-        return numerical_requirement_fields(self.requirements)[0]
-
-    @property
-    def required_transforms(self) -> tuple[str, ...]:
-        return numerical_requirement_fields(self.requirements)[1]
 
 
 def data_use(
@@ -96,8 +96,15 @@ def data_use(
     selection: DataSelection | None = None,
     *,
     equation_refuted: bool = False,
+    collision: CollisionCondition | None = None,
+    native_quantity: str | None = None,
 ) -> DataUse:
     """Record-level validity is distinct from reaction existence or feasibility."""
+    selection = evidence.selection if selection is None else selection
+    if selection is not None and not isinstance(selection, DataSelection):
+        raise ValueError("selection must be a validated DataSelection")
+    selection = selection or DataSelection()
+    evidence = replace(evidence, selection=selection, target=reaction.id)
     grouped: dict[str, list[NumericDataset]] = {}
     parents: dict[str, list[ReactionRecord | None]] = {}
     offers: list[tuple[ReactionRecord | None, tuple[NumericDataset, ...]]] = [
@@ -140,30 +147,40 @@ def data_use(
             )
             continue
         dataset = group[0]
-        result = _parent_qualification(dataset, parents[dataset_id]) or assess_dataset(
-            dataset, reaction, evidence, conditions
+        parent_statuses = [
+            None if parent is None else (parent.id, parent.status) for parent in parents[dataset_id]
+        ]
+        result = parent_qualification(dataset, parent_statuses) or assess_dataset(
+            dataset, reaction, evidence, conditions, collision=collision
         )
         assessed.append(result)
         if result.status in {"valid", "needs_input"}:
             accepted.append((dataset, result))
     results = tuple(assessed)
-    selection = DataSelection() if selection is None else selection
-    if not isinstance(selection, DataSelection):
-        raise ValueError("selection must be a validated DataSelection")
+    known = [
+        (grouped[result.dataset_id][0], result)
+        for result in results
+        if known_applicability_value(result.status, result.value, result.requirements)
+    ]
     if equation_refuted:
         return DataUse(
             status="not_applicable",
             reason="rate-coefficient use requires a conserved reaction equation",
             datasets=results,
-            selection=selection.document() if selection.quantities or selection.targets else {},
         )
     selected, notes = _selection_candidates(accepted, evidence.datasets, selection, reaction)
-    use = _requested_use(accepted, selected, results, conditions, reaction)
+    use = _purpose_use(native_quantity, accepted, selected, results, reaction)
+    facts = [
+        item
+        for item in (*accepted, *known)
+        if native_quantity is None or item[0].kind == native_quantity
+    ]
+    use = _known_scope_conflict(use, accepted, facts, evidence.datasets, selection, reaction)
     disagreement_ids = {
         dataset.id
-        for left, right in combinations([dataset for dataset, _ in accepted], 2)
-        if _conflicting([left, right], conditions, reaction)
-        for dataset in (left, right)
+        for left, right in combinations(facts, 2)
+        if _conflicting([left, right], reaction)
+        for dataset, _ in (left, right)
     }
     disagreement_ids.update(item.dataset_id for item in results if item.status == "conflict")
     if use.dataset_id is not None:
@@ -171,33 +188,107 @@ def data_use(
     return replace(
         use,
         reason="; ".join((use.reason, *notes)),
-        selection=selection.document() if selection.quantities or selection.targets else {},
         disagreements=tuple(sorted(disagreement_ids)),
     )
 
 
-def _parent_qualification(
-    dataset: NumericDataset, parents: list[ReactionRecord | None]
+def known_applicability_value(
+    status: str, value: float | None, requirements: Iterable[Requirement]
+) -> bool:
+    """Keep qualified scalar facts whose applicability alone is not evaluated.
+
+    Such a value cannot be applied or adopted. Its source-defined common scope
+    can still expose a numerical contradiction with another qualified fact.
+    """
+    assigned = tuple(requirements)
+    return (
+        status == "unavailable"
+        and value is not None
+        and isfinite(value)
+        and bool(assigned)
+        and all(
+            item.responsibility in {"source_information", "external_models", "unsupported_inputs"}
+            and item.quantity.startswith("dataset_applicability")
+            for item in assigned
+        )
+    )
+
+
+def _known_scope_conflict(
+    use: DataUse,
+    accepted: list[tuple[NumericDataset, DatasetAssessment]],
+    facts: list[tuple[NumericDataset, DatasetAssessment]],
+    offered: tuple[NumericDataset, ...],
+    selection: DataSelection,
+    reaction: ReactionCandidate,
+) -> DataUse:
+    if accepted or use.status != "unavailable":
+        return use
+    scoped, _ = _selection_candidates(facts, offered, selection, reaction)
+    if not scoped:
+        return use
+    requirements = _requirements(*(result.requirements for _, result in scoped))
+    if not _conflicting(scoped, reaction):
+        return replace(use, requirements=requirements)
+    return replace(
+        use,
+        status="conflict",
+        reason="qualified numerical declarations disagree within their common source scope; "
+        "applicability to the supplied conditions remains unevaluated",
+        requirements=_requirements(
+            requirements,
+            (
+                Requirement(
+                    "source_review",
+                    reaction.id,
+                    "numerical_disagreement",
+                    "review disagreeing values of the same quantity "
+                    "in common declared applicability",
+                ),
+            ),
+        ),
+    )
+
+
+def _purpose_use(
+    native_quantity: str | None,
+    accepted: list[tuple[NumericDataset, DatasetAssessment]],
+    selected: list[tuple[NumericDataset, DatasetAssessment]],
+    results: tuple[DatasetAssessment, ...],
+    reaction: ReactionCandidate,
+) -> DataUse:
+    if native_quantity is not None and native_quantity not in NUMERICAL_QUANTITIES:
+        raise ValueError("unsupported native numerical quantity")
+    if native_quantity is not None:
+        return replace(
+            _choose_data(selected, results, reaction, coefficient_use=False)
+            if selected
+            else _requested_use(accepted, selected, results, reaction),
+            scope="Native numerical quantity under its declared conditions; "
+            "coefficient-producing conversions are separate requests.",
+        )
+    return _requested_use(accepted, selected, results, reaction)
+
+
+def parent_qualification(
+    dataset: NumericDataset, parents: list[tuple[str, str] | None]
 ) -> DatasetAssessment | None:
     """A stopped offer cannot approve its data or invalidate an independent offer."""
     if dataset.status in {"rejected", "conflicting"} or any(
-        parent is None or parent.status not in {"rejected", "conflicting"} for parent in parents
+        parent is None or parent[1] not in {"rejected", "conflicting"} for parent in parents
     ):
         return None
-    stopped = sorted(
-        (parent for parent in parents if parent is not None),
-        key=lambda parent: (parent.id, parent.status),
-    )
-    conflict = any(parent.status == "conflicting" for parent in stopped)
+    stopped = sorted(parent for parent in parents if parent is not None)
+    conflict = any(status == "conflicting" for _, status in stopped)
     requirements = tuple(
         Requirement(
             "source_review",
-            parent.id,
+            identifier,
             "record_status",
-            f"containing reaction record {parent.id!r} is {parent.status}; "
+            f"containing reaction record {identifier!r} is {status}; "
             "its numerical declaration is not independently qualified",
         )
-        for parent in stopped
+        for identifier, status in stopped
     )
     return _dataset_result(
         dataset,
@@ -211,7 +302,6 @@ def _requested_use(
     accepted: list[tuple[NumericDataset, DatasetAssessment]],
     selected: list[tuple[NumericDataset, DatasetAssessment]],
     results: tuple[DatasetAssessment, ...],
-    conditions: Conditions,
     reaction: ReactionCandidate,
 ) -> DataUse:
     """Apply coefficient-purpose compatibility after a source request."""
@@ -224,13 +314,21 @@ def _requested_use(
             item for item in results if item.status not in {"invalid", "out_of_range"}
         )
         relevant = unresolved or results
+        requirements = _requirements(*(item.requirements for item in relevant))
+        status = (
+            "conflict"
+            if conflict
+            else "needs_input"
+            if any(item.responsibility == "user_inputs" for item in requirements)
+            else "unavailable"
+        )
         return DataUse(
-            "conflict" if conflict else "unavailable",
+            status,
             "numerical records conflict"
             if conflict
             else "no numerical value is available from the supplied records under these conditions",
             datasets=results,
-            requirements=_requirements(*(item.requirements for item in relevant))
+            requirements=requirements
             if relevant
             else (
                 Requirement(
@@ -273,7 +371,7 @@ def _requested_use(
                 for dataset, _ in selected
             ),
         )
-    return _choose_data(applicable_to_rate, results, conditions, reaction)
+    return _choose_data(applicable_to_rate, results, reaction)
 
 
 def _coefficient_observable(dataset: NumericDataset) -> bool:
@@ -308,14 +406,7 @@ def _selection_candidates(
         group = [(dataset, result) for dataset, result in accepted if dataset.kind == kind]
         policy = selection.for_quantity(kind, reaction.id)
         if policy is None:
-            # Compatibility for existing input declarations, removed in 2.0.
-            preferred = [(dataset, result) for dataset, result in group if dataset.preferred]
-            selected.extend(preferred or group)
-            if preferred:
-                notes.append(
-                    f"{kind}: explicitly preferred source (deprecated data preferred; "
-                    "migrate to data_selection)"
-                )
+            selected.extend(group)
             continue
         if policy.record is not None:
             chosen = _requested_candidates(kind, policy, offered, group)
@@ -386,10 +477,12 @@ def _request_reason(
         return f"{kind}: no eligible record satisfies the {policy.mode} request"
     fallback = [
         name
-        for name, actual in zip(
-            ("methods", "providers", "collections"), _source_axes(chosen[0][0]), strict=True
+        for name, rank in zip(
+            (name for name in ("methods", "providers", "collections") if getattr(policy, name)),
+            policy.rank(*_source_axes(chosen[0][0])),
+            strict=True,
         )
-        if getattr(policy, name) and actual not in getattr(policy, name)
+        if rank == len(getattr(policy, name))
     ]
     return f"{kind}: {policy.mode} request applied" + (
         f"; fallback used for {', '.join(fallback)}" if policy.mode == "prefer" and fallback else ""
@@ -399,8 +492,9 @@ def _request_reason(
 def _choose_data(
     accepted: list[tuple[NumericDataset, DatasetAssessment]],
     results: tuple[DatasetAssessment, ...],
-    conditions: Conditions,
     reaction: ReactionCandidate,
+    *,
+    coefficient_use: bool = True,
 ) -> DataUse:
     # This operation chooses a route to a coefficient. Native probabilities and
     # curves retain their own assessments and cannot obstruct an available rate.
@@ -409,16 +503,15 @@ def _choose_data(
     ]
     selected = rates or accepted
     applicable = [(dataset, result) for dataset, result in selected if result.status == "valid"]
-    pending_rates = [
-        (dataset, result)
-        for dataset, result in selected
-        if dataset.kind == "rate_coefficient" and result.status == "needs_input"
-    ]
-    if pending_rates and any(dataset.kind == "rate_coefficient" for dataset, _ in applicable):
+    pending_rates = [result for _, result in rates if result.status == "needs_input"]
+    if pending_rates and applicable:
+        pending_work = _requirements(*(result.requirements for result in pending_rates))
         return DataUse(
-            "needs_input",
-            "missing conditions must determine rate-law applicability before source selection",
-            requirements=_requirements(*(result.requirements for _, result in pending_rates)),
+            "needs_input"
+            if any(item.responsibility == "user_inputs" for item in pending_work)
+            else "unavailable",
+            "unresolved applicability must be determined before rate-law source selection",
+            requirements=pending_work,
             datasets=results,
         )
     choices = applicable or selected
@@ -430,7 +523,9 @@ def _choose_data(
     if unlike_quantities:
         selection_quantity = "data_selection" if rates else "numerical_quantity_selection"
         return DataUse(
-            "needs_input",
+            "needs_input"
+            if any(item.responsibility == "user_inputs" for item in requirements)
+            else "unavailable",
             "missing conditions must determine rate-law applicability before source selection"
             if requirements
             else (
@@ -449,7 +544,7 @@ def _choose_data(
             ),
             datasets=results,
         )
-    if _conflicting([item[0] for item in choices], conditions, reaction):
+    if _conflicting(choices, reaction):
         return DataUse(
             "conflict",
             "numerical sources disagree at the supplied conditions"
@@ -457,7 +552,11 @@ def _choose_data(
             else "numerical sources disagree at checked points of overlapping applicability",
             requirements=_requirements(
                 requirements,
-                *(_conversion_requirements(dataset, reaction) for dataset, _ in choices),
+                *(
+                    _conversion_requirements(dataset, reaction)
+                    for dataset, _ in choices
+                    if coefficient_use
+                ),
                 (
                     Requirement(
                         "source_review",
@@ -471,7 +570,9 @@ def _choose_data(
         )
     if len(choices) > 1 and requirements:
         return DataUse(
-            "needs_input",
+            "needs_input"
+            if any(item.responsibility == "user_inputs" for item in requirements)
+            else "unavailable",
             "conditions are needed to select a source; finite-point checks do not establish "
             "continuous-domain equivalence",
             requirements=requirements,
@@ -485,14 +586,16 @@ def _choose_data(
             item[0].id,
         ),
     )
-    conversion = _conversion_requirements(dataset, reaction)
+    conversion = _conversion_requirements(dataset, reaction) if coefficient_use else ()
     requirements = _requirements(result.requirements, conversion)
-    inputs, transforms = numerical_requirement_fields(requirements)
+    roles = {item.responsibility for item in requirements}
     status = (
         "needs_input"
-        if result.status == "needs_input" or inputs
+        if "user_inputs" in roles
         else "needs_transform"
-        if transforms
+        if "transforms" in roles
+        else "unavailable"
+        if requirements or result.status != "valid"
         else "coefficient"
     )
     reason = result.reason
@@ -614,8 +717,42 @@ def assess_dataset(
     reaction: ReactionCandidate,
     evidence: ReactionEvidence,
     conditions: Conditions,
+    *,
+    collision: CollisionCondition | None = None,
 ) -> DatasetAssessment:
     dataset = dataset_for_reaction(dataset, reaction)
+    evidence = replace(evidence, target=reaction.id)
+    declaration = dataset_declaration_assessment(dataset, reaction)
+    if declaration is not None and declaration.status != "unreviewed":
+        return declaration
+    if (asset_problem := _asset_integrity_problem(dataset)) is not None:
+        quantity, reason = asset_problem
+        return _dataset_result(
+            dataset,
+            "invalid",
+            reason,
+            requirements=(Requirement("source_review", dataset.id, quantity, reason),),
+        )
+    if dataset.form == "table" and (problem := _table_problem(dataset, evidence, reaction)):
+        return _dataset_result(
+            dataset,
+            "invalid",
+            problem,
+            requirements=(
+                Requirement("source_review", dataset.id, "numerical_representation", problem),
+            ),
+        )
+    return declaration or _evaluated_dataset(dataset, reaction, conditions, collision)
+
+
+def dataset_declaration_assessment(
+    dataset: NumericDataset, reaction: ReactionCandidate
+) -> DatasetAssessment | None:
+    """Check a numerical declaration without opening its asset or evaluating a point.
+
+    Analysis additionally checks the observed asset bytes. Saved-result validation
+    reuses this boundary while retaining the archived table observation.
+    """
     # Scientific rejection/conflict is independent of whether a numerical
     # representation has been obtained. Do not turn either into missing data,
     # or turn an unresolved conflict into a conclusive record exclusion.
@@ -642,10 +779,7 @@ def assess_dataset(
             ),
         )
     problem = _metadata_problem(dataset, reaction)
-    if (
-        problem is None
-        and (representation := _representation_problem(dataset, evidence, reaction)) is not None
-    ):
+    if problem is None and (representation := _representation_problem(dataset)) is not None:
         problem = "numerical_representation", representation
     if problem is not None:
         quantity, reason = problem
@@ -682,7 +816,7 @@ def assess_dataset(
                 ),
             ),
         )
-    return _evaluated_dataset(dataset, reaction, conditions)
+    return None
 
 
 def _coefficient_order(dataset: NumericDataset, reaction: ReactionCandidate) -> float | None:
@@ -697,7 +831,7 @@ def _metadata_problem(
     dataset: NumericDataset,
     reaction: ReactionCandidate,
 ) -> tuple[str, str] | None:
-    numerical_problem = _numerical_problem(dataset)
+    numerical_problem = _uncertainty_problem(dataset)
     if numerical_problem is not None:
         return numerical_problem
     if dataset.channel_scope != "product_resolved":
@@ -715,14 +849,18 @@ def _metadata_problem(
     return None
 
 
-def _numerical_problem(
-    dataset: NumericDataset,
-    value: float | None = 1.0,
-) -> tuple[str, str] | None:
+def _asset_integrity_problem(dataset: NumericDataset) -> tuple[str, str] | None:
     if dataset.asset is not None and not dataset.asset.integrity_ok:
         return "asset_integrity", (
             "asset is unavailable or differs from its recorded or declared checksum"
         )
+    return None
+
+
+def _uncertainty_problem(
+    dataset: NumericDataset,
+    value: float | None = 1.0,
+) -> tuple[str, str] | None:
     if dataset.uncertainty is None or value is None:
         return None
     try:
@@ -735,6 +873,7 @@ def _numerical_problem(
 def _application_requirements(
     dataset: NumericDataset,
     conditions: Conditions,
+    energy: float | None,
 ) -> tuple[tuple[Requirement, ...], bool]:
     requirements: list[Requirement] = []
     validity = dataset.validity
@@ -748,11 +887,7 @@ def _application_requirements(
                 "checking this condition is not implemented",
             )
             for name in validity.unresolved_conditions
-            if not (
-                dataset.kind == "cross_section"
-                and name == "energy_frame"
-                and _energy_frame(validity.unresolved_conditions[name]) is not None
-            )
+            if name not in _handled_coordinate_declarations(dataset)
         )
     if validity is None or (validity.minimum is None and validity.maximum is None):
         requirements.append(
@@ -764,11 +899,20 @@ def _application_requirements(
                 "adding a user condition does not establish it",
             )
         )
+    elif validity.quantity in _OPERATING_PRESSURES:
+        requirements.append(
+            Requirement(
+                "external_models",
+                dataset.id,
+                "dataset_applicability.pressure",
+                "evaluate the declared operating-pressure range in a model that uses it",
+            )
+        )
     elif dataset.kind != "cross_section":
-        condition = condition_value(conditions, validity.quantity, validity.unit)
+        condition = condition_value(conditions, validity.quantity, validity.unit, energy=energy)
         if condition is None:
             field = Conditions.input_field(validity.quantity)
-            if field is not None:
+            if field is not None and validity.quantity not in _ENTRANCE_ENERGIES:
                 requirements.append(
                     Requirement(
                         "user_inputs",
@@ -782,26 +926,196 @@ def _application_requirements(
     return _requirements(tuple(requirements)), False
 
 
+def dataset_applicability(
+    dataset: NumericDataset,
+    reaction: ReactionCandidate,
+    conditions: Conditions,
+    collision: CollisionCondition | None = None,
+) -> tuple[_PointEnergy, tuple[Requirement, ...], bool]:
+    """Bind the point and check the declared domain without opening source assets.
+
+    Source-coordinate declarations are checked independently of point binding.
+    A saved observation need not reconstruct masses or reopen a source table,
+    but its declared coordinate and entrance states must still be consistent.
+    """
+    frame, projectile, source_requirements = _source_coordinate(dataset, reaction)
+    point = (
+        _PointEnergy(requirements=source_requirements)
+        if source_requirements
+        else _point_energy(
+            dataset, reaction, conditions, collision, frame=frame, projectile=projectile
+        )
+    )
+    requirements, out_of_range = _application_requirements(dataset, conditions, point.value)
+    return point, _requirements(requirements, source_requirements), out_of_range
+
+
+def _handled_coordinate_declarations(dataset: NumericDataset) -> frozenset[str]:
+    validity = dataset.validity
+    if validity is None:
+        return frozenset()
+    if dataset.kind == "cross_section":
+        return (
+            frozenset({"energy_frame"})
+            if _energy_frame(validity.unresolved_conditions.get("energy_frame")) is not None
+            else frozenset()
+        )
+    if {dataset.independent_variable, validity.quantity} & _ENTRANCE_ENERGIES:
+        return frozenset({"energy_frame", "projectile_state", "target_state"})
+    return frozenset()
+
+
+def _source_coordinate(
+    dataset: NumericDataset, reaction: ReactionCandidate
+) -> tuple[str | None, str | None, tuple[Requirement, ...]]:
+    """Identify a point source's coordinate and entrance without evaluating energy.
+
+    Curves retain their own declared domain; this does not turn them into point
+    queries. Unsupported collision models remain distinct from missing source
+    information. Known scalar values survive either kind of unresolved work.
+    """
+    validity = dataset.validity
+    axis = dataset.independent_variable or (validity.quantity if validity is not None else None)
+    if dataset.kind == "cross_section" or axis not in _ENTRANCE_ENERGIES:
+        return None, None, ()
+    partners = binary_collision_partners(reaction.reactants)
+    if partners is None or reaction.surface is not None or reaction.third_body is not None:
+        return (
+            None,
+            None,
+            (
+                Requirement(
+                    "external_models",
+                    dataset.id,
+                    "collision_energy_coordinate",
+                    "evaluate this source coordinate in its entrance collision model",
+                ),
+            ),
+        )
+    scope = validity.unresolved_conditions if validity is not None else {}
+    frame = _energy_frame(scope.get("energy_frame"))
+    if frame is None:
+        return (
+            None,
+            None,
+            (
+                Requirement(
+                    "source_information",
+                    dataset.id,
+                    "energy_frame",
+                    "determine the source's collision-energy coordinate before point evaluation",
+                ),
+            ),
+        )
+    projectile = _axis_projectile(scope.get("projectile_state"), partners, axis=axis)
+    target = scope.get("target_state")
+    required_projectile = (
+        scope.get("projectile_state") is not None or frame == "lab" or axis != "collision_energy"
+    )
+    if required_projectile and projectile is None:
+        return (
+            None,
+            None,
+            (
+                Requirement(
+                    "source_information",
+                    dataset.id,
+                    "projectile_state",
+                    "identify the incident state for this source coordinate and entrance pair",
+                ),
+            ),
+        )
+    if target is not None:
+        target_state = parse_state_id(target) if isinstance(target, str) else None
+        expected_targets = (
+            partners
+            if projectile is None
+            else (partners[1] if projectile == partners[0] else partners[0],)
+        )
+        if target_state is None or target_state.id not in expected_targets:
+            return (
+                None,
+                None,
+                (
+                    Requirement(
+                        "source_information",
+                        dataset.id,
+                        "target_state",
+                        "reconcile the source target with its entrance pair and projectile",
+                    ),
+                ),
+            )
+    return frame, projectile, ()
+
+
+def _point_energy(
+    dataset: NumericDataset,
+    reaction: ReactionCandidate,
+    conditions: Conditions,
+    collision: CollisionCondition | None,
+    *,
+    frame: str | None,
+    projectile: str | None,
+) -> _PointEnergy:
+    """Bind a validated source coordinate to the available collision evidence."""
+    validity = dataset.validity
+    axis = dataset.independent_variable or (validity.quantity if validity is not None else None)
+    if dataset.kind == "cross_section" or axis not in _ENTRANCE_ENERGIES:
+        return _PointEnergy()
+    if frame is None:
+        raise ValueError("source coordinate was not validated")
+    collision = collision or resolve_collision(reaction, {}, {}, conditions)
+    if not collision.matched:
+        return _PointEnergy(
+            requirements=(
+                Requirement(
+                    "user_inputs",
+                    reaction.id,
+                    "conditions.collision_pairs",
+                    "no specified collision-energy condition applies to this entrance pair",
+                ),
+            ),
+            in_scope=False,
+        )
+    value, requirements = collision.energy_on_axis(frame, projectile)
+    if value is None and not requirements:
+        requirements = (
+            Requirement(
+                "user_inputs",
+                reaction.id,
+                "conditions.collision_energy_eV",
+                "supply an energy in the source coordinate for this entrance pair",
+            ),
+        )
+    coordinate = frame if frame == "com" else f"lab ({projectile} incident)"
+    return _PointEnergy(
+        value, f" at {value:g} eV {coordinate}" if value is not None else "", requirements
+    )
+
+
 def _native_value(
     dataset: NumericDataset,
     conditions: Conditions,
+    energy: float | None,
 ) -> tuple[float | None, Requirement | None, str | None]:
     """Evaluate a native scalar, or retain a curve without an implicit point query."""
     if (
         dataset.kind == "cross_section"
         and dataset.validity is not None
+        and dataset.validity.quantity not in _OPERATING_PRESSURES
         and (dataset.validity.minimum is not None or dataset.validity.maximum is not None)
         and _range(dataset) is None
     ):
         return None, None, "numerical curve and declared applicability have no common domain"
     # Curves are native representations, not implicit scalar-energy queries.
-    value = None if dataset.kind == "cross_section" else _value(dataset, conditions)
+    value = None if dataset.kind == "cross_section" else _value(dataset, conditions, energy)
     if dataset.kind != "cross_section" and value is None and dataset.form != "constant":
         axis = dataset.independent_variable or ""
-        coordinate = (
-            condition_value(conditions, axis, _axis_unit(dataset))
-            if dataset.form == "table"
-            else conditions.value_of(axis)
+        coordinate = condition_value(
+            conditions,
+            axis,
+            _axis_unit(dataset) if dataset.form == "table" else "K",
+            energy=energy,
         )
         if coordinate is not None:
             return (
@@ -813,7 +1127,7 @@ def _native_value(
                 ),
             )
         field = Conditions.input_field(axis)
-        if field is not None:
+        if field is not None and axis not in _ENTRANCE_ENERGIES:
             return (
                 None,
                 Requirement(
@@ -829,13 +1143,19 @@ def _native_value(
 
 
 def _evaluated_dataset(
-    dataset: NumericDataset, reaction: ReactionCandidate, conditions: Conditions
+    dataset: NumericDataset,
+    reaction: ReactionCandidate,
+    conditions: Conditions,
+    collision: CollisionCondition | None,
 ) -> DatasetAssessment:
-    requirements, out_of_range = _application_requirements(dataset, conditions)
+    point, requirements, out_of_range = dataset_applicability(
+        dataset, reaction, conditions, collision
+    )
+    requirements = _requirements(requirements, point.requirements)
     if out_of_range:
         return _dataset_result(dataset, "out_of_range", "outside the declared applicability range")
-    value, missing, domain_problem = _native_value(dataset, conditions)
-    numerical_problem = _numerical_problem(dataset, value)
+    value, missing, domain_problem = _native_value(dataset, conditions, point.value)
+    numerical_problem = _asset_integrity_problem(dataset) or _uncertainty_problem(dataset, value)
     if numerical_problem is not None:
         quantity, reason = numerical_problem
         return _dataset_result(
@@ -864,7 +1184,7 @@ def _evaluated_dataset(
         value *= unit[1]
         if not isfinite(value) or (
             value == 0
-            and (native_value > 0 or (dataset.form == "arrhenius" and dataset.params["A"] > 0))
+            and (native_value > 0 or (dataset.form == "arrhenius" and dataset.parameters["A"] > 0))
         ):
             reason = (
                 "the numerical arithmetic cannot represent a finite positive value for "
@@ -903,11 +1223,21 @@ def _evaluated_dataset(
         "cross_section": "curve representation checked within its declared energy domain",
         "sticking_coefficient": "native probability evaluated for the supplied conditions",
     }.get(dataset.kind, "coefficient evaluated for the supplied conditions")
+    reason += point.description
     if requirements:
         reason = "; ".join(dict.fromkeys(item.reason for item in requirements))
+    unavailable = not point.in_scope or (
+        dataset.validity is not None and dataset.validity.quantity in _OPERATING_PRESSURES
+    )
     return _dataset_result(
         dataset,
-        "needs_input" if requirements else "valid",
+        "unavailable"
+        if unavailable
+        else "needs_input"
+        if any(item.responsibility == "user_inputs" for item in requirements)
+        else "unavailable"
+        if requirements
+        else "valid",
         reason,
         value,
         unit[0],
@@ -930,9 +1260,7 @@ def _observable_matches(dataset: NumericDataset, reaction: ReactionCandidate) ->
     return dataset.observable in allowed
 
 
-def _representation_problem(
-    dataset: NumericDataset, evidence: ReactionEvidence, reaction: ReactionCandidate
-) -> str | None:
+def _representation_problem(dataset: NumericDataset) -> str | None:
     axis = dataset.independent_variable
     if axis is not None and canonical_axis_unit(axis) is None:
         return "physical quantity is unspecified or unsupported"
@@ -950,7 +1278,13 @@ def _representation_problem(
     if dataset.form == "arrhenius":
         return _arrhenius_problem(dataset)
     if dataset.form == "table":
-        return _table_problem(dataset, evidence, reaction)
+        x_unit = _axis_unit(dataset)
+        axis_unit = canonical_axis_unit(axis)
+        if axis is None or x_unit is None or axis_unit is None:
+            return "table coordinate quantity and unit must be declared"
+        if quantity_value(1.0, axis, x_unit, axis_unit) is None:
+            return "table coordinate unit is incompatible with its quantity"
+        return None
     return "unsupported numerical representation"
 
 
@@ -964,6 +1298,7 @@ def _validity_problem(dataset: NumericDataset) -> str | None:
         if (
             axis is not None
             and axis != validity.quantity
+            and validity.quantity not in _OPERATING_PRESSURES
             and not (
                 dataset.kind == "cross_section"
                 and "collision_energy" in {axis, validity.quantity}
@@ -990,7 +1325,7 @@ def _validity_problem(dataset: NumericDataset) -> str | None:
 
 
 def _constant_problem(dataset: NumericDataset) -> str | None:
-    value = dataset.params.get("value")
+    value = dataset.parameters.get("value")
     if value is None or not isfinite(value) or value < 0.0:
         return "constant must be finite and non-negative"
     if dataset.kind == "sticking_coefficient" and value > 1.0:
@@ -1007,17 +1342,17 @@ def _arrhenius_problem(dataset: NumericDataset) -> str | None:
         "surface_temperature",
     }:
         return "Arrhenius requires a declared temperature quantity"
-    if {"A", "b", "Ea"} - dataset.params.keys():
+    if {"A", "b", "Ea"} - dataset.parameters.keys():
         return "Arrhenius requires A, b, Ea in the declared convention"
     if (
-        not all(isfinite(dataset.params[name]) for name in ("A", "b", "Ea"))
-        or dataset.params["A"] < 0.0
+        not all(isfinite(dataset.parameters[name]) for name in ("A", "b", "Ea"))
+        or dataset.parameters["A"] < 0.0
     ):
         return "Arrhenius parameters must be finite and A non-negative"
     reference = dataset.reference_temperature_K
     if reference is None or not isfinite(reference) or reference <= 0.0:
         return "Arrhenius requires a positive reference_temperature_K"
-    if energy_eV(dataset.params["Ea"], dataset.parameter_units.get("Ea")) is None:
+    if energy_eV(dataset.parameters["Ea"], dataset.parameter_units.get("Ea")) is None:
         return "Arrhenius activation energy unit is missing or unsupported"
     if dataset.kind == "sticking_coefficient":
         return _arrhenius_probability_problem(dataset)
@@ -1027,8 +1362,6 @@ def _arrhenius_problem(dataset: NumericDataset) -> str | None:
 def _table_problem(
     dataset: NumericDataset, evidence: ReactionEvidence, reaction: ReactionCandidate
 ) -> str | None:
-    axis = dataset.independent_variable
-    axis_unit = canonical_axis_unit(axis)
     points = table_points(dataset)
     if points is None or len(points) < 2:
         return "table is missing or is not a two-column finite numerical table"
@@ -1038,9 +1371,11 @@ def _table_problem(
         return "table coordinates and values must be non-negative"
     if dataset.kind == "sticking_coefficient" and any(y > 1.0 for _, y in points):
         return "sticking probability must be between zero and one throughout the table"
+    axis = dataset.independent_variable
     x_unit = _axis_unit(dataset)
+    axis_unit = canonical_axis_unit(axis)
     if axis is None or x_unit is None or axis_unit is None:
-        return "table coordinate quantity and unit must be declared"
+        raise ValueError("table coordinate was not validated")
     if quantity_value(points[0][0], axis, x_unit, axis_unit) is None:
         return "table coordinate unit is incompatible with its quantity"
     return _threshold_problem(dataset, evidence, reaction, points, x_unit)
@@ -1090,13 +1425,24 @@ def _energy_frame(value: object) -> str | None:
     return "lab" if value in ("lab", "target") else None
 
 
-def _axis_projectile(value: object, partners: tuple[str, str]) -> str | None:
+def _axis_projectile(
+    value: object, partners: tuple[str, str], *, axis: str | None = None
+) -> str | None:
+    eligible: tuple[str, ...] = partners
+    if axis == "electron_energy":
+        eligible = tuple(identifier for identifier in partners if identifier == ELECTRON)
+    elif axis == "ion_energy":
+        eligible = tuple(
+            identifier
+            for identifier in partners
+            if identifier != ELECTRON and (state := parse_state_id(identifier)) and state.charge
+        )
     if value is None:
-        if ELECTRON in partners or partners[0] == partners[1]:
-            return ELECTRON if ELECTRON in partners else partners[0]
-        return None
+        if ELECTRON in eligible:
+            return ELECTRON
+        return eligible[0] if len(set(eligible)) == 1 else None
     state = parse_state_id(value) if isinstance(value, str) else None
-    return state.id if state is not None and state.id in partners else None
+    return state.id if state is not None and state.id in eligible else None
 
 
 def _threshold_on_curve_axis(
@@ -1142,26 +1488,45 @@ def _threshold_declaration_bound(
     partners: tuple[str, str],
 ) -> tuple[float, bool] | None:
     """Find the conservative threshold lower edge on the curve's coordinate."""
+    policy = (
+        evidence.selection.for_quantity("threshold_eV", evidence.target)
+        if evidence.selection
+        else None
+    )
+    declared = [
+        (record, compatible)
+        for record in evidence.exact_records
+        if (
+            prop := qualified_channel_energy(
+                record, "threshold_eV", allow_checked_calculation=checked_use(policy)
+            )
+        )
+        is not None
+        and (compatible := _threshold_on_curve_axis(prop, frame, axis, partners)) is not None
+        and property_energy_bounds(compatible) is not None
+    ]
+    if policy is not None:
+        declared = requested_quantity_records(evidence.records, "threshold_eV", policy, declared)
+    if not declared:
+        return None
+    # Keep stopped/colliding declarations only within the selected source
+    # alternatives. A use override alone does not discard a stated conflict.
+    records = competing_reaction_records(
+        (*evidence.records, *evidence.related_records), "threshold_eV", policy, declared
+    )
     if any(
         channel_energy_status(record, "threshold_eV") == "conflicting"
         and review_scope_covers(prop.review_scope, "threshold_eV")
         and reaction_energy_definition_compatible(prop, "threshold_eV")
         and _threshold_on_curve_axis(prop, frame, axis, partners) is not None
-        for record in evidence.exact_records
-        if (prop := record.energy_properties.get("threshold_eV")) is not None
+        for record in records
+        if record in evidence.exact_records
+        and (prop := record.energy_properties.get("threshold_eV")) is not None
     ):
-        return None
-    declared = [
-        (record, compatible)
-        for record in evidence.exact_records
-        if (prop := qualified_channel_energy(record, "threshold_eV")) is not None
-        and (compatible := _threshold_on_curve_axis(prop, frame, axis, partners)) is not None
-    ]
-    if not declared:
         return None
     identifiers = {record.id for record, _ in declared}
     same_record: dict[str, tuple[tuple, Property]] = {}
-    for record in (*evidence.records, *evidence.related_records):
+    for record in records:
         prop = record.energy_properties.get("threshold_eV")
         if (
             record.id not in identifiers
@@ -1207,8 +1572,8 @@ def _arrhenius_probability_problem(dataset: NumericDataset) -> str | None:
     if minimum is None or maximum is None or minimum <= 0.0:
         return "probability temperature range must be positive"
     temperatures = [minimum, maximum]
-    activation = energy_eV(dataset.params["Ea"], dataset.parameter_units.get("Ea"))
-    exponent = dataset.params["b"]
+    activation = energy_eV(dataset.parameters["Ea"], dataset.parameter_units.get("Ea"))
+    exponent = dataset.parameters["b"]
     if activation is not None and exponent != 0.0:
         stationary = -activation / (EV_PER_K * exponent)
         if minimum < stationary < maximum:
@@ -1268,27 +1633,40 @@ def _axis_unit(dataset: NumericDataset) -> str | None:
     )
 
 
-def condition_value(conditions: Conditions, quantity: str, unit: str | None) -> float | None:
-    value = conditions.value_of(quantity)
+def condition_value(
+    conditions: Conditions, quantity: str, unit: str | None, *, energy: float | None = None
+) -> float | None:
+    value = energy if quantity in _ENTRANCE_ENERGIES else conditions.value_of(quantity)
     if value is None or unit is None:
         return None
     source = (
         "eV"
-        if quantity in {"electron_temperature", "ion_energy", "collision_energy"}
+        if quantity in _ENTRANCE_ENERGIES or quantity == "electron_temperature"
         else canonical_axis_unit(quantity)
     )
     return None if source is None else quantity_value(value, quantity, source, unit)
 
 
-def _value(dataset: NumericDataset, conditions: Conditions) -> float | None:
+def _value(dataset: NumericDataset, conditions: Conditions, energy: float | None) -> float | None:
+    if dataset.form in {"constant", "arrhenius"}:
+        return inline_scalar_value(dataset, conditions)
+    axis = dataset.independent_variable or ""
+    coordinate = condition_value(conditions, axis, _axis_unit(dataset), energy=energy)
+    return None if coordinate is None else _table_value(dataset, coordinate)
+
+
+def inline_scalar_value(dataset: NumericDataset, conditions: Conditions) -> float | None:
+    """Evaluate saved inline arithmetic in native units, without assets or qualification.
+
+    Archive validation shares this arithmetic and the unit conversion owner with
+    ordinary evaluation; it does not review the source or reopen a numerical table.
+    """
     if dataset.form == "constant":
-        return dataset.params.get("value")
+        return dataset.parameters.get("value")
     if dataset.form == "arrhenius":
         temperature = condition_value(conditions, dataset.independent_variable or "", "K")
         return None if temperature is None else _arrhenius(dataset, temperature)
-    axis = dataset.independent_variable or ""
-    coordinate = condition_value(conditions, axis, _axis_unit(dataset))
-    return None if coordinate is None else _table_value(dataset, coordinate)
+    return None
 
 
 def _arrhenius(dataset: NumericDataset, temperature_K: float) -> float | None:
@@ -1298,11 +1676,11 @@ def _arrhenius(dataset: NumericDataset, temperature_K: float) -> float | None:
     reference. Logarithmic composition changes only numerical evaluation;
     the declared reference temperature, units and validity remain unchanged.
     """
-    activation = energy_eV(dataset.params.get("Ea", 0.0), dataset.parameter_units.get("Ea"))
+    activation = energy_eV(dataset.parameters.get("Ea", 0.0), dataset.parameter_units.get("Ea"))
     reference = dataset.reference_temperature_K
     if activation is None or reference is None or temperature_K <= 0:
         return None
-    amplitude = dataset.params["A"]
+    amplitude = dataset.parameters["A"]
     if amplitude == 0:
         return 0.0
     denominator = EV_PER_K * temperature_K
@@ -1315,7 +1693,7 @@ def _arrhenius(dataset: NumericDataset, temperature_K: float) -> float | None:
         if activation > 0
         else -inf
     )
-    scale = dataset.params["b"] * (log(temperature_K) - log(reference)) - activation_term
+    scale = dataset.parameters["b"] * (log(temperature_K) - log(reference)) - activation_term
     if scale == 0:
         return amplitude
     try:
@@ -1355,6 +1733,10 @@ def _range(dataset: NumericDataset) -> tuple[str, float, float] | None:
     if low is None or high is None:
         return None
     if dataset.form == "table":
+        if validity.quantity in _OPERATING_PRESSURES and dataset.independent_variable not in (
+            _OPERATING_PRESSURES
+        ):
+            return None
         points = table_points(dataset)
         if not points:
             return None
@@ -1371,21 +1753,8 @@ def _range(dataset: NumericDataset) -> tuple[str, float, float] | None:
 
 
 def _comparison_samples(
-    left: NumericDataset, right: NumericDataset, conditions: Conditions
-) -> tuple[str | None, list[float | None]] | None:
-    axis = (
-        left.independent_variable
-        or right.independent_variable
-        or (left.validity.quantity if left.validity is not None else None)
-        or (right.validity.quantity if right.validity is not None else None)
-    )
-    if (
-        left.kind != "cross_section"
-        and right.kind != "cross_section"
-        and axis is not None
-        and conditions.value_of(axis) is not None
-    ):
-        return axis, [None]
+    left: NumericDataset, right: NumericDataset
+) -> tuple[str, list[float]] | None:
     left_range, right_range = _range(left), _range(right)
     if not left_range or not right_range:
         return None
@@ -1395,7 +1764,7 @@ def _comparison_samples(
     if low > high:
         return None
     axis = left_range[0]
-    samples: list[float | None] = [bound for bound in (low, high) if isfinite(bound)]
+    samples = [bound for bound in (low, high) if isfinite(bound)]
     if isfinite(low) and isfinite(high):
         samples.append(low + (high - low) / 2.0)
     for dataset in (left, right):
@@ -1426,9 +1795,9 @@ def _same_quantity(
 
 
 def _conflicting(
-    datasets: list[NumericDataset], conditions: Conditions, reaction: ReactionCandidate
+    assessed: list[tuple[NumericDataset, DatasetAssessment]], reaction: ReactionCandidate
 ) -> bool:
-    for left, right in combinations(datasets, 2):
+    for (left, first), (right, second) in combinations(assessed, 2):
         if not _same_quantity(left, right, reaction):
             continue
         left_scope = left.validity.unresolved_conditions if left.validity is not None else {}
@@ -1437,55 +1806,64 @@ def _conflicting(
             # A numerical disagreement requires a common physical scope. These
             # declarations are retained but their applicability is unevaluated.
             continue
-        comparison = _comparison_samples(left, right, conditions)
+        if first.status == second.status == "valid" and (
+            first.value is not None and second.value is not None
+        ):
+            if _disagree(left, right, first.value, second.value, reaction):
+                return True
+            continue
+        comparison = _comparison_samples(left, right)
         if comparison is None:
             continue
         axis, samples = comparison
         for sample in samples:
-            first = _sample_value(left, sample, axis, conditions, reaction)
-            second = _sample_value(right, sample, axis, conditions, reaction)
-            if first is None or second is None:
+            left_value = _sample_value(left, sample, axis, reaction)
+            right_value = _sample_value(right, sample, axis, reaction)
+            if left_value is None or right_value is None:
                 continue
-            first_bounds = _bounds(left, first, reaction)
-            second_bounds = _bounds(right, second, reaction)
-            separated = first_bounds[1] < second_bounds[0] or second_bounds[1] < first_bounds[0]
-            if separated and not isclose(first, second, rel_tol=1e-9, abs_tol=0.0):
+            if _disagree(left, right, left_value, right_value, reaction):
                 return True
     return False
 
 
 def _sample_value(
     dataset: NumericDataset,
-    sample: float | None,
-    axis: str | None,
-    conditions: Conditions,
+    sample: float,
+    axis: str,
     reaction: ReactionCandidate,
 ) -> float | None:
-    domain = _range(dataset)
-    if domain is None:
-        return None
-    domain_axis, low, high = domain
-    coordinate = conditions.value_of(domain_axis) if sample is None else sample
-    if sample is None and coordinate is not None:
-        coordinate = condition_value(conditions, domain_axis, canonical_axis_unit(domain_axis))
-    if coordinate is None or not low <= coordinate <= high:
-        return None
-    if sample is None or axis is None:
-        value = _value(dataset, conditions)
-    elif dataset.form == "constant":
-        value = dataset.params.get("value")
+    if dataset.form == "constant":
+        value = dataset.parameters.get("value")
     elif dataset.form == "arrhenius":
-        value = _arrhenius(dataset, sample)
+        value = _arrhenius(dataset, sample) if axis == dataset.independent_variable else None
     else:
         coordinate = quantity_value(
             sample, axis, canonical_axis_unit(axis) or "", _axis_unit(dataset) or ""
         )
         value = None if coordinate is None else _table_value(dataset, coordinate)
-    if value is None or not isfinite(value) or _numerical_problem(dataset, value) is not None:
+    if (
+        value is None
+        or not isfinite(value)
+        or _asset_integrity_problem(dataset) is not None
+        or _uncertainty_problem(dataset, value) is not None
+    ):
         return None
     unit = numerical_unit(dataset.unit, dataset.kind, _coefficient_order(dataset, reaction))
     normalized = None if unit is None else value * unit[1]
     return normalized if normalized is not None and isfinite(normalized) else None
+
+
+def _disagree(
+    left: NumericDataset,
+    right: NumericDataset,
+    first: float,
+    second: float,
+    reaction: ReactionCandidate,
+) -> bool:
+    left_bounds = _bounds(left, first, reaction)
+    right_bounds = _bounds(right, second, reaction)
+    separated = left_bounds[1] < right_bounds[0] or right_bounds[1] < left_bounds[0]
+    return separated and not isclose(first, second, rel_tol=1e-9, abs_tol=0.0)
 
 
 def _bounds(

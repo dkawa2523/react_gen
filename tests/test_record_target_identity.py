@@ -38,8 +38,16 @@ def record(kind: str, gas: str) -> dict:
     return common | {
         "reaction": f"e + {gas} -> e + {gas}",
         "type": "elastic",
-        "review_scope": ["channel_assertion", "threshold_eV"],
-        "threshold_eV": 0.0,
+        "review_scope": ["channel_assertion"],
+        "energy_properties": {
+            "threshold_eV": {
+                "value": 0.0,
+                "unit": "eV",
+                "definition": "channel_threshold",
+                "tier": "reviewed",
+                "review_scope": ["threshold_eV"],
+            }
+        },
     }
 
 
@@ -137,12 +145,15 @@ def test_same_target_different_quantities_remain_available_for_claim_evaluation(
     if kind == "state":
         second["properties"]["ionization_energy_eV"]["value"] = 11.0
     else:
-        second["threshold_eV"] = 1.0
+        second["energy_properties"]["threshold_eV"]["value"] = 1.0
     source = snapshot(tmp_path / "source.yaml", kind, [first, second])
-    assert len(records(EvidenceCatalog.load_paths((source,)), kind)) == 2
+    retained = records(EvidenceCatalog.load_paths((source,)), kind)
+    assert len(retained) == 2
+    if kind == "reaction":
+        assert {item.energy_value("threshold_eV") for item in retained} == {0.0, 1.0}
 
 
-def test_legacy_registry_state_records_without_scientific_ids_do_not_collide():
+def test_anonymous_state_records_on_distinct_targets_do_not_collide():
     first, second = (candidate_state({gas: 1}, 0) for gas in ("Ar", "Ne"))
     catalog = EvidenceCatalog(
         state_records=(StateRecord("container", first), StateRecord("container", second))

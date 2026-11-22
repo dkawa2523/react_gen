@@ -8,12 +8,28 @@ import pytest
 from reactgen.assessment import evaluate
 from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
+from reactgen.quantities import assess as assess_quantity
 from reactgen.records import FormationReference, Property, StateRecord, Thermo
 from reactgen.thermo import net_stoichiometry
 
 THERMAL_QUANTITIES = ("delta_h_eV", "delta_g_eV", "equilibrium_constant_number_density")
+
+
+def _requested_thermal_results(candidates, catalog, conditions):
+    result = evaluate(candidates, catalog, conditions)
+    for target in candidates.reactions:
+        for quantity in THERMAL_QUANTITIES:
+            assess_quantity(
+                DataRequest(target, quantity),
+                candidates=candidates,
+                evaluation=result,
+                catalog=catalog,
+                conditions=conditions,
+            )
+    return result
 
 
 def inputs(scale: float = 1.0):
@@ -37,7 +53,7 @@ def inputs(scale: float = 1.0):
 def test_small_nonzero_contributors_still_require_their_own_physical_data(scale: float) -> None:
     reaction, candidates = inputs(scale)
     assert net_stoichiometry(reaction) == {"O2@ground": -scale, "O@ground": 2 * scale}
-    evaluation = evaluate(candidates, EvidenceCatalog(), Conditions())
+    evaluation = _requested_thermal_results(candidates, EvidenceCatalog(), Conditions())
     calculations = evaluation.thermochemical_calculations[reaction.id]
     assert {calculations[name].status for name in THERMAL_QUANTITIES} == {"unavailable"}
     assert all(calculations[name].value is None for name in THERMAL_QUANTITIES)
@@ -55,6 +71,7 @@ def test_fractional_scale_changes_gibbs_enthalpy_and_equilibrium_exponent_consis
         tier="reviewed",
         phase="gas",
         standard_pressure_Pa=100000,
+        review_scope=("thermochemical_model",),
     )
     records = tuple(
         StateRecord(
@@ -63,7 +80,11 @@ def test_fractional_scale_changes_gibbs_enthalpy_and_equilibrium_exponent_consis
             thermo=nasa,
             properties={
                 "enthalpy_formation_eV": Property(
-                    value, "eV", tier="reviewed", formation_reference=reference
+                    value,
+                    "eV",
+                    tier="reviewed",
+                    formation_reference=reference,
+                    review_scope=("enthalpy_formation_eV",),
                 )
             },
         )
@@ -73,10 +94,12 @@ def test_fractional_scale_changes_gibbs_enthalpy_and_equilibrium_exponent_consis
         )
     )
     catalog = EvidenceCatalog(state_records=records)
-    full = evaluate(candidates, catalog, Conditions(gas_temperature_K=300))
+    full = _requested_thermal_results(candidates, catalog, Conditions(gas_temperature_K=300))
     scale = 1e-10
     scaled, scaled_candidates = inputs(scale)
-    small = evaluate(scaled_candidates, catalog, Conditions(gas_temperature_K=300))
+    small = _requested_thermal_results(
+        scaled_candidates, catalog, Conditions(gas_temperature_K=300)
+    )
     actual = small.thermochemical_calculations[scaled.id]
     expected = full.thermochemical_calculations[base.id]
     # Extensive thermodynamic quantities scale with the written reaction.

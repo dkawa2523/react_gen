@@ -1,6 +1,5 @@
 schema_version: 1
 id: O2_b1Sigma
-display_name: O2(b1Sigma_g+)
 composition:
   O: 2
 charge: 0
@@ -8,75 +7,188 @@ classes:
 - neutral
 - molecule
 - metastable
+molecular_identity:
+  smiles: O=O
+  source:
+    provider: NIST
+    collection: SRD 69
+    record_id: C7782447
+    citation: NIST Chemistry WebBook, Oxygen diatomic structure and assigned electronic
+      terms.
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
 state:
-  kind: excited
+  kind: electronic
   label: b1Sigma_g+
-  excitation_energy_eV: 1.627
-properties:
-  mass_amu:
-    value: 31.9988
-    unit: amu
-    source: NIST Chemistry WebBook SRD 69
-  polarizability_A3:
-    source: unchanged from O2 on excitation; NIST CCCBDB experimental polarizability
-      list
-    unit: A3
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  dipole_moment_D:
-    value: 0.0
-    unit: D
-    source: homonuclear diatomic symmetry
-  collision_radius_A:
-    source: unchanged from O2 on excitation; chemicals package bundled molecular property
-      tables, CAS 7782-44-7
-    unit: A
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
-  enthalpy_formation_eV:
-    value: 1.627
-    unit: eV
-    source: evaluated O2 b1Sigma_g+ excitation energy
-  ionization_energy_eV:
-    value: null
-    unit: eV
-    source: null
-  electron_affinity_eV:
-    value: null
-    unit: eV
-    source: null
-  well_depth_K:
-    source: unchanged from O2 on excitation; chemicals package bundled molecular property
-      tables, CAS 7782-44-7
-    unit: K
-    value: null
-    qualifier: excitation_changes_this_property
-    evidence_tier: imported
 metadata:
-  status: curated
   notes:
   - State-specific record; no ground-state transport property is silently reused.
-thermo:
-  high:
-  - 3.28253784
-  - 0.00148308754
-  - -7.57966669e-07
-  - 2.09470555e-10
-  - -2.16717794e-14
-  - 17792.093066
-  - 5.45323129
-  low:
-  - 3.78245636
-  - -0.00299673416
-  - 9.84730201e-06
-  - -9.68129509e-09
-  - 3.24372837e-12
-  - 17816.607226
-  - 3.65767573
-  source: O2 polynomial with the 1.627 eV level energy added to the enthalpy constant
-  t_max: 3500.0
-  t_mid: 1000.0
-  t_min: 200.0
 phase: gas
+records:
+- evidence_tier: reviewed
+  existence: confirmed
+  existence_source: Assigned gas-phase 0–0 band in the oxygen diatomic compilation.
+  members: []
+  method: evaluated
+  phase: gas
+  properties:
+    collision_radius_A:
+      method: unknown
+      provenance:
+        citation: unchanged from O2 on excitation; chemicals package bundled molecular
+          property tables, CAS 7782-44-7
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - collision_radius_A
+      source: unchanged from O2 on excitation; chemicals package bundled molecular
+        property tables, CAS 7782-44-7
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from O2 on excitation; chemicals package bundled molecular
+          property tables, CAS 7782-44-7
+        unit: A
+        value: null
+      status: imported
+      unit: A
+      evidence_tier: imported
+    dipole_moment_D:
+      method: unknown
+      provenance:
+        citation: homonuclear diatomic symmetry
+      review_scope:
+      - dipole_moment_D
+      source: homonuclear diatomic symmetry
+      source_declaration:
+        source: homonuclear diatomic symmetry
+        unit: D
+        value: 0.0
+      status: imported
+      unit: D
+      value: 0.0
+      evidence_tier: imported
+    excitation_energy_eV:
+      definition: level_energy_above_ground
+      method: evaluated
+      provenance:
+        citation: Huber and Herzberg, Constants of Diatomic Molecules, oxygen.
+        collection: SRD 69
+        provider: NIST
+        record_id: C7782447
+        url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
+      related_state: O2@ground
+      review_scope:
+      - excitation_energy_eV
+      source: Huber and Herzberg, Constants of Diatomic Molecules, oxygen.
+      source_declaration:
+        band: b1Sigma_g+(v=0) to X3Sigma_g-(v=0)
+        scope: Tabulated 0–0 band origin used for the nominal O2 electronic term.
+          Individual rovibronic and isotope-specific levels require their own energy
+          zero and quantum numbers.
+      status: reviewed
+      unit: cm^-1
+      value: 13120.91
+      evidence_tier: reviewed
+    mass_amu:
+      method: unknown
+      provenance:
+        citation: NIST Chemistry WebBook SRD 69
+      review_scope:
+      - mass_amu
+      source: NIST Chemistry WebBook SRD 69
+      source_declaration:
+        source: NIST Chemistry WebBook SRD 69
+        unit: amu
+        value: 31.9988
+      status: imported
+      unit: amu
+      value: 31.9988
+      evidence_tier: imported
+    polarizability_A3:
+      method: unknown
+      provenance:
+        citation: unchanged from O2 on excitation; NIST CCCBDB experimental polarizability
+          list
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - polarizability_A3
+      source: unchanged from O2 on excitation; NIST CCCBDB experimental polarizability
+        list
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from O2 on excitation; NIST CCCBDB experimental polarizability
+          list
+        unit: A3
+        value: null
+      status: imported
+      unit: A3
+      evidence_tier: imported
+    well_depth_K:
+      method: unknown
+      provenance:
+        citation: unchanged from O2 on excitation; chemicals package bundled molecular
+          property tables, CAS 7782-44-7
+      qualifier: excitation_changes_this_property
+      review_scope:
+      - well_depth_K
+      source: unchanged from O2 on excitation; chemicals package bundled molecular
+        property tables, CAS 7782-44-7
+      source_declaration:
+        evidence_tier: imported
+        qualifier: excitation_changes_this_property
+        source: unchanged from O2 on excitation; chemicals package bundled molecular
+          property tables, CAS 7782-44-7
+        unit: K
+        value: null
+      status: imported
+      unit: K
+      evidence_tier: imported
+  provenance:
+    citation: Huber and Herzberg, Constants of Diatomic Molecules, oxygen.
+    collection: SRD 69
+    provider: NIST
+    record_id: C7782447
+    source_id: registry:O2_b1Sigma
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
+  review_scope:
+  - state_existence
+  source:
+    citation: Huber and Herzberg, Constants of Diatomic Molecules, oxygen.
+    collection: SRD 69
+    provider: NIST
+    record_id: C7782447
+    source_id: registry:O2_b1Sigma
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
+  source_declaration:
+    existence: confirmed
+    existence_source: Assigned gas-phase 0–0 band in the oxygen diatomic compilation.
+    kind: electronic
+    label: b1Sigma_g+
+    method: evaluated
+    review_scope:
+    - state_existence
+    source:
+      citation: Huber and Herzberg, Constants of Diatomic Molecules, oxygen.
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782447
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
+    status: reviewed
+    term: b1Sigma_g+
+  species: O2@b1sg%2B
+  state:
+    kind: resolved
+    label: b1sg+
+    resolution: resolved
+  status: reviewed
+  term: b1Sigma_g+
+  record_id: source-state:5b74465b75efae9d20a6
+  molecular_identity:
+    smiles: O=O
+    source:
+      citation: NIST Chemistry WebBook, Oxygen diatomic structure and assigned electronic
+        terms.
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782447
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000

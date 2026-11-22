@@ -13,9 +13,13 @@ import math
 from copy import deepcopy
 from dataclasses import dataclass, field
 from importlib.metadata import version
+from pathlib import Path
 from typing import Any
 
+from acquire import ideal_gas, targets
+from acquire.results import Acquired
 from acquire.targets import ground_problem
+from reactgen.data_requests import DataRequest
 
 JOULE_PER_EV = 96.48533212  # kJ/mol per eV/molecule
 REFERENCE_K = 300.0
@@ -32,6 +36,7 @@ class Enthalpy:
     temperature_K: float = REFERENCE_K
     source_record: dict[str, Any] = field(default_factory=dict)
     package_version: str | None = None
+    attempt_status: str | None = None
 
     @property
     def known(self) -> bool:
@@ -50,7 +55,10 @@ def fetch(names: list[str], composition: dict[str, dict[str, int]] | None = None
     """One record per species, checked against the composition when given."""
 
     if not available():
-        return [Enthalpy(name, error="pyromat is not installed") for name in names]
+        return [
+            Enthalpy(name, error="pyromat is not installed", attempt_status="failed")
+            for name in names
+        ]
     import pyromat as pm
 
     units = {"unit_energy": "kJ", "unit_matter": "mol", "unit_temperature": "K"}
@@ -67,22 +75,35 @@ def fetch(names: list[str], composition: dict[str, dict[str, int]] | None = None
 
 def _one(name: str, wanted: dict[str, int] | None) -> Enthalpy:
     if problem := ground_problem(name):
-        return Enthalpy(name, error=problem)
+        return Enthalpy(name, error=problem, attempt_status="not_supported")
     import pyromat as pm
 
     try:
         species = pm.get(f"ig.{name}")
     except pm.utility.PMParamError as error:
-        return Enthalpy(name, error=f"{type(error).__name__}: {str(error)[:50]}")
+        return Enthalpy(
+            name, error=f"{type(error).__name__}: {str(error)[:50]}", attempt_status="not_found"
+        )
 
     formula = _formula(species)
     if wanted and formula is None:
-        return Enthalpy(name, error="source composition is unavailable; target match is unresolved")
+        return Enthalpy(
+            name,
+            error="source composition is unavailable; target match is unresolved",
+            attempt_status="identity_unresolved",
+        )
     if wanted and formula != wanted:
-        return Enthalpy(name, formula=_written(formula), error="composition does not match")
+        return Enthalpy(
+            name,
+            formula=_written(formula),
+            error="composition does not match",
+            attempt_status="identity_unresolved",
+        )
     declared = getattr(species, "data", {})
     if not isinstance(declared, dict):
-        return Enthalpy(name, error="unsupported PyroMat source record")
+        return Enthalpy(
+            name, error="unsupported PyroMat source record", attempt_status="not_supported"
+        )
     try:
         value = _scalar(species.h(T=REFERENCE_K))
     except (pm.utility.Error, ValueError, TypeError, ArithmeticError) as error:
@@ -163,3 +184,20 @@ def records(found: list[Enthalpy], citation: str) -> list[dict]:
         for item in found
         if item.enthalpy_eV is not None
     ]
+
+
+def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
+    return targets.acquire_ground(
+        inputs,
+        requests,
+        ideal_gas,
+        citation=inputs.get(
+            "citation", "PyroMat ideal-gas enthalpy at the declared model reference"
+        ),
+        provider="pyromat",
+        source_type="idealgas",
+    )
+
+
+INPUT_FIELDS = frozenset(["citation", "queries", "species"])
+FILE_FIELDS = frozenset(["species"])
