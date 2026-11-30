@@ -1,14 +1,10 @@
-schema_version: 1
-id: Si
-composition:
-  Si: 1
 charge: 0
 classes:
 - neutral
 - atom
-state:
-  kind: ground
-  label: ''
+composition:
+  Si: 1
+id: Si
 metadata:
   notes:
   - Ground-state atom acquired for the gases that produce it.
@@ -16,8 +12,7 @@ metadata:
     Cantera 3.2.0. Phase verification: https://cantera.org/stable/yaml/species.html'
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +29,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -49,9 +44,9 @@ records:
         unit: eV
         value: 1.3895211
       status: imported
+      tier: imported
       unit: eV
       value: 1.3895211
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -64,9 +59,9 @@ records:
         unit: eV
         value: 4.663921
       status: imported
+      tier: imported
       unit: eV
       value: 4.663921
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -76,9 +71,9 @@ records:
       source: registry:Si
       source_declaration: registry:Si
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -91,9 +86,9 @@ records:
         unit: eV
         value: 8.15168
       status: imported
+      tier: imported
       unit: eV
       value: 8.15168
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -106,9 +101,9 @@ records:
         unit: amu
         value: 28.085
       status: imported
+      tier: imported
       unit: amu
       value: 28.085
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -124,11 +119,12 @@ records:
         unit: A3
         value: 5.5273
       status: imported
+      tier: imported
       unit: A3
       value: 5.5273
-      evidence_tier: imported
   provenance:
     source_id: registry:Si
+  record_id: local-state:2771d1be1bf44dab5540
   review_scope:
   - excitation_energy_eV
   source:
@@ -138,10 +134,6 @@ records:
     kind: ground
     label: ''
   species: Si@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -253,10 +245,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:2771d1be1bf44dab5540
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -331,9 +327,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 4.663894764777959
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       Si, J 3/83
@@ -402,13 +398,14 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: Si@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -446,9 +443,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=59
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 450.62
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -501,8 +498,15 @@ records:
     status: imported
     tier: imported
   species: Si@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

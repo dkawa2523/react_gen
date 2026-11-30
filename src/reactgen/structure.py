@@ -8,24 +8,27 @@ reaction mechanism. Atomic maps survive in the returned transformation.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from importlib import import_module
 from itertools import combinations
 from typing import Any, Literal
 
 from reactgen.balance import declares_nuclides, nuclide_correspondence
 from reactgen.chemistry import candidate_state, is_atom, parse_state_id, state_id
 from reactgen.model import (
+    DiatomicQuantumAssignment,
     EquationKey,
     ReactionCandidate,
     ReactionKey,
     StateCandidate,
     StateKey,
     Term,
+    same_internal_level_assignment,
     side_key,
 )
+from reactgen.rdkit_support import RDKitUnavailable, rdkit_modules
+from reactgen.transformations import bind_transformation_states
 
 
 class StructureUnavailable(ValueError):
@@ -67,32 +70,11 @@ PAIR_EDIT_PROCESSES = frozenset(_PAIR_EDIT_ACTIONS)
 _PROCESS_ACTIONS = {"dissociation": {"break", "coordinate_break"}, **_PAIR_EDIT_ACTIONS}
 
 
-@lru_cache(maxsize=1)
-def _load_chem() -> tuple[Any, str | None]:
-    """Remember binary load failures as well as successful imports for this run."""
-    try:
-        return import_module("rdkit.Chem"), None
-    except ModuleNotFoundError as error:
-        if error.name is None or not (error.name.startswith("rdkit") or error.name == "numpy"):
-            raise
-        return None, "explicit SMILES validation and graph edits require optional RDKit"
-    except ImportError as error:
-        if not any(
-            text in str(error).lower()
-            for text in ("dll load failed", "application control", "blocked")
-        ):
-            raise
-        return None, "optional RDKit binary dependency could not load: " + str(error)
-    except OSError as error:
-        if getattr(error, "winerror", None) not in {126, 193, 206, 577}:
-            raise
-        return None, "optional RDKit binary dependency could not load: " + str(error)
-
-
 def _chem() -> Any:
-    chem, failure = _load_chem()
-    if failure is not None:
-        raise StructureUnavailable(failure)
+    try:
+        (chem,) = rdkit_modules("Chem")
+    except RDKitUnavailable as error:
+        raise StructureUnavailable(str(error)) from error
     return chem
 
 
@@ -156,7 +138,9 @@ def _with_structure(state: StateCandidate, structure: str) -> StateCandidate:
         state.charge,
         state.state.kind,
         state.state.label,
-        resolution=state.state.resolution,
+        scope=state.state.scope,
+        lifetime_class=state.state.lifetime_class,
+        identity_scope=state.identity_scope,
         phase=state.phase,
         structure=structure,
     )
@@ -207,8 +191,9 @@ def _result(mol: Any, process: str, edits: list[dict], depth: int) -> GraphEdit 
         state = candidate_state(
             composition,
             charge,
-            "composition",
-            resolution="lumped",
+            "unspecified",
+            scope="hypothesis",
+            identity_scope="composition",
             structure=structure,
             classes=frozenset({"graph_product"}),
             depth=depth,
@@ -249,7 +234,7 @@ def fragment_edits(state: StateCandidate, depth: int) -> Iterator[GraphEdit | No
         for bond in mol.GetBonds()
         if bond.GetBondType() in {chem.BondType.SINGLE, chem.BondType.DATIVE}
     ]
-    for count in (1, 2):
+    for count in range(1, len(bonds) + 1):
         for selected in combinations(bonds, count):
             changes = [
                 {
@@ -262,7 +247,7 @@ def fragment_edits(state: StateCandidate, depth: int) -> Iterator[GraphEdit | No
             result = _from_edits(mol, "dissociation", changes, depth)
             yield (
                 _mapped(result, mappings)
-                if result is not None and len(result.products) in {2, 3}
+                if result is not None and len(result.products) >= 2
                 else None
             )
     for bond in bonds:
@@ -677,13 +662,20 @@ def structure_key(state: StateCandidate) -> str | None:
     """Canonical explicit graph identity; opaque source IDs are not interpreted."""
     if not state.structure or not state.structure.startswith("smiles:"):
         return None
-    return _canonical_smiles_structure(state.key[0], state.charge, state.structure).removeprefix(
-        "smiles:"
-    )
+    return _canonical_smiles_structure(
+        state.key.composition, state.charge, state.structure
+    ).removeprefix("smiles:")
+
+
+def _canonical_smiles_structure(
+    composition: tuple[tuple[str, int], ...], charge: int, structure: str
+) -> str:
+    _chem()  # Cached graph identities still depend on this backend.
+    return _cached_canonical_smiles_structure(composition, charge, structure)
 
 
 @lru_cache(maxsize=4096)
-def _canonical_smiles_structure(
+def _cached_canonical_smiles_structure(
     composition: tuple[tuple[str, int], ...], charge: int, structure: str
 ) -> str:
     state = candidate_state(dict(composition), charge, structure=structure)
@@ -704,12 +696,25 @@ def _physical_structure(
         return structure
 
 
-def physical_state_key(state: StateCandidate) -> StateKey:
-    """Compare explicit graphs while retaining charge, phase and level identity."""
-    key = state.key
+def physical_state_key(state: StateCandidate, aliases: Mapping[str, str] | None = None) -> StateKey:
+    """Compare graph identity, or consume an already established correspondence.
+
+    An explicit alias mapping owns its graph proof. Unmapped declarations stay
+    literal in that mode; this function does not infer additional equivalences.
+    """
+    key = _assignment_comparison_key(state)
+    if aliases is not None:
+        if state.id not in aliases:
+            return key
+        bound = parse_state_id(aliases[state.id])
+        if bound is None or _assignment_comparison_key(bound)[:-1] != key[:-1]:
+            raise ValueError("state correspondence changes non-graph physical identity")
+        return _assignment_comparison_key(bound)
     if state.structure is None:
         return key
-    return (*key[:-1], _physical_structure(key[0], state.charge, state.structure))
+    return key._replace(
+        structure=_physical_structure(key.composition, state.charge, state.structure)
+    )
 
 
 def physical_state_id(identifier: str) -> str:
@@ -719,15 +724,239 @@ def physical_state_id(identifier: str) -> str:
     state = parse_state_id(identifier)
     if state is None or state.structure is None:
         return identifier
-    structure = _physical_structure(state.key[0], state.charge, state.structure)
+    structure = _physical_structure(state.key.composition, state.charge, state.structure)
     return _with_structure(state, structure).id if structure != state.structure else identifier
+
+
+def same_fully_assigned_level(first: StateCandidate, second: StateCandidate) -> bool:
+    """Compare a fully named level, retaining the raw declaration IDs and ground role."""
+    return (
+        first.identity_scope == second.identity_scope == "state"
+        and first.phase != "unknown"
+        and sum(first.composition.values()) == sum(second.composition.values()) == 2
+        and same_internal_level_assignment(first.state, second.state)
+        and physical_state_key(first)._replace(kind="", label="")
+        == physical_state_key(second)._replace(kind="", label="")
+    )
+
+
+def declared_ground_state(
+    state: StateCandidate, declarations: Iterable[StateCandidate]
+) -> StateCandidate | None:
+    """Retain an explicit ground role at a proved identical complete point.
+
+    A rovibronic label, including v=0/J=0, does not itself declare a ground
+    state. The caller owns the declaration scope and its applicability; this
+    comparison neither supplies a population nor changes either state ID.
+    """
+    if state.state.kind == "ground":
+        return state
+    applicable = (
+        declared
+        for declared in declarations
+        if declared.state.kind == "ground"
+        and declared.composition == state.composition
+        and declared.charge == state.charge
+        and declared.phase == state.phase
+        and same_fully_assigned_level(state, declared)
+    )
+    return min(applicable, key=lambda declared: declared.id, default=None)
+
+
+def _assignment_comparison_key(state: StateCandidate) -> StateKey:
+    """Pure quantum normalization, independent of graph engines and source qualification."""
+    key = state.key
+    if (
+        state.identity_scope == "state"
+        and state.phase != "unknown"
+        and sum(state.composition.values()) == 2
+        and same_internal_level_assignment(state.state, state.state)
+    ):
+        assignment = DiatomicQuantumAssignment.from_label(state.state.label)
+        if assignment is not None:
+            key = key._replace(kind="rovibronic", label=assignment.label)
+    return key
+
+
+def state_reference_id(identifier: str, aliases: Mapping[str, str] | None = None) -> str:
+    """A comparison-only level reference; never rewrite a source or request target.
+
+    Complete assigned levels share a quantum reference despite an additional
+    ground declaration. Bare grounds, unknown terms, different nuclides and
+    graph/phase distinctions retain their existing separate comparison IDs.
+    """
+    written = identifier if aliases is None else aliases.get(identifier, identifier)
+    state = parse_state_id(written)
+    if state is None:
+        return written
+    key = _assignment_comparison_key(state)
+    normalized = candidate_state(
+        state.composition,
+        state.charge,
+        key.kind,
+        label=key.label,
+        scope=key.scope,
+        phase=state.phase,
+        structure=state.structure,
+        lifetime_class=key.lifetime_class,
+        identity_scope=key.identity_scope,
+    )
+    return (
+        physical_state_id(normalized.id)
+        if aliases is None
+        else aliases.get(normalized.id, normalized.id)
+    )
+
+
+def level_representatives(
+    states: Iterable[StateCandidate], bindings: Mapping[str, StateCandidate] | None = None
+) -> dict[str, StateCandidate]:
+    """Choose an existing representative of each fully assigned physical point.
+
+    Only the supplied finite definitions participate. A declared ground wins
+    over another description of that same point; no value-only record or
+    missing electronic/nuclear assignment supplies a new ground role.
+    """
+    bindings = bindings or {}
+    groups: dict[StateKey, list[StateCandidate]] = {}
+    for state in states:
+        if same_fully_assigned_level(state, state):
+            groups.setdefault(_assignment_comparison_key(state), []).append(state)
+    first = {
+        state.id: min(group, key=lambda item: (item.state.kind != "ground", item.id))
+        for group in groups.values()
+        for state in group
+    }
+    physical: dict[StateKey, list[StateCandidate]] = {}
+    bound = {name: bindings.get(state.id, state) for name, state in first.items()}
+    for state in bound.values():
+        physical.setdefault(physical_state_key(state), []).append(state)
+    chosen = {
+        key: min(group, key=lambda item: (item.state.kind != "ground", item.id))
+        for key, group in physical.items()
+    }
+    result = {
+        name: chosen.get(physical_state_key(state), state) for name, state in bindings.items()
+    }
+    result.update((name, chosen[physical_state_key(state)]) for name, state in bound.items())
+    return {name: state for name, state in result.items() if name != state.id}
+
+
+def same_nuclei(
+    left: StateCandidate, right: StateCandidate, *, allow_missing_structure: bool = False
+) -> bool:
+    """Compare represented nuclear composition, phase and molecular structure."""
+    return (
+        left.composition == right.composition
+        and left.phase == right.phase
+        and (
+            physical_state_key(left)[-1] == physical_state_key(right)[-1]
+            or (allow_missing_structure and None in {left.structure, right.structure})
+        )
+    )
+
+
+def internal_state_change(
+    initial: StateCandidate, final: StateCandidate, *, allow_missing_structure: bool = False
+) -> bool:
+    """Match distinct, nonoverlapping internal states at unchanged nuclear identity and charge."""
+    return (
+        same_nuclei(initial, final, allow_missing_structure=allow_missing_structure)
+        and initial.charge == final.charge
+        and initial.state != final.state
+        and "composition" not in {initial.identity_scope, final.identity_scope}
+        and not state_domains_overlap(initial, final)
+    )
 
 
 def state_domains_overlap(first: StateCandidate, second: StateCandidate) -> bool:
     """A known shared constituent makes this an inclusion, not a level change."""
+    if state_domain_contains(first, second) or state_domain_contains(second, first):
+        return True
     left = set(first.members or (physical_state_id(first.id),))
     right = set(second.members or (physical_state_id(second.id),))
-    return bool(left & right)
+    if left & right:
+        return True
+    first_states = (
+        tuple(state for identifier in left if (state := parse_state_id(identifier)) is not None)
+        if first.members
+        else (first,)
+    )
+    second_states = (
+        tuple(state for identifier in right if (state := parse_state_id(identifier)) is not None)
+        if second.members
+        else (second,)
+    )
+    return any(_quantum_domains_overlap(a, b) for a in first_states for b in second_states)
+
+
+def state_domain_contains(broad: StateCandidate, narrow: StateCandidate) -> bool:
+    """Recognize a declared electronic domain without filling missing quantum numbers.
+
+    This comparison consumes represented identity only. It performs no graph
+    discovery and does not infer an electronic term from an unassigned v/J
+    pair. A source-defined group's separate membership proof remains necessary.
+    """
+    if (
+        broad.identity_scope != "state"
+        or narrow.identity_scope != "state"
+        or broad.state.scope != "term"
+        or narrow.state.scope != "level"
+        or broad.composition != narrow.composition
+        or broad.charge != narrow.charge
+        or broad.phase != narrow.phase
+        or broad.structure != narrow.structure
+    ):
+        return False
+    assignment = DiatomicQuantumAssignment.from_label(narrow.state.label)
+    if assignment is None:
+        return False
+    if broad.state.kind == narrow.state.kind == "ground" and not broad.state.label:
+        return True
+    return (
+        broad.state.kind == "electronic"
+        and narrow.state.kind in {"ground", "rovibronic"}
+        and bool(broad.state.label)
+        and broad.state.label == assignment.electronic_term
+    )
+
+
+def _quantum_domains_overlap(first: StateCandidate, second: StateCandidate) -> bool:
+    if same_fully_assigned_level(first, second):
+        return True
+    if (
+        first.composition != second.composition
+        or sum(first.composition.values()) != 2
+        or first.charge != second.charge
+        or first.phase != second.phase
+        or first.identity_scope == "composition"
+        or second.identity_scope == "composition"
+        or first.state.scope not in {"level", "term"}
+        or second.state.scope not in {"level", "term"}
+    ):
+        return False
+    initial = DiatomicQuantumAssignment.from_label(first.state.label)
+    final = DiatomicQuantumAssignment.from_label(second.state.label)
+    if first.state.kind != second.state.kind and not (
+        {first.state.kind, second.state.kind} == {"ground", "rovibronic"}
+        and initial is not None
+        and initial.electronic_term is not None
+        and initial == final
+    ):
+        return False
+    same_assignment = initial is not None and initial == final
+    # An unspecified ground reference includes its explicitly resolved ground
+    # description. This is overlap, not an assignment of its missing v or J.
+    ground_description = first.state.kind == "ground" and (
+        (not first.state.label and final is not None)
+        or (not second.state.label and initial is not None)
+    )
+    if not (same_assignment or ground_description):
+        return False
+    first_key, second_key = physical_state_key(first), physical_state_key(second)
+    return first_key._replace(kind="", label="", scope="") == second_key._replace(
+        kind="", label="", scope=""
+    )
 
 
 def unscoped_opaque_structure(state: StateCandidate) -> bool:
@@ -748,7 +977,7 @@ def saved_structure_alias_matches(
     if (
         first is None
         or second is None
-        or first.key[:-1] != second.key[:-1]
+        or _assignment_comparison_key(first)[:-1] != _assignment_comparison_key(second)[:-1]
         or not (first.structure or "").startswith("smiles:")
         or not (second.structure or "").startswith("smiles:")
     ):
@@ -760,8 +989,12 @@ def saved_structure_alias_matches(
         # when its optional graph engine is absent.
         return allow_unverified
     try:
-        return _canonical_smiles_structure(first.key[0], first.charge, first.structure or "") == (
-            _canonical_smiles_structure(second.key[0], second.charge, second.structure or "")
+        return _canonical_smiles_structure(
+            first.key.composition, first.charge, first.structure or ""
+        ) == (
+            _canonical_smiles_structure(
+                second.key.composition, second.charge, second.structure or ""
+            )
         )
     except ValueError:
         return False
@@ -776,8 +1009,8 @@ def saved_supply_structure_matches(
 ) -> bool:
     """Check the saved feed against every declared structure without inventing an alias."""
     if mapped is None:
-        return nominal.id == supplied.id
-    if nominal.key[:-1] != supplied.key[:-1] or (
+        return nominal.id == supplied.id or same_fully_assigned_level(nominal, supplied)
+    if _assignment_comparison_key(nominal)[:-1] != _assignment_comparison_key(supplied)[:-1] or (
         nominal.structure is not None and not nominal.structure.startswith("smiles:")
     ):
         return False
@@ -797,12 +1030,60 @@ def bind_physical_state(
 ) -> StateCandidate:
     """Bind a proposal to the explicit analysis spelling or canonical graph spelling."""
     identifier = physical_state_id(state.id)
-    representative = representatives.get(identifier)
+    representative = representatives.get(state.id) or representatives.get(identifier)
+    if representative is None and same_fully_assigned_level(state, state):
+        matches = {
+            candidate.id: candidate
+            for candidate in representatives.values()
+            if same_fully_assigned_level(state, candidate)
+        }
+        representative = min(
+            matches.values(), key=lambda item: (item.state.kind != "ground", item.id), default=None
+        )
     if representative is not None:
-        return replace(state, id=representative.id, structure=representative.structure)
+        if (
+            _assignment_comparison_key(state)[:-1]
+            != _assignment_comparison_key(representative)[:-1]
+        ):
+            raise ValueError("state binding changes its non-graph physical identity")
+        return replace(
+            state,
+            id=representative.id,
+            state=representative.state,
+            structure=representative.structure,
+        )
     if identifier == state.id:
         return state
     return replace(state, id=identifier, structure=physical_state_key(state)[-1])
+
+
+def same_nuclear_system(
+    first: StateCandidate, last: StateCandidate, aliases: Mapping[str, str] | None = None
+) -> bool:
+    """Compare nuclear adjacency at the same charge and phase.
+
+    Identical declared structures need no optional graph inference. Distinct
+    representations require verified connectivity; absent graph support leaves
+    this comparison unqualified. Lewis assignments do not define adjacency.
+    """
+    if (first.composition, first.charge, first.phase) != (
+        last.composition,
+        last.charge,
+        last.phase,
+    ):
+        return False
+    if aliases is not None:
+        first = replace(first, structure=physical_state_key(first, aliases)[-1])
+        last = replace(last, structure=physical_state_key(last, aliases)[-1])
+    if first.structure == last.structure:
+        return True  # Same declaration, including stereo; validity is a separate check.
+    initial = nuclear_connectivity(first, keep_nuclides=True)
+    final = nuclear_connectivity(last, keep_nuclides=True)
+    if initial is None or final is None or initial != final:
+        return False
+    return not (
+        has_declared_stereo(first) or has_declared_stereo(last)
+    ) or endpoint_structure_matches(physical_state_key(first), physical_state_key(last))
 
 
 def physical_equation_key(
@@ -812,13 +1093,33 @@ def physical_equation_key(
     third_body, surface, reactants, products = equation
 
     def compare(side: tuple[tuple[str, float], ...]) -> tuple[tuple[str, float], ...]:
-        terms = tuple(
-            Term(physical_state_id(name) if aliases is None else aliases.get(name, name), count)
-            for name, count in side
-        )
+        terms = tuple(Term(state_reference_id(name, aliases), count) for name, count in side)
         return side if terms == side else side_key(terms)
 
     return third_body, surface, compare(reactants), compare(products)
+
+
+def bind_equation_key(equation: EquationKey, aliases: Mapping[str, str]) -> EquationKey:
+    """Rename proven participants to retained IDs without replacing their descriptions."""
+    return (
+        equation[0],
+        equation[1],
+        side_key([Term(aliases.get(name, name), count) for name, count in equation[2]]),
+        side_key([Term(aliases.get(name, name), count) for name, count in equation[3]]),
+    )
+
+
+def bind_reaction_states(
+    reaction: ReactionCandidate, aliases: Mapping[str, str]
+) -> ReactionCandidate:
+    """Apply an established participant correspondence, retaining the declared process."""
+    equation = bind_equation_key(reaction.equation_key, aliases)
+    return replace(
+        reaction,
+        reactants=tuple(Term(*term) for term in equation[2]),
+        products=tuple(Term(*term) for term in equation[3]),
+        transformation=bind_transformation_states(reaction.transformation, aliases),
+    )
 
 
 def physical_reaction_key(
@@ -828,8 +1129,15 @@ def physical_reaction_key(
     return (*reaction.key[:5], *physical_equation_key(reaction.equation_key, aliases)[2:])
 
 
-@lru_cache(maxsize=4096)
 def _charge_partner_graph(
+    composition: tuple[tuple[str, int], ...], charge: int, structure: str
+) -> str:
+    _chem()
+    return _cached_charge_partner_graph(composition, charge, structure)
+
+
+@lru_cache(maxsize=4096)
+def _cached_charge_partner_graph(
     composition: tuple[tuple[str, int], ...], charge: int, structure: str
 ) -> str:
     molecule = _molecule(candidate_state(dict(composition), charge, structure=structure))
@@ -846,27 +1154,31 @@ def endpoint_structure_matches(first: StateKey, second: StateKey) -> bool:
     bonds and stereochemistry without the Lewis charge and radical assignments.
     Same-charge state identity still uses the full graph.
     """
-    left, right = first[-1], second[-1]
+    left, right = first.structure, second.structure
     if left == right:
         return True
     if left is None or right is None:
         # For a single atom the unlabelled graph adds no nuclear information.
-        return first[0] == second[0] and _unlabelled_atom(first if left else second)
-    if first[1] == second[1] or not (left.startswith("smiles:") and right.startswith("smiles:")):
+        return first.composition == second.composition and _unlabelled_atom(
+            first if left else second
+        )
+    if first.charge == second.charge or not (
+        left.startswith("smiles:") and right.startswith("smiles:")
+    ):
         return False
     try:
-        return _charge_partner_graph(first[0], first[1], left) == _charge_partner_graph(
-            second[0], second[1], right
-        )
+        return _charge_partner_graph(
+            first.composition, first.charge, left
+        ) == _charge_partner_graph(second.composition, second.charge, right)
     except ValueError:
         return False
 
 
 def _unlabelled_atom(key: StateKey) -> bool:
-    composition = dict(key[0])
-    if not is_atom(composition) or not (key[-1] or "").startswith("smiles:"):
+    composition = dict(key.composition)
+    if not is_atom(composition) or not (key.structure or "").startswith("smiles:"):
         return False
-    state = candidate_state(composition, key[1], structure=key[-1])
+    state = candidate_state(composition, key.charge, structure=key.structure)
     try:
         return not declares_nuclides(state) and nuclear_connectivity(state) is not None
     except ValueError:
@@ -885,7 +1197,7 @@ def resonant_charge_correspondence(ion: StateCandidate, neutral: StateCandidate)
     isotopes = nuclide_correspondence(ion, neutral)
     if isotopes is not True:
         return isotopes
-    if any(state.state.resolution != "resolved" for state in (ion, neutral)):
+    if any(state.state.scope not in {"level", "term"} for state in (ion, neutral)):
         return None
     if is_atom(ion.composition):
         return True
@@ -895,8 +1207,8 @@ def resonant_charge_correspondence(ion: StateCandidate, neutral: StateCandidate)
     if not (left.startswith("smiles:") and right.startswith("smiles:")):
         return None
     try:
-        return _charge_partner_graph(ion.key[0], ion.charge, left) == (
-            _charge_partner_graph(neutral.key[0], neutral.charge, right)
+        return _charge_partner_graph(ion.key.composition, ion.charge, left) == (
+            _charge_partner_graph(neutral.key.composition, neutral.charge, right)
         )
     except ValueError:
         return None

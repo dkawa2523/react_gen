@@ -549,7 +549,7 @@ def resolved_records(item: Levels, citation: str, maximum_eV: float) -> list[dic
     if reference is None:
         return []
     element, charge = _spectrum(item.symbol)
-    context = _level_context(item, citation, reference)
+    context = _level_context(item, citation, reference) | {"candidate_scope": "nominate"}
     named = [
         (level, f"ASD {level.configuration} | {level.term} | J={level.j}")
         for level in item.levels
@@ -559,7 +559,7 @@ def resolved_records(item: Levels, citation: str, maximum_eV: float) -> list[dic
     return [
         _level_record(
             level,
-            state_id({element: 1}, charge, "electronic", label, resolution="resolved"),
+            state_id({element: 1}, charge, "electronic", label, scope="level"),
             context,
         )
         for level, label in named
@@ -586,9 +586,8 @@ def assigned_records(
             or target.phase != "gas"
             or target.structure is not None
             or sum(target.composition.values()) != 1
-            or target.state.resolution != "resolved"
+            or target.state.scope != "level"
             or target.state.manifold != "electronic"
-            or target.state.kind == "resonant"
             or not target.state.label
         ):
             raise ValueError(f"{written!r}: select an exact resolved gas atomic electronic state")
@@ -723,5 +722,5 @@ def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acqui
     return data
 
 
-INPUT_FIELDS = frozenset(["assign", "citation", "queries", "resolved_below", "species", "symbols"])
+INPUT_FIELDS = frozenset(["assign", "citation", "queries", "resolved_below", "species"])
 FILE_FIELDS = frozenset(["species"])

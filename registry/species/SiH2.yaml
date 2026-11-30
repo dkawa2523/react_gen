@@ -1,28 +1,30 @@
-schema_version: 1
-id: SiH2
-composition:
-  Si: 1
-  H: 2
 charge: 0
-phase: gas
 classes:
 - neutral
 - molecule
+composition:
+  H: 2
+  Si: 1
+id: SiH2
 molecular_identity:
   smiles: '[SiH2]'
   source:
-    provider: RSC
     citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+    provider: RSC
     url: https://doi.org/10.1039/D5CP00558B
-state:
-  kind: ground
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Threshold photoelectron spectroscopy identifies the gas-phase
     neutral singlet.
   members: []
   method: measured
+  molecular_identity:
+    smiles: '[SiH2]'
+    source:
+      citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
+      provider: RSC
+      url: https://doi.org/10.1039/D5CP00558B
   phase: gas
   properties:
     electron_affinity_eV:
@@ -41,11 +43,11 @@ records:
         scope: 0 K detachment to neutral X 1A1. The quoted uncertainty is the ATcT
           network input estimate.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.015
       unit: eV
       value: 1.087
-      evidence_tier: reviewed
     ionization_energy_eV:
       definition: adiabatic
       method: measured
@@ -60,16 +62,17 @@ records:
       source_declaration:
         scope: Neutral X 1A1 to cation X+ 2A1, adiabatic.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.01
       unit: eV
       value: 9.16
-      evidence_tier: reviewed
   provenance:
     citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
     provider: RSC
     source_id: registry:SiH2
     url: https://doi.org/10.1039/D5CP00558B
+  record_id: local-state:07d9375437558f2ee72a
   review_scope:
   - state_existence
   source:
@@ -92,23 +95,27 @@ records:
     status: reviewed
     term: X 1A1
   species: SiH2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X 1A1
-  record_id: local-state:07d9375437558f2ee72a
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: '[SiH2]'
     source:
-      citation: L. H. Coudert et al., Phys. Chem. Chem. Phys. 27, 6628–6639 (2025)
-      provider: RSC
-      url: https://doi.org/10.1039/D5CP00558B
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 13825-90-6*2
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=294
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -144,9 +151,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=294
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 271.98
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -209,18 +216,15 @@ records:
     status: imported
     tier: imported
   species: SiH2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-  molecular_identity:
-    smiles: '[SiH2]'
-    source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 13825-90-6*2
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=294
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

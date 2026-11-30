@@ -3,11 +3,11 @@
 from dataclasses import replace
 
 import pytest
+from quantity_helpers import consistency_claim
 
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.model import CandidateSet, ReactionCandidate, Term
-from reactgen.process import assess_consistency
 
 
 def channel(family: str, **context) -> tuple[ReactionCandidate, CandidateSet]:
@@ -29,7 +29,7 @@ def channel(family: str, **context) -> tuple[ReactionCandidate, CandidateSet]:
 @pytest.mark.parametrize("material", [None, "", " "])
 def test_surface_family_requires_an_explicit_material_reservoir(material: str | None) -> None:
     reaction, states = channel("surface", surface=material)
-    result = assess_consistency(reaction, states)
+    result = consistency_claim(reaction, states)
     assert result.verdict == "fail"
     assert result.basis == ("collision participants",)
 
@@ -37,7 +37,7 @@ def test_surface_family_requires_an_explicit_material_reservoir(material: str | 
 @pytest.mark.parametrize("family", ["electron", "ion", "neutral"])
 def test_a_material_reservoir_cannot_silently_change_a_gas_collision_family(family: str) -> None:
     reaction, states = channel(family, surface="wall")
-    assert assess_consistency(reaction, states).verdict == "fail"
+    assert consistency_claim(reaction, states).verdict == "fail"
 
 
 def test_ion_family_does_not_absorb_an_incident_electron() -> None:
@@ -45,16 +45,16 @@ def test_ion_family_does_not_absorb_an_incident_electron() -> None:
     ion = next(state for state in states.states.values() if state.charge == 1)
     terms = (Term("e"), Term(ion.id))
     reaction = replace(reaction, family="ion", reactants=terms, products=terms)
-    assert assess_consistency(reaction, states).verdict == "fail"
-    assert assess_consistency(replace(reaction, family="electron"), states).verdict == "pass"
+    assert consistency_claim(reaction, states).verdict == "fail"
+    assert consistency_claim(replace(reaction, family="electron"), states).verdict == "pass"
 
 
 @pytest.mark.parametrize("family", ["electron", "ion", "neutral", "surface"])
 def test_an_extra_collider_requires_its_own_process_model(family: str) -> None:
     context = {"surface": "wall"} if family == "surface" else {}
     reaction, states = channel(family, **context)
-    assert assess_consistency(reaction, states).verdict == "pass"
-    result = assess_consistency(replace(reaction, third_body="M"), states)
+    assert consistency_claim(reaction, states).verdict == "pass"
+    result = consistency_claim(replace(reaction, third_body="M"), states)
     assert result.verdict == "unknown"
     assert {item.responsibility for item in result.requirements} == {"external_models"}
 
@@ -64,7 +64,7 @@ def test_extra_collider_does_not_hide_a_defined_process_contradiction() -> None:
     dimer = candidate_state({"Ar": 2}, 0)
     states.states[dimer.id] = dimer
     reaction = replace(reaction, products=(Term(dimer.id),))
-    assert assess_consistency(reaction, states).verdict == "fail"
+    assert consistency_claim(reaction, states).verdict == "fail"
 
 
 def test_explicit_three_body_association_keeps_its_defined_gas_pattern() -> None:
@@ -83,9 +83,9 @@ def test_explicit_three_body_association_keeps_its_defined_gas_pattern() -> None
         0,
         third_body="M",
     )
-    assert assess_consistency(reaction, states).verdict == "pass"
+    assert consistency_claim(reaction, states).verdict == "pass"
     surface = replace(reaction, family="surface", surface="wall")
-    assert assess_consistency(surface, states).verdict == "fail"
+    assert consistency_claim(surface, states).verdict == "fail"
 
 
 @pytest.mark.parametrize(
@@ -106,4 +106,4 @@ def test_molecularity_is_measured_by_particles_in_the_declared_event(
 ) -> None:
     request = RequestedReaction(equation, process)
     states = CandidateSet({state.id: state for state in request.states})
-    assert assess_consistency(request.candidate, states).verdict == verdict
+    assert consistency_claim(request.candidate, states).verdict == verdict

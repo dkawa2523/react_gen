@@ -12,11 +12,17 @@ from time import perf_counter
 from typing import cast
 
 from reactgen import yamlio
+from reactgen.calculation_inputs import Model
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
-from reactgen.electronic_checks import same_nuclear_system
-from reactgen.energy import ground_reference_state
-from reactgen.model import ReactionCandidate
+from reactgen.model import ReactionCandidate, StateCandidate
+from reactgen.stationary_models import (
+    SPIN_SQUARED_TOLERANCE,
+    electronic_term_problem,
+    singlet_pi_scope,
+    zero_point_eV,
+)
+from reactgen.structure import same_nuclear_system
 from reactgen.units import energy_eV
 from reactgen_compute import diatomic_eom, prepare
 from reactgen_compute.archive import (
@@ -25,12 +31,12 @@ from reactgen_compute.archive import (
     calculation_files,
     publish_calculation,
 )
-from reactgen_compute.psi4 import SPIN_SQUARED_TOLERANCE, BackendError, Model, Psi4, StationaryPoint
+from reactgen_compute.errors import CalculationInputError
+from reactgen_compute.psi4 import BackendError, Psi4, StationaryPoint
 from reactgen_compute.states import (
     StateInput,
     load_state_input,
     match_geometry,
-    zero_point_eV,
 )
 
 DEFINITION = "adiabatic_0k_term_gap"
@@ -42,28 +48,19 @@ def _endpoint(value: object, role: str, multiplicity: int) -> StateInput:
         raise ValueError(f"{role} must declare a molecular state and geometry")
     identifier = value.get("state")
     state = parse_state_id(identifier) if isinstance(identifier, str) else None
-    is_ground = role == "ground"
-    if (
-        state is None
-        or state.phase != "gas"
-        or state.charge != 0
-        or sum(state.composition.values()) < 2
-        or state.state.resolution != "resolved"
-        or (
-            state.state.kind != "ground"
-            if is_ground
-            else (
-                state.state.manifold != "electronic"
-                or state.state.kind == "resonant"
-                or not state.state.label
-            )
-        )
-    ):
-        raise ValueError(f"{role} must identify a resolved neutral gas molecular state")
+    if issue := electronic_term_problem(state, ground=role == "ground"):
+        raise ValueError(f"{role}: {issue[1]}")
+    state = cast(StateCandidate, state)
+    if role == "lowest_singlet_pi" and not singlet_pi_scope(state):
+        raise ValueError("the singlet Pi calculation requires a heteronuclear diatomic")
+    _require_multiplicity(value.get("multiplicity"), role, multiplicity)
     item = load_state_input(state, {key: val for key, val in value.items() if key != "state"})
-    if item.geometry.multiplicity != multiplicity:
-        raise ValueError(f"{role} requires multiplicity {multiplicity}")
     return item
+
+
+def _require_multiplicity(value: object, role: str, expected: int) -> None:
+    if type(value) is not int or value != expected:
+        raise ValueError(f"{role} requires multiplicity {expected}")
 
 
 def _same_nuclei(ground: StateInput, excited: StateInput) -> None:
@@ -91,13 +88,16 @@ def _minimum(
         computed = backend.minimum(item.geometry, log)
         details.update(asdict(computed))
         stage = "state_identity"
-        match_geometry(item.state, item.geometry, computed.geometry_bohr, units="bohr")
+        try:
+            match_geometry(item.state, item.geometry, computed.geometry_bohr, units="bohr")
+        except ValueError as error:
+            raise BackendError(str(error)) from error
         stage = "reference_spin"
         computed.require_reference_spin(item.geometry.multiplicity)
         if not log.is_file():
             raise BackendError("the optimized endpoint log is absent")
         point = computed
-    except (BackendError, ValueError) as error:
+    except BackendError as error:
         details.update(status="unavailable", reason=str(error), failure_stage=stage)
     else:
         details.update(status="computed", zpe_eV=zero_point_eV(computed.frequencies_cm))
@@ -124,7 +124,7 @@ def _gap(ground: StationaryPoint | None, triplet: StationaryPoint | None) -> dic
     return {**components, "status": "computed", "excitation_energy_eV": electronic + zpe}
 
 
-def _bond_step(value: object, model: Model, ground: StateInput, upper: StateInput) -> float:
+def _radial_step(value: object, model: Model) -> float:
     if model.method != "eom-ccsd":
         raise ValueError("lowest_singlet_pi requires model.method eom-ccsd")
     if (
@@ -134,7 +134,11 @@ def _bond_step(value: object, model: Model, ground: StateInput, upper: StateInpu
         or value <= 0
     ):
         raise ValueError("lowest_singlet_pi requires a positive finite bond_step_angstrom")
-    step = float(value)
+    return float(value)
+
+
+def _bond_step(value: object, model: Model, ground: StateInput, upper: StateInput) -> float:
+    step = _radial_step(value, model)
     for item in (ground, upper):
         center = diatomic_eom.bond_length(item)
         if center <= step or center - step / 2 >= center or center + step / 2 <= center:
@@ -151,7 +155,7 @@ def _radial_minimum(
         computed, fit = diatomic_eom.minimum(
             backend, item, out, role, step, excited=role == "lowest_singlet_pi"
         )
-    except (BackendError, ValueError) as error:
+    except BackendError as error:
         point = None
         details.update(status="unavailable", reason=str(error))
     else:
@@ -169,8 +173,7 @@ def _radial_minimum(
     return point, details
 
 
-def run_job(job: Path, out: Path, *, threads: int, memory: str) -> int:
-    raw = job.read_bytes()
+def _job_inputs(raw: bytes) -> tuple[Model, StateInput, StateInput, str, float | None]:
     document = yamlio.mapping(
         yamlio.load(raw),
         "electronic job",
@@ -189,6 +192,15 @@ def run_job(job: Path, out: Path, *, threads: int, memory: str) -> int:
         step = _bond_step(document.get("bond_step_angstrom"), model, ground, upper)
     elif "bond_step_angstrom" in document:
         raise ValueError("bond_step_angstrom applies only to lowest_singlet_pi")
+    return model, ground, upper, role, step
+
+
+def run_job(job: Path, out: Path, *, threads: int, memory: str) -> int:
+    raw = job.read_bytes()
+    try:
+        model, ground, upper, role, step = _job_inputs(raw)
+    except ValueError as error:
+        raise CalculationInputError(str(error)) from error
     backend = Psi4(model, threads=threads, memory=memory)
     input_reference = archive_input(out, raw)
     logs = out / "logs"
@@ -319,9 +331,29 @@ def outcomes(
     ):
         status = "identity_unresolved"
     return tuple(
-        DataAttempt(request, status, reason, "compute.electronic", output=output)
+        DataAttempt(
+            request,
+            status,
+            reason,
+            "compute.electronic",
+            output=output,
+            records=(0,) if status == "produced" else (),
+        )
         for request, output in zip(requests, outputs, strict=True)
     )
+
+
+def _electronic_targets(request: DataRequest) -> tuple[StateCandidate, StateCandidate]:
+    upper, ground = parse_state_id(request.target), parse_state_id(request.related_state or "")
+    for state, is_ground in ((upper, False), (ground, True)):
+        if issue := electronic_term_problem(state, ground=is_ground):
+            raise prepare.RequestUnavailable(issue[1], issue[0])
+    upper, ground = cast(StateCandidate, upper), cast(StateCandidate, ground)
+    if not same_nuclear_system(ground, upper):
+        raise prepare.RequestUnavailable(
+            "electronic term and reference identify different particles", "identity_unresolved"
+        )
+    return ground, upper
 
 
 def _electronic_job(request: DataRequest, inputs: dict) -> dict:
@@ -331,18 +363,7 @@ def _electronic_job(request: DataRequest, inputs: dict) -> dict:
         or (request.conditions and request.conditions != {"gas_temperature_K": 0})
     ):
         raise prepare.RequestUnavailable("this electronic model supplies an adiabatic 0 K term gap")
-    upper, ground = parse_state_id(request.target), parse_state_id(request.related_state or "")
-    if upper is None or ground is None or ground.state.kind != "ground":
-        raise prepare.RequestUnavailable(
-            "identify the electronic term and ground reference", "identity_unresolved"
-        )
-    if (
-        upper.charge != ground.charge
-        or ground_reference_state(upper, {ground.id: ground}, upper.charge) is None
-    ):
-        raise prepare.RequestUnavailable(
-            "electronic term and reference identify different particles", "identity_unresolved"
-        )
+    ground, upper = _electronic_targets(request)
     role = inputs.get("state_model")
     if role is None:
         raise prepare.RequestUnavailable(
@@ -350,8 +371,24 @@ def _electronic_job(request: DataRequest, inputs: dict) -> dict:
         )
     if role not in {"lowest_triplet", "lowest_singlet_pi"}:
         raise ValueError("state_model must be lowest_triplet or lowest_singlet_pi")
+    if role == "lowest_singlet_pi" and not singlet_pi_scope(upper):
+        raise prepare.RequestUnavailable(
+            "the singlet Pi calculation requires a heteronuclear diatomic"
+        )
     prepare.require_model(inputs)
+    if role == "lowest_singlet_pi":
+        if "bond_step_angstrom" not in inputs:
+            raise prepare.RequestUnavailable(
+                "specify bond_step_angstrom for the radial EOM model", "needs_input"
+            )
+        _radial_step(inputs["bond_step_angstrom"], Model.from_document(inputs["model"]))
+    elif "bond_step_angstrom" in inputs:
+        raise ValueError("bond_step_angstrom applies only to lowest_singlet_pi")
     geometries = prepare.state_inputs(inputs.get("states"), {ground.id, upper.id})
+    _require_multiplicity(geometries[ground.id].get("multiplicity"), "ground", 1)
+    _require_multiplicity(
+        geometries[upper.id].get("multiplicity"), role, 3 if role == "lowest_triplet" else 1
+    )
     job = {
         "model": inputs["model"],
         "ground": {"state": ground.id, **geometries[ground.id]},
@@ -359,10 +396,6 @@ def _electronic_job(request: DataRequest, inputs: dict) -> dict:
     }
     if "bond_step_angstrom" in inputs:
         job["bond_step_angstrom"] = inputs["bond_step_angstrom"]
-    elif role == "lowest_singlet_pi":
-        raise prepare.RequestUnavailable(
-            "specify bond_step_angstrom for the radial EOM model", "needs_input"
-        )
     return job
 
 

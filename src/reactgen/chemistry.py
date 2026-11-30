@@ -8,7 +8,7 @@ and know nothing about Registry records, thermochemistry or kinetics.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from itertools import product
 from urllib.parse import quote, unquote
 
@@ -16,13 +16,11 @@ from reactgen import naming
 from reactgen.model import (
     ELECTRON,
     CandidateState,
+    DiatomicQuantumAssignment,
     EquationKey,
-    ReactionCandidate,
     StateCandidate,
     Term,
-    canonical_family,
-    canonical_process,
-    reaction_id,
+    canonical_state_kind,
     side_key,
     validate_stoichiometric_terms,
 )
@@ -135,20 +133,32 @@ def state_id(
     kind: str = "ground",
     label: str = "",
     *,
-    resolution: str | None = None,
+    scope: str | None = None,
+    lifetime_class: str = "unspecified",
+    identity_scope: str = "state",
     phase: str = "gas",
     structure: str | None = None,
 ) -> str:
     if not composition and charge == -1:
         return ELECTRON
-    state_name = label or kind
-    default_kind, default_resolution, default_label = _state_defaults(state_name)
+    kind = canonical_state_kind(kind, label)
+    state_name = label or (
+        {"metastable": "metastable", "resonant_radiative": "resonant"}.get(lifetime_class, kind)
+    )
+    default_kind, default_scope, default_label, default_lifetime = _state_defaults(
+        state_name, composition
+    )
+    scope = scope or _state_defaults(kind, composition)[1]
+    CandidateState(kind, scope, label, lifetime_class)
     identity = ""
     if kind != default_kind:
         identity += f";kind={quote(kind, safe='')}"
-    resolution = resolution or _state_defaults(kind)[1]
-    if resolution != default_resolution:
-        identity += f";resolution={quote(resolution, safe='')}"
+    if scope != default_scope:
+        identity += f";scope={quote(scope, safe='')}"
+    if lifetime_class != default_lifetime:
+        identity += f";lifetime_class={quote(lifetime_class, safe='')}"
+    if identity_scope != "state":
+        identity += f";identity_scope={quote(identity_scope, safe='')}"
     if label != default_label:
         identity += f";label={quote(label, safe='')}"
     if phase != "gas":
@@ -164,7 +174,9 @@ def candidate_state(
     kind: str = "ground",
     *,
     label: str = "",
-    resolution: str | None = None,
+    scope: str | None = None,
+    lifetime_class: str = "unspecified",
+    identity_scope: str = "state",
     classes: frozenset[str] = frozenset(),
     origin: str = "mechanical",
     depth: int = 0,
@@ -172,26 +184,30 @@ def candidate_state(
     phase: str = "gas",
     structure: str | None = None,
 ) -> StateCandidate:
-    resolution = resolution or _state_defaults(kind)[1]
+    kind = canonical_state_kind(kind, label)
+    scope = scope or _state_defaults(label or kind, composition)[1]
     return StateCandidate(
         id=state_id(
             composition,
             charge,
             kind,
             label,
-            resolution=resolution,
+            scope=scope,
+            lifetime_class=lifetime_class,
+            identity_scope=identity_scope,
             phase=phase,
             structure=structure,
         ),
         composition=dict(composition),
         charge=charge,
-        state=CandidateState(kind, resolution, label),
+        state=CandidateState(kind, scope, label, lifetime_class),
         classes=classes,
         origin=origin,
         depth=depth,
         introduced_by=introduced_by,
         phase=phase,
         structure=structure,
+        identity_scope=identity_scope,
     )
 
 
@@ -206,33 +222,38 @@ def parse_state_id(written: str) -> StateCandidate | None:
         return None
     if not separator:
         if parsed.state:
+            label = naming.normalize_state(parsed.state) or ""
+            kind, scope, _, lifetime_class = _state_defaults(label, parsed.composition)
             return candidate_state(
                 parsed.composition,
                 parsed.charge,
-                "resolved",
-                label=naming.normalize_state(parsed.state) or "",
-                resolution="resolved",
+                kind,
+                label=label,
+                scope=scope,
+                lifetime_class=lifetime_class,
             )
         if parsed.excited:
             return candidate_state(parsed.composition, parsed.charge, "electronic")
-        return candidate_state(parsed.composition, parsed.charge, "ground", resolution="resolved")
+        return candidate_state(parsed.composition, parsed.charge, "ground")
     identity = _parse_identity_suffix(state_text)
     if identity is None:
         return None
     state_text, tags = identity
-    kind, resolution, label = _state_defaults(state_text)
-    resolution = tags.get("resolution", resolution)
-    if resolution not in {"resolved", "lumped"}:
+    kind, scope, label, lifetime_class = _state_defaults(state_text, parsed.composition)
+    try:
+        return candidate_state(
+            parsed.composition,
+            parsed.charge,
+            tags.get("kind", kind),
+            label=tags.get("label", label),
+            scope=tags.get("scope", scope),
+            lifetime_class=tags.get("lifetime_class", lifetime_class),
+            identity_scope=tags.get("identity_scope", "state"),
+            phase=tags.get("phase", "gas"),
+            structure=tags.get("structure"),
+        )
+    except ValueError:
         return None
-    return candidate_state(
-        parsed.composition,
-        parsed.charge,
-        tags.get("kind", kind),
-        label=tags.get("label", label),
-        resolution=resolution,
-        phase=tags.get("phase", "gas"),
-        structure=tags.get("structure"),
-    )
 
 
 def declared_state_target(
@@ -262,13 +283,17 @@ def declared_state_target(
         candidate.charge,
         candidate.state.kind,
         label=candidate.state.label,
-        resolution=candidate.state.resolution,
+        scope=candidate.state.scope,
+        lifetime_class=candidate.state.lifetime_class,
+        identity_scope=candidate.identity_scope,
         phase=phase,
         structure=structure,
     )
 
 
 def _validate_target_declaration(candidate: StateCandidate, declaration: dict) -> None:
+    if declaration.get("identity_scope", candidate.identity_scope) != candidate.identity_scope:
+        raise ValueError("state declaration identity scope contradicts its physical target")
     composition = declaration.get("composition")
     if composition is not None and (
         not isinstance(composition, dict)
@@ -282,18 +307,30 @@ def _validate_target_declaration(candidate: StateCandidate, declaration: dict) -
     state = declaration.get("state")
     if state is not None and (
         not isinstance(state, dict)
-        or set(state) - {"kind", "resolution", "label"}
+        or set(state) - {"kind", "scope", "label", "lifetime_class"}
         or any(getattr(candidate.state, name, None) != value for name, value in state.items())
     ):
         raise ValueError("state declaration contradicts its physical target")
 
 
-def _state_defaults(name: str) -> tuple[str, str, str]:
+def _state_defaults(name: str, composition: Composition) -> tuple[str, str, str, str]:
+    ordinary_scope = "level" if is_atom(composition) else "term"
     if name == "ground":
-        return "ground", "resolved", ""
-    if name in {"vibrational", "electronic", "metastable", "resonant"}:
-        return name, "lumped", ""
-    return "resolved", "resolved", name
+        return "ground", ordinary_scope, "", "unspecified"
+    if name in {"vibrational", "electronic", "rotational", "rovibronic", "unspecified"}:
+        return name, "hypothesis", "", "unspecified"
+    if name in {"metastable", "resonant"}:
+        return (
+            "electronic",
+            "hypothesis",
+            "",
+            ("metastable" if name == "metastable" else "resonant_radiative"),
+        )
+    if DiatomicQuantumAssignment.from_label(name) is not None:
+        return "rovibronic", "level", name, "unspecified"
+    if re.fullmatch(r"v(?:\d+(?:=\d+)?|=\d+)", name):
+        return "vibrational", "level", name, "unspecified"
+    return "electronic", ordinary_scope, name, "unspecified"
 
 
 def _parse_identity_suffix(text: str) -> tuple[str, dict[str, str]] | None:
@@ -305,7 +342,16 @@ def _parse_identity_suffix(text: str) -> tuple[str, dict[str, str]] | None:
         if (
             not equals
             or (not value and key != "label")
-            or key not in {"kind", "resolution", "label", "phase", "structure"}
+            or key
+            not in {
+                "kind",
+                "scope",
+                "label",
+                "lifetime_class",
+                "identity_scope",
+                "phase",
+                "structure",
+            }
             or key in values
         ):
             return None
@@ -318,11 +364,8 @@ def electron_state() -> StateCandidate:
         id=ELECTRON,
         composition={},
         charge=-1,
-        state=CandidateState("electron", "resolved", "electron"),
+        state=CandidateState("electron", "level", "electron"),
         classes=frozenset({"electron"}),
-        origin="mechanical",
-        depth=0,
-        introduced_by=("input",),
     )
 
 
@@ -398,87 +441,44 @@ def composition_partitions(
 ) -> Iterator[tuple[Composition, ...]]:
     """Lazy unordered partitions into nonempty inventories, not bond cleavage.
 
-    Each element count is distributed directly, so identical atoms do not
-    create factorially many duplicate atom-labelled partitions.
+    Each nonempty inventory is chosen in canonical order. Identical atoms do
+    not create labelled permutations, and the recursion never constructs all
+    fragment-order permutations before removing duplicates.
     """
-    if fragments not in {2, 3}:
-        raise ValueError("the candidate grammar supports two or three fragments")
+    if type(fragments) is not int or fragments < 2:
+        raise ValueError("a fragmentation needs at least two integer fragments")
     if sum(composition.values()) < fragments:
         return
-    elements = sorted(composition)
-    buckets: list[Composition] = [{} for _ in range(fragments)]
 
-    def distribute(index: int) -> Iterator[tuple[Composition, ...]]:
-        if index == len(elements):
-            keys = [tuple(sorted(bucket.items())) for bucket in buckets]
-            if all(keys) and keys == sorted(keys):
-                yield tuple(dict(bucket) for bucket in buckets)
+    def distribute(
+        remaining: Composition, count: int, previous: tuple[tuple[str, int], ...] = ()
+    ) -> Iterator[tuple[Composition, ...]]:
+        if count == 1:
+            if (key := tuple(sorted(remaining.items()))) >= previous:
+                yield (dict(remaining),)
             return
-        element = elements[index]
-        for allocation in _allocations(composition[element], fragments):
-            for bucket, count in zip(buckets, allocation, strict=False):
-                if count:
-                    bucket[element] = count
-                else:
-                    bucket.pop(element, None)
-            yield from distribute(index + 1)
+        elements = sorted(remaining)
+        largest = sum(remaining.values()) - count + 1
+        for allocation in product(*(range(remaining[element] + 1) for element in elements)):
+            if not 0 < sum(allocation) <= largest:
+                continue
+            chosen = {
+                element: number
+                for element, number in zip(elements, allocation, strict=True)
+                if number
+            }
+            key = tuple(chosen.items())
+            if key < previous:
+                continue
+            rest = {
+                element: number - chosen.get(element, 0)
+                for element, number in remaining.items()
+                if number > chosen.get(element, 0)
+            }
+            for following in distribute(rest, count - 1, key):
+                yield (chosen, *following)
 
-    yield from distribute(0)
-
-
-def _allocations(count: int, buckets: int) -> Iterator[tuple[int, ...]]:
-    if buckets == 1:
-        yield (count,)
-    else:
-        for first in range(count + 1):
-            for rest in _allocations(count - first, buckets - 1):
-                yield (first, *rest)
-
-
-def reaction_declaration_matches(
-    declaration: dict[str, str | None],
-    target: ReactionCandidate,
-    *,
-    comparison: Callable[[EquationKey], EquationKey] | None = None,
-) -> bool:
-    """Compare explicit target assertions; never interpret a source's free-text declaration.
-
-    Missing fields make no assertion. An enclosing channel supplies the context,
-    while every explicitly stated equation, process or physical condition must agree.
-    This only identifies the quantity's target; it does not approve the reaction.
-    """
-    if "reaction_id" in declaration and declaration["reaction_id"] != reaction_id(target.key):
-        return False
-    if written := declaration.get("reaction"):
-        parsed = parse_equation(written)
-        if parsed is None:
-            return False
-        parsed_equation = parsed[0]
-        equation = (parsed_equation[0], target.surface, parsed_equation[2], parsed_equation[3])
-        if equation != target.equation_key and (
-            comparison is None or comparison(equation) != comparison(target.equation_key)
-        ):
-            return False
-    if (family := declaration.get("family")) and canonical_family(family) != target.family:
-        return False
-    if (process := declaration.get("type")) and canonical_process(
-        process,
-        family=declaration.get("family") or "",
-        third_body=target.third_body,
-        surface=target.surface,
-    ) != target.process:
-        return False
-    if "stabilization" in declaration:
-        stabilization = declaration["stabilization"]
-        stabilization = stabilization or (
-            "unspecified" if target.process in {"attachment", "recombination"} else None
-        )
-        if stabilization != target.stabilization:
-            return False
-    return all(
-        name not in declaration or declaration[name] == getattr(target, name)
-        for name in ("third_body", "surface")
-    )
+    yield from distribute(composition, fragments)
 
 
 def electron_partition_process(
@@ -494,6 +494,46 @@ def electron_partition_process(
     if outgoing == 2:
         return "dissociative_detachment" if parent_charge < 0 else "dissociative_ionization"
     return "ion_pair_formation" if parent_charge == 0 and any(fragment_charges) else "dissociation"
+
+
+def single_charge_partition(
+    parent_charge: int, fragment_charges: Iterable[tuple[int, float]]
+) -> bool:
+    """Whether a split belongs to the implemented single-electron/pair models.
+
+    Charge conservation alone permits simultaneous ionization and pair creation,
+    multiple ion pairs, or a doubly charged exit distributed across monocations.
+    These require additional physical models. A single positive/negative pair
+    may also be the neutral-net-charge exit of capture or detachment; its
+    classification still depends on the parent and the free-electron balance.
+    This is a model boundary, not a statement that other exits cannot occur.
+    """
+    charges = tuple(fragment_charges)
+    if abs(parent_charge) > 1 or any(
+        type(charge) is not int or abs(charge) > 1 or not float(count).is_integer() or count < 1
+        for charge, count in charges
+    ):
+        return False
+    positive = sum(charge * count for charge, count in charges if charge > 0)
+    negative = -sum(charge * count for charge, count in charges if charge < 0)
+    return positive <= 1 and negative <= 1
+
+
+def single_charge_assignments(fragments: int, parent_charge: int) -> Iterator[tuple[int, ...]]:
+    """Enumerate the supported charge partitions without an exponential product."""
+    if abs(parent_charge) > 1:
+        return
+    yield (0,) * fragments
+    for sign in (1, -1):
+        for position in range(fragments):
+            yield tuple(sign if index == position else 0 for index in range(fragments))
+    for positive in range(fragments):
+        for negative in range(fragments):
+            if positive != negative:
+                yield tuple(
+                    1 if index == positive else (-1 if index == negative else 0)
+                    for index in range(fragments)
+                )
 
 
 def reaction_family(equation: EquationKey) -> str:

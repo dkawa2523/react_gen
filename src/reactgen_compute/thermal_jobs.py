@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 
 from reactgen import yamlio
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult, PreparedJob
 from reactgen.model import ReactionCandidate
+from reactgen.scientific_assets import sha256_file
 from reactgen.structure import physical_state_id
 from reactgen_compute import operations, prepare, thermal
-from reactgen_compute.archive import collect_results, sha256_file
+from reactgen_compute.archive import collect_results
 
 _GEOMETRY_FIELDS = {
     "atoms",
@@ -143,18 +145,21 @@ def _thermal_endpoint_inputs(scientific: dict, inputs: dict) -> dict:
 
 
 def execute_job(job: PreparedJob, out: Path) -> DataResult:
-    results: list[DataResult] = []
+    results: list[tuple[DataResult, tuple[DataAttempt, ...]]] = []
     attempts: list[DataAttempt] = []
     parent = job.payload.get("endpoint_report")
+    parent_digest = job.payload.get("parent_sha256")
     endpoints_report = {}
     if parent is None:
         endpoint = operations.run(
             "endpoints", job.payload["endpoint_job"], out / "endpoints", job.resources
         )
-        results.append(endpoint)
-        parent = endpoint.artifacts.get("endpoint_report")
+        results.append((endpoint, ()))
+        parent = endpoint.artifacts.get("report")
         if parent is not None:
-            endpoints_report = yamlio.load(Path(parent).read_bytes())
+            raw = Path(parent).read_bytes()
+            endpoints_report = yamlio.load(raw)
+            parent_digest = sha256(raw).hexdigest()
     for index, scientific in enumerate(job.payload["thermal_jobs"]):
         coverage = [
             (request, output)
@@ -189,7 +194,10 @@ def execute_job(job: PreparedJob, out: Path) -> DataResult:
                 }.values()
             )
             continue
-        actual = scientific | {"endpoint_report": str(Path(parent).resolve())}
+        actual = scientific | {
+            "endpoint_report": str(Path(parent).resolve()),
+            "endpoint_report_sha256": parent_digest,
+        }
         low_outputs = tuple(output.split(":", 2)[2] for _, output in coverage)
         result = operations.run(
             "thermal",
@@ -198,9 +206,14 @@ def execute_job(job: PreparedJob, out: Path) -> DataResult:
             requests=tuple(request for request, _ in coverage),
             outputs=low_outputs,
         )
-        results.append(result)
-        attempts.extend(
-            replace(item, output=f"thermal:{index}:{item.output}") for item in result.attempts
+        results.append(
+            (
+                result,
+                tuple(
+                    replace(item, output=f"thermal:{index}:{item.output}")
+                    for item in result.attempts
+                ),
+            )
         )
     return collect_results(out, results, tuple(attempts))
 

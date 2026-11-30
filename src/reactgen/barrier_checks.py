@@ -1,74 +1,46 @@
-"""Mapped stationary-path arithmetic and checks against preserved IRC originals."""
+"""Accept mapped stationary-path quantities against preserved IRC originals."""
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import asdict
 from math import fsum, isclose
 from typing import cast
 
+from reactgen.calculation_inputs import model_matches
 from reactgen.calculation_originals import (
-    SPIN_SQUARED_TOLERANCE,
     endpoint_inventory_matches,
     finite_number,
+    has_asset,
     numerically_equal,
     original_report,
     reference_spin_matches,
-    zero_point_eV,
 )
-from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_state_id
 from reactgen.geometry import accepted_irc_branch, irc_departure, mapped_fragments_match
-from reactgen.model import EquationKey, StateCandidate, Term
+from reactgen.mapped_path import (
+    BARRIER_SETTINGS,
+    barrier_energies,
+    mapped_target,
+    spin_coupling_supported,
+)
+from reactgen.model import EquationKey, StateCandidate
 from reactgen.records import (
     ReactionObservable,
     ReactionRecord,
 )
+from reactgen.stationary_models import SPIN_SQUARED_TOLERANCE, StationaryEnergy
 from reactgen.structure import physical_equation_key
 from reactgen.thermo import molecular_motion
-from reactgen.units import energy_eV
-
-BARRIER_SETTINGS = {
-    "minimum_imaginary_magnitude_cm-1": 20.0,
-    "spin_squared_tolerance": SPIN_SQUARED_TOLERANCE,
-    "maximum_irc_start_geometry_displacement_bohr": 1e-6,
-    "maximum_irc_start_energy_difference_hartree": 1e-6,
-    "minimum_irc_first_displacement_bohr_sqrt_amu": 1e-6,
-    "maximum_fragment_rmsd_angstrom": 0.10,
-    "maximum_aligned_atom_displacement_angstrom": 0.20,
-    "minimum_interfragment_covalent_radii_sum_factor": 1.20,
-}
-
-
-def mapped_equation(sides: dict, *, reverse: bool = False) -> str:
-    """Material equation of the mapped fragments, independent of channel labels."""
-    order = ("products", "reactants") if reverse else ("reactants", "products")
-    return " -> ".join(
-        " + ".join(
-            str(Term(state, count))
-            for state, count in sorted(Counter(state for state, _ in sides[name]).items())
-        )
-        for name in order
-    )
-
-
-def mapped_target(job: dict, sides: dict) -> RequestedReaction | None:
-    """Bind explicit channel context to the input direction; infer no reverse process."""
-    process, stabilization = job.get("process"), job.get("stabilization")
-    if process is None:
-        if stabilization is not None:
-            raise ValueError("mapped path stabilization requires an explicit process")
-        return None
-    if not isinstance(process, str) or (
-        stabilization is not None and not isinstance(stabilization, str)
-    ):
-        raise ValueError("mapped path process and stabilization must be names")
-    return RequestedReaction(mapped_equation(sides), process, stabilization)
 
 
 def checked_barrier_quantities(
-    record: ReactionRecord, reports: Mapping[str, dict], assets: set[str]
+    record: ReactionRecord,
+    reports: Mapping[str, dict],
+    assets: set[str],
+    *,
+    state_aliases: Mapping[str, str] | None = None,
 ) -> frozenset[str]:
     report = original_report(record, reports, assets)
     declaration = cast(dict, record.source_declaration)
@@ -80,17 +52,30 @@ def checked_barrier_quantities(
         or not all(digest in assets for digest in manifest.values())
     ):
         return frozenset()
-    job = reports.get(manifest.get("raw/job.yaml", ""), {})
+    original = report.get("input")
+    if not has_asset(original, assets) or declaration.get("input") != original:
+        return frozenset()
+    job = reports.get(cast(dict, original)["sha256"], {})
     expected = {
         key: report.get(key)
-        for key in ("model", "reaction", "charge", "multiplicity", "raw_sha256", "scope", "engine")
+        for key in (
+            "model",
+            "input",
+            "reaction",
+            "charge",
+            "multiplicity",
+            "raw_sha256",
+            "scope",
+            "engine",
+            "irc_originals",
+        )
     }
     if "target" in report:
         expected["target"] = report["target"]
     if (
         declaration.get("calculation") != expected
-        or report.get("path_id") != f"psi4-path:{manifest.get('raw/job.yaml')}"
-        or job.get("model") != report.get("model")
+        or report.get("path_id") != f"psi4-path:{cast(dict, original)['sha256']}"
+        or not model_matches(job.get("model"), report.get("model"))
     ):
         return frozenset()
     try:
@@ -99,7 +84,21 @@ def checked_barrier_quantities(
             return frozenset()
     except ValueError:
         return frozenset()
-    values = barrier_values(sides, points, saddle)
+    values = barrier_energies(
+        (
+            StationaryEnergy(
+                points[state]["energy_hartree"], tuple(points[state]["frequencies_cm"])
+            )
+            for state, _ in sides["reactants"]
+        ),
+        (
+            StationaryEnergy(
+                points[state]["energy_hartree"], tuple(points[state]["frequencies_cm"])
+            )
+            for state, _ in sides["products"]
+        ),
+        StationaryEnergy(saddle["energy_hartree"], tuple(saddle["frequencies_cm"])),
+    )
     if not numerically_equal(report.get("energies"), values):
         return frozenset()
     return frozenset(
@@ -108,12 +107,21 @@ def checked_barrier_quantities(
             ("electronic_barrier_eV", "electronic_eV"),
             ("zero_point_corrected_barrier_eV", "electronic_plus_harmonic_zpe_eV"),
         )
-        if _barrier_property_matches(record, report, sides, values, quantity, native)
+        if _barrier_property_matches(
+            record, report, sides, values, quantity, native, state_aliases=state_aliases
+        )
     )
 
 
 def _barrier_property_matches(
-    record: ReactionRecord, report: dict, sides: dict, values: dict, quantity: str, native: str
+    record: ReactionRecord,
+    report: dict,
+    sides: dict,
+    values: dict,
+    quantity: str,
+    native: str,
+    *,
+    state_aliases: Mapping[str, str] | None = None,
 ) -> bool:
     prop = record.energy_properties.get(quantity)
     if (
@@ -150,7 +158,11 @@ def _barrier_property_matches(
         ),
     )
     return (
-        physical_equation_key(equation) == physical_equation_key(record.equation_key)
+        (
+            equation == record.equation_key
+            or physical_equation_key(equation, state_aliases)
+            == physical_equation_key(record.equation_key, state_aliases)
+        )
         and finite_number(prop.value)
         and isclose(prop.value, values[f"{direction}_barrier"][native], rel_tol=0, abs_tol=1e-9)
     )
@@ -326,19 +338,6 @@ def _mapped_fragment(
     return parsed.id, indices
 
 
-def spin_coupling_supported(multiplicities: Iterable[int], total_multiplicity: object) -> bool:
-    """Angular momentum triangle rule in integer units of 2S."""
-    coupled = {0}
-    for multiplicity in multiplicities:
-        if type(multiplicity) is not int or multiplicity < 1:
-            return False
-        spin = multiplicity - 1
-        coupled = {
-            value for prior in coupled for value in range(abs(prior - spin), prior + spin + 1, 2)
-        }
-    return type(total_multiplicity) is int and total_multiplicity - 1 in coupled
-
-
 def _checked_barrier_paths(
     report: dict,
     reports: Mapping[str, dict],
@@ -365,8 +364,14 @@ def _checked_barrier_paths(
     ):
         return False
     assignments, departures = {}, []
+    originals = report.get("irc_originals")
+    if not isinstance(originals, dict) or set(originals) != {"forward", "backward"}:
+        return False
     for direction in ("forward", "backward"):
-        original = reports.get(manifest.get(f"raw/irc-{direction}/optking.json", ""), {})
+        reference = originals[direction]
+        if not has_asset(reference, set(manifest.values())):
+            return False
+        original = reports.get(reference["sha256"], {})
         if original.get("success") is not True:
             return False
         branch = accepted_irc_branch(original, len(radii))
@@ -397,29 +402,3 @@ def _checked_barrier_paths(
         and set(assignments.values()) == {"reactants", "products"}
         and report.get("irc_assignment") == assignments
     )
-
-
-def barrier_values(sides: dict, points: dict, saddle: dict) -> dict[str, dict[str, float]]:
-    groups = [[points[state] for state, _ in sides[name]] for name in ("reactants", "products")]
-    groups.append([saddle])
-    reactants, products, transition = [
-        fsum(point["energy_hartree"] for point in group) for group in groups
-    ]
-    rz, pz, tz = [
-        zero_point_eV(mode for point in group for mode in point["frequencies_cm"] if mode > 0)
-        for group in groups
-    ]
-    values = {}
-    for name, native, zpe in (
-        ("forward_barrier", transition - reactants, tz - rz),
-        ("reverse_barrier", transition - products, tz - pz),
-        ("reaction_energy", products - reactants, pz - rz),
-    ):
-        electronic = energy_eV(native, "Hartree")
-        if electronic is None:
-            raise ValueError("barrier difference is outside the numerical range")
-        values[name] = {
-            "electronic_eV": electronic,
-            "electronic_plus_harmonic_zpe_eV": electronic + zpe,
-        }
-    return values

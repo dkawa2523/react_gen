@@ -1,77 +1,234 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: Ar_4s
 channels:
-- id: e_Ar4s_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: Ar_4s
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-- id: e_Ar4s_stepwise_ionization
-  type: ionization
+  id: e_Ar4s_elastic
   products:
-  - species: e
-    n: 2
-  - species: Ar+
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: Ar_4s
   status: literature_supported
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_Ar4s_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: Ar_4s
+    status: literature_supported
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar_4s
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 4.16
+      status: literature_supported
+      tier: curated
+      unit: eV
+      value: 4.16
+  id: e_Ar4s_stepwise_ionization
   notes:
   - Stepwise ionization dominates argon ionization at moderate electron temperature;
     omitting it understates the electron source term.
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: literature_supported
-      unit: eV
-      value: 4.16
-      evidence_tier: curated
-- id: e_Ar4s_superelastic
-  type: deexcitation
   products:
-  - species: e
-    n: 1
-  - species: Ar
-    n: 1
+  - n: 2
+    species: e
+  - n: 1
+    species: Ar+
   status: literature_supported
-  energy_properties:
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 4.16
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 4.16
+    id: e_Ar4s_stepwise_ionization
+    notes:
+    - Stepwise ionization dominates argon ionization at moderate electron temperature;
+      omitting it understates the electron source term.
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: Ar+
+    status: literature_supported
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar_4s
+    n: 1.0
+- energy_properties:
     delta_e_eV:
       method: unknown
       provenance: {}
       review_scope:
       - delta_e_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        status: literature_supported
+        unit: eV
+        value: -11.6
       status: literature_supported
+      tier: curated
       unit: eV
       value: -11.6
-      evidence_tier: curated
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-metadata:
+  id: e_Ar4s_superelastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: Ar
   status: literature_supported
+  type: deexcitation
+  source_declaration:
+    energy_properties:
+      delta_e_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - delta_e_eV
+          status: literature_supported
+          unit: eV
+          value: -11.6
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: -11.6
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_Ar4s_superelastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: Ar
+    status: literature_supported
+    type: deexcitation
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar_4s
+    n: 1.0
+metadata:
   notes:
   - Electron chemistry of the lumped Ar 4s manifold. Equations are registered so the
     pathway exists; every numerical curve remains an acquisition gap.
+pair:
+  family: electron
+  projectile: e
+  target: Ar_4s

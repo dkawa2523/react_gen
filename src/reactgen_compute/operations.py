@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import signal
 import subprocess
 import sys
@@ -18,9 +19,11 @@ from typing import ClassVar
 
 from reactgen import yamlio
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult
+from reactgen.output import require_empty_output
 from reactgen.thermo import ThermalModelUnavailable
-from reactgen_compute import electronic, endpoints, levels, path, prepare, thermal
+from reactgen_compute import electronic, endpoints, levels, path, thermal
 from reactgen_compute.archive import publish_new_files
+from reactgen_compute.errors import CalculationFailed, CalculationModelUnavailable
 from reactgen_compute.psi4 import BackendError
 
 PRODUCERS = {
@@ -29,7 +32,6 @@ PRODUCERS = {
     "barrier": path,
     "thermal": thermal,
     "levels": levels,
-    "prepare": prepare,
 }
 OPERATIONS = frozenset(PRODUCERS)
 ENGINE_OPERATIONS = frozenset(name for name, producer in PRODUCERS.items() if producer.USES_ENGINE)
@@ -99,17 +101,16 @@ def _run(
     elif outputs is None or len(requests) != len(outputs):
         raise ValueError("each calculation request needs its declared output slot")
     requests, outputs = _unique_outputs(requests, outputs or ())
-    if out.exists() and (not out.is_dir() or any(out.iterdir())):
-        raise ValueError(f"calculation output directory must be new or empty: {out}")
+    require_empty_output(out)
     out.mkdir(parents=True, exist_ok=True)
     if operation in ENGINE_OPERATIONS:
         return _run_engine(operation, input_path, raw, out, options, requests, outputs, resources)
     terminal = "completed"
     try:
         _execute(operation, input_path, out, options)
-    except ThermalModelUnavailable as error:
+    except (ThermalModelUnavailable, CalculationModelUnavailable) as error:
         attempts = _attempts(requests, outputs, operation, "not_supported", str(error))
-    except BackendError as error:
+    except (BackendError, CalculationFailed) as error:
         terminal = "failed"
         attempts = _attempts(requests, outputs, operation, "failed", str(error))
     else:
@@ -124,12 +125,8 @@ def _artifacts(
     operation: str, out: Path, original: Path, *, completed: bool = True
 ) -> dict[str, Path]:
     artifacts = {"input": original}
-    if operation == "prepare":
-        artifacts["job"] = out / "job.yaml"
-    elif (report := out / PRODUCERS[operation].REPORT_FILE).is_file():
+    if (report := out / PRODUCERS[operation].REPORT_FILE).is_file():
         artifacts["report" if completed else "partial_report"] = report
-        if operation == "endpoints" and completed:
-            artifacts["endpoint_report"] = report
     if (snapshot := out / "snapshot.yaml").is_file():
         artifacts["snapshot" if completed else "partial_snapshot"] = snapshot
     for name in ("execution.json", "execution.stdout.log", "execution.stderr.log"):
@@ -210,6 +207,7 @@ def _run_engine(
         "resources": options,
         "timeout_source": "explicit" if resources and "timeout_s" in resources else "default",
         "input_source": str(input_path),
+        "requested_python": str(Path(sys.executable).resolve()),
     }
     completed = False
     with TemporaryDirectory(prefix=".reactgen-worker-", dir=out.parent) as directory:
@@ -224,6 +222,7 @@ def _run_engine(
             )
         finally:
             execution["elapsed_s"] = monotonic() - started
+            runtime_error = _capture_worker_runtime(control, execution)
             original = out / PRODUCERS[operation].INPUT_FILE
             changed_original = False
             if not original.is_file():
@@ -247,11 +246,56 @@ def _run_engine(
             publish_new_files(out, files)
             if changed_original:
                 raise CalculationProcessError(execution["reason"])
+            if runtime_error is not None:
+                raise CalculationProcessError(runtime_error)
     return DataResult(
         _artifacts(operation, out, original, completed=completed),
         attempts,
-        "completed" if completed else "failed",
+        "completed" if execution["status"] == "completed" else "failed",
     )
+
+
+def runtime_information() -> dict[str, str]:
+    """Describe the interpreter that is executing this code, not installed extras."""
+    return {
+        "executable": str(Path(sys.executable).resolve()),
+        "version": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "platform": platform.platform(),
+    }
+
+
+def _capture_worker_runtime(control: Path, execution: dict) -> str | None:
+    """Retain startup provenance even after a deadline or native process crash."""
+    path = control / "runtime.json"
+    if not path.is_file():
+        # A terminal protocol result proves that the worker reached the entry
+        # after startup provenance was required to have been published.
+        if execution["status"] in {
+            "completed",
+            "calculation_failed",
+            "backend_error",
+            "invalid_input",
+            "worker_error",
+        }:
+            reason = "worker returned a terminal result without runtime information"
+            execution.update(status="invalid_protocol", reason=reason)
+            return reason
+        return None  # A failed startup, native crash or deadline may precede entry.
+    try:
+        runtime = json.loads(path.read_bytes())
+        if (
+            not isinstance(runtime, dict)
+            or set(runtime) != {"executable", "version", "implementation", "platform"}
+            or any(not isinstance(value, str) or not value.strip() for value in runtime.values())
+        ):
+            raise ValueError("invalid worker runtime fields")
+    except (OSError, ValueError) as error:
+        reason = f"worker did not return valid runtime information: {error}"
+        execution.update(status="invalid_protocol", reason=reason)
+        return reason
+    execution["runtime"] = runtime
+    return None
 
 
 def _worker_command(operation: str, job: Path, out: Path, result: Path, options: dict) -> list[str]:
@@ -355,7 +399,13 @@ def _engine_outcomes(
     if not result.is_file() and execution["returncode"] != 0:
         return _abnormal_exit(operation, requests, outputs, execution)
     status = _worker_status(result, execution)
-    expected_codes = {"completed": 0, "backend_error": 1, "invalid_input": 2, "worker_error": 3}
+    expected_codes = {
+        "completed": 0,
+        "calculation_failed": 1,
+        "backend_error": 1,
+        "invalid_input": 2,
+        "worker_error": 3,
+    }
     if execution["returncode"] != expected_codes[status["status"]]:
         return _abnormal_exit(operation, requests, outputs, execution)
     execution.update(
@@ -391,7 +441,13 @@ def _worker_status(path: Path, execution: dict) -> dict:
             not isinstance(status, dict)
             or not isinstance(status.get("status"), str)
             or status.get("status")
-            not in {"completed", "backend_error", "invalid_input", "worker_error"}
+            not in {
+                "completed",
+                "calculation_failed",
+                "backend_error",
+                "invalid_input",
+                "worker_error",
+            }
             or (status["status"] != "completed" and not isinstance(status.get("reason"), str))
         ):
             raise ValueError("invalid worker result fields")
@@ -539,8 +595,13 @@ if sys.platform == "win32":
                 raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _execute(operation: str, input_path: Path, out: Path, options: dict) -> None:
+def _execute(operation: str, input_path: Path, out: Path, options: dict) -> bool:
     """Run a producer without interpreting its scientific input or report."""
     producer = PRODUCERS[operation]
     resources = {key: options[key] for key in ("threads", "memory")} if producer.USES_ENGINE else {}
-    producer.run_job(input_path, out, **resources)
+    outcome = producer.run_job(input_path, out, **resources)
+    if producer.USES_ENGINE:
+        if type(outcome) is not int or outcome not in {0, 1}:
+            raise CalculationProcessError("engine producer must return its success or failure code")
+        return outcome == 0
+    return True

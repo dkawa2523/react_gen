@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from reactgen import adopt, export, ingest, yamlio
-from reactgen.case import Case, Limits
+from reactgen.case import Case, Limits, Screening
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate, snapshot_reaction
 from reactgen.pipeline import analyze
@@ -68,7 +68,7 @@ def test_claim_and_energy_have_the_same_judgment_after_portable_roundtrip(tmp_pa
     entry = declaration(review_scope=scope)
     source = write(
         tmp_path / "snapshot.yaml",
-        {"snapshot_version": 1, "kind": "reaction_record", "records": [entry]},
+        {"snapshot_version": 3, "kind": "reaction_record", "records": [entry]},
     )
     direct_catalog = EvidenceCatalog.load_paths((source,))
     record = direct_catalog.reaction_records[0]
@@ -84,7 +84,13 @@ def test_claim_and_energy_have_the_same_judgment_after_portable_roundtrip(tmp_pa
     assert saved.source_declaration == record.source_declaration
     assert saved.review_scope == record.review_scope
     assert saved.method == record.method
-    case = Case("same claims", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    case = Case(
+        "same claims",
+        ("Ar",),
+        supplies=("e",),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
+    )
     direct, staged = analyze(case, direct_catalog), analyze(case, staged_catalog)
     reaction = selected(direct)
     assert (
@@ -139,6 +145,7 @@ def test_channel_records_preserve_independent_sources_and_same_id_disagreements(
             "pair": {"family": "electron", "projectile": "e", "target": "Ar"},
             "channels": [
                 {
+                    "reactants": [{"species": "e"}, {"species": "Ar"}],
                     "id": "container",
                     "type": "ionization",
                     "products": [{"species": "e", "n": 2}, {"species": "Ar+"}],
@@ -147,10 +154,10 @@ def test_channel_records_preserve_independent_sources_and_same_id_disagreements(
             ],
         },
     )
-    records = EvidenceCatalog.load(root).reaction(target).exact_records
+    records = EvidenceCatalog.load_paths((root,)).reaction(target).exact_records
     scientific = [record for record in records if record.id != "container"]
     assert len(scientific) == 3
-    assert {record.threshold_eV for record in scientific} == {16.0, 17.0}
+    assert {record.energy_properties["threshold_eV"].value for record in scientific} == {16.0, 17.0}
     assert {record.id for record in scientific} == {first.id, other.id}
 
 
@@ -197,13 +204,20 @@ def test_numeric_only_review_does_not_become_channel_review_when_saved():
     assert not saved.reviewed_for("threshold_eV")
 
 
-def test_overlay_rejects_embedded_numbers_instead_of_discarding_them(tmp_path):
+@pytest.mark.parametrize("source_format", ["overlay", "snapshot"])
+def test_record_inputs_reject_embedded_numbers_instead_of_discarding_them(tmp_path, source_format):
     record = snapshot_reaction(declaration(), datasets=())
     assert record is not None
     target = reaction_record_candidate(record)
     payload = reaction_record_payload(record) | {"datasets": [{"id": "embedded"}]}
-    path = write(tmp_path / "overlay.yaml", {"reaction_records": {target.id: [payload]}})
-    with pytest.raises(ValueError, match="use overlay.datasets"):
+    if source_format == "overlay":
+        document = {"reaction_records": {target.id: [payload]}}
+        message = "use overlay.datasets"
+    else:
+        document = {"snapshot_version": 3, "kind": "reaction_record", "records": [payload]}
+        message = "declare the quantity directly"
+    path = write(tmp_path / f"{source_format}.yaml", document)
+    with pytest.raises(ValueError, match=message):
         EvidenceCatalog.load_paths((path,))
 
 
@@ -233,20 +247,20 @@ def test_asset_quantity_and_claim_are_idempotent_in_a_relocated_overlay(tmp_path
     )
     source = write(
         assets.parent / "snapshot.yaml",
-        {"snapshot_version": 1, "kind": "reaction_record", "records": [entry]},
+        {"snapshot_version": 3, "kind": "reaction_record", "records": [entry]},
     )
     bundle = tmp_path / "bundle"
     export.write(
         bundle,
         analyze(
-            Case("asset", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
+            Case("asset", ("Ar",), supplies=("e",), limits=Limits(max_atoms=1, max_depth=1)),
             EvidenceCatalog.load_paths((source,)),
         ),
     )
     overlay = tmp_path / "elsewhere" / "overlay.yaml"
-    assert ingest.ingest(source, bundle, overlay).accepted == 1
+    assert ingest.ingest(source, bundle, overlay.parent).accepted == 1
     saved = overlay.read_bytes()
-    assert ingest.ingest(source, bundle, overlay).accepted == 1
+    assert ingest.ingest(source, bundle, overlay.parent).accepted == 1
     assert overlay.read_bytes() == saved
 
 
@@ -266,6 +280,7 @@ def test_snapshot_ingest_adopt_share_channel_claims_and_energy_qualification(tmp
             "pair": {"family": "electron", "projectile": "e", "target": "Ar"},
             "channels": [
                 {
+                    "reactants": [{"species": "e"}, {"species": "Ar"}],
                     "id": "container",
                     "type": "ionization",
                     "products": [{"species": "e", "n": 2}, {"species": "Ar+"}],
@@ -276,22 +291,28 @@ def test_snapshot_ingest_adopt_share_channel_claims_and_energy_qualification(tmp
     source = write(
         tmp_path / "snapshot.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "reaction_record",
             "records": [declaration(review_scope=scope)],
         },
     )
-    case = Case("same reaction claims", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    case = Case(
+        "same reaction claims",
+        ("Ar",),
+        supplies=("e",),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
+    )
     direct_catalog = EvidenceCatalog.load_paths((root, source))
     direct = analyze(case, direct_catalog)
     bundle = tmp_path / "bundle"
     export.write(bundle, direct)
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(source, bundle, overlay).accepted == 1
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(source, bundle, overlay.parent).accepted == 1
     staged_catalog = EvidenceCatalog.load_paths((root, overlay))
     staged = analyze(case, staged_catalog)
     assert adopt.adopt(overlay, root).values == 1
-    adopted_catalog = EvidenceCatalog.load(root)
+    adopted_catalog = EvidenceCatalog.load_paths((root,))
     adopted = analyze(case, adopted_catalog)
     reaction = selected(direct)
     original_record = next(

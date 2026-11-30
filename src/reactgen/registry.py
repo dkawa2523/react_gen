@@ -3,7 +3,7 @@
 Layout consumed here::
 
     registry/species/*.yaml         one species per file
-    registry/reactions/<family>/*.yaml   one collision pair per file
+    registry/reactions/<group>/*.yaml   explicitly declared channels per stored pair
     registry/materials/*.yaml       one surface material per file
     registry/assets/**              numerical tables referenced by datasets
 """
@@ -21,19 +21,20 @@ from reactgen.chemistry import (
     declared_state_target,
     electron_state,
     parse_equation,
-    reaction_declaration_matches,
     state_id,
 )
 from reactgen.model import (
+    COLLISION_FAMILIES,
     ELECTRON,
     ReactionCandidate,
     ReactionKey,
     StateCandidate,
     Term,
+    canonical_family,
     reaction_id,
 )
+from reactgen.process import reaction_declaration_matches
 from reactgen.records import (
-    STRUCTURE_IDENTITY,
     Material,
     MolecularIdentity,
     NumericDataset,
@@ -55,10 +56,10 @@ from reactgen.records import (
     source_information,
     validate_numerical_targets,
 )
-from reactgen.structure import StructureUnavailable, structure_key
+from reactgen.structure import StructureUnavailable, physical_state_key, structure_key
 from reactgen.transformations import bind_transformation_states
 
-PairKey = tuple[str, str, str]  # family, projectile, target
+PairKey = tuple[str, str, str | None]  # family, indexed projectile, optional peer/material
 ChannelLocation = tuple[Path, int, ReactionCandidate]
 
 
@@ -109,7 +110,6 @@ def _load_species(
         if isinstance(charge, bool) or not isinstance(charge, int):
             raise ValueError(f"{path}: charge must be an integer")
         unsupported = data.keys() - {
-            "schema_version",
             "id",
             "composition",
             "charge",
@@ -119,6 +119,7 @@ def _load_species(
             "structure",
             "molecular_identity",
             "candidate_scope",
+            "identity_scope",
             "metadata",
             "records",
         }
@@ -126,8 +127,6 @@ def _load_species(
             raise ValueError(
                 f"{path}: unsupported species fields: {', '.join(sorted(unsupported))}"
             )
-        if "status" in (data.get("metadata") or {}):
-            raise ValueError(f"{path}: scientific status belongs to an individual record")
         species = Species(
             id=data["id"],
             composition=composition,
@@ -138,6 +137,7 @@ def _load_species(
             structure=data.get("structure"),
             molecular_identity=read_molecular_identity(data.get("molecular_identity")),
             candidate_scope=data.get("candidate_scope", "nominate"),
+            identity_scope=data.get("identity_scope", "state"),
         )
         if species.molecular_identity is not None:
             try:
@@ -203,7 +203,9 @@ def molecular_identity_state(
         nominal.charge,
         level.kind,
         level.label,
-        resolution=level.resolution,
+        scope=level.scope,
+        lifetime_class=level.lifetime_class,
+        identity_scope=nominal.identity_scope,
         phase=nominal.phase,
         structure=structure,
     )
@@ -223,15 +225,8 @@ def _scientific_states(data: dict, species: Species, path: Path) -> tuple[StateR
     nominal = registry_state_candidate(species)
     declarations = []
     for entry in entries:
-        candidate = nominal
-        if (
-            nominal.structure is None
-            and entry.get("structure") is not None
-            and (
-                entry.get("candidate_scope") == "reference_only"
-                or STRUCTURE_IDENTITY in review_scope(entry)
-            )
-        ):
+        candidate = _equivalent_record_target(nominal, entry, species.id)
+        if nominal.structure is None and entry.get("structure") is not None:
             scoped = declared_state_target(
                 str(entry.get("species") or nominal.id), entry, default_phase=nominal.phase
             )
@@ -258,24 +253,42 @@ def _scientific_states(data: dict, species: Species, path: Path) -> tuple[StateR
     return tuple(declarations)
 
 
+def _equivalent_record_target(
+    nominal: StateCandidate, entry: dict, species_id: str
+) -> StateCandidate:
+    """Retain a record's internally consistent target when its explicit graph is identical."""
+    written = entry.get("species")
+    if nominal.structure is None or written in {None, species_id, nominal.id}:
+        return nominal
+    offered = declared_state_target(str(written), entry, default_phase=nominal.phase)
+    if offered is not None and physical_state_key(offered) == physical_state_key(nominal):
+        return offered
+    return nominal
+
+
 def scoped_registry_state(nominal: StateCandidate, offered: StateCandidate) -> bool:
-    """A formula entry can store a reference explicitly scoped to one structure."""
+    """A formula entry can hold a reference scoped to an explicit graph.
+
+    Opaque source structure names identify separate hypotheses; merely making
+    their records reference-only does not bind them to the formula's target.
+    """
     return (
         nominal.structure is None
-        and offered.structure is not None
+        and (offered.structure or "").startswith("smiles:")
         and nominal.phase != "unknown"
         and nominal.key[:-1] == offered.key[:-1]
     )
 
 
 def _state(data: dict) -> RegistryState:
-    unsupported = data.keys() - {"kind", "label", "resolution"}
+    unsupported = data.keys() - {"kind", "label", "scope", "lifetime_class"}
     if unsupported:
         raise ValueError("unsupported state identity fields: " + ", ".join(sorted(unsupported)))
     return RegistryState(
         kind=data.get("kind", "ground"),
         label=data.get("label", ""),
-        resolution=data.get("resolution", "resolved"),
+        scope=data.get("scope"),
+        lifetime_class=data.get("lifetime_class", "unspecified"),
     )
 
 
@@ -298,9 +311,12 @@ def _load_reactions(
     scientific_bindings: list[tuple[str, ReactionKey]] = []
     for path in sorted(directory.glob("*/*.yaml")):
         data = _read(path, hashes)
-        pair = data.get("pair") or {}
-        family = pair.get("family") or path.parent.name
-        key: PairKey = (family, pair["projectile"], pair.get("target", pair["projectile"]))
+        if unsupported := data.keys() - {"pair", "channels", "metadata"}:
+            raise ValueError(
+                f"{path}: unsupported reaction fields: {', '.join(sorted(unsupported))}"
+            )
+        key = _pair_key(data.get("pair"), path)
+        family = key[0]
         group = channels.setdefault(key, [])
         for index, entry in enumerate(data.get("channels") or [], start=1):
             channel_id = entry.get("id")
@@ -335,10 +351,28 @@ def _load_reactions(
     return (
         {
             key: sorted(group, key=lambda channel: channel.id)
-            for key, group in sorted(channels.items())
+            for key, group in sorted(
+                channels.items(), key=lambda item: (item[0][0], item[0][1], item[0][2] or "")
+            )
         },
         resolved,
     )
+
+
+def _pair_key(value: object, path: Path) -> PairKey:
+    if not isinstance(value, dict) or value.keys() - {"family", "projectile", "target"}:
+        raise ValueError(f"{path}: pair must declare family, projectile and optional target")
+    family, projectile, target = (value.get(name) for name in ("family", "projectile", "target"))
+    if not isinstance(family, str) or canonical_family(family) not in COLLISION_FAMILIES:
+        raise ValueError(f"{path}: pair.family must identify a current collision family")
+    family = canonical_family(family)
+    if not isinstance(projectile, str) or not projectile.strip():
+        raise ValueError(f"{path}: pair.projectile must identify a particle")
+    if target is not None and (not isinstance(target, str) or not target.strip()):
+        raise ValueError(f"{path}: pair.target must identify a particle or material")
+    if family == "surface" and target is None:
+        raise ValueError(f"{path}: a surface pair requires its material target")
+    return family, projectile, target
 
 
 def validate_reaction_record_targets(bindings: Iterable[tuple[str, ReactionKey]]) -> None:
@@ -400,19 +434,13 @@ def _channel(entry: dict, family: str, key: PairKey, root: Path) -> RegistryReac
     if unsupported:
         raise ValueError("unsupported channel fields: " + ", ".join(sorted(unsupported)))
     _, projectile, target = key
-    reactants = [Term(projectile)] if family == "unimolecular" else [Term(projectile), Term(target)]
-    if family == "surface":
-        reactants = [Term(projectile)]
-    if "reactants" in entry:
-        declared = entry["reactants"]
-        if not isinstance(declared, list) or any(not isinstance(term, dict) for term in declared):
-            raise ValueError("channel.reactants must be a list of particle terms")
-        reactants = [
-            Term(term["species"], _stoichiometric_number(term.get("n", 1))) for term in declared
-        ]
-        participants = {term.species for term in reactants}
-        if projectile not in participants or (family != "surface" and target not in participants):
-            raise ValueError("channel.reactants contradicts its declared pair")
+    reactants = _channel_terms(entry.get("reactants"), "reactants")
+    products = _channel_terms(entry.get("products"), "products")
+    participants = {term.species for term in reactants}
+    if projectile not in participants or (
+        family != "surface" and target is not None and target not in participants
+    ):
+        raise ValueError("channel.reactants contradicts its declared pair")
     source_data = entry.get("provenance") or {}
     provenance, declaration = source_information(entry | {"source": source_data})
     return RegistryReaction(
@@ -420,10 +448,7 @@ def _channel(entry: dict, family: str, key: PairKey, root: Path) -> RegistryReac
         family=family,
         type=entry.get("type", "unspecified"),
         reactants=reactants,
-        products=[
-            Term(p["species"], _stoichiometric_number(p.get("n", 1)))
-            for p in entry.get("products") or []
-        ],
+        products=products,
         energy_properties=normalized_reaction_energy_properties(entry | {"source": source_data}),
         third_body=entry.get("third_body"),
         surface=target if family == "surface" else None,
@@ -438,6 +463,26 @@ def _channel(entry: dict, family: str, key: PairKey, root: Path) -> RegistryReac
         review_scope=review_scope(entry),
         candidate_scope=entry.get("candidate_scope", "nominate"),
     )
+
+
+def _channel_terms(value: object, side: str) -> list[Term]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"channel.{side} must be a nonempty list of particle terms")
+    terms = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError(f"channel.{side} must contain particle term mappings")
+        unsupported = item.keys() - {"species", "n"}
+        if unsupported:
+            raise ValueError(
+                f"unsupported channel.{side} term fields: "
+                + ", ".join(sorted(map(str, unsupported)))
+            )
+        species = item.get("species")
+        if not isinstance(species, str) or not species.strip():
+            raise ValueError(f"channel.{side} term species must be nonempty text")
+        terms.append(Term(species, _stoichiometric_number(item.get("n", 1))))
+    return terms
 
 
 def _stoichiometric_number(value: object) -> float:
@@ -478,7 +523,8 @@ def registry_reaction_candidate(
         found = species.get(term.species)
         if found is None:
             return None
-        mapped[term.species] = registry_state_candidate(found).id
+        state = registry_state_candidate(found)
+        mapped[term.species] = state.id
     candidate = ReactionCandidate(
         id="",
         reactants=tuple(Term(mapped[term.species], term.n) for term in record.reactants),
@@ -549,7 +595,9 @@ def registry_state_candidate(record: Species) -> StateCandidate:
         record.charge,
         state.kind,
         label=state.label,
-        resolution=state.resolution,
+        scope=state.scope,
+        lifetime_class=state.lifetime_class,
+        identity_scope=record.identity_scope,
         classes=record.classes,
         origin="attested_only",
         introduced_by=(f"registry:{record.id}",),
@@ -558,25 +606,15 @@ def registry_state_candidate(record: Species) -> StateCandidate:
     )
     if stated.id == record.id:
         return stated
-    if state.kind == "ground":
-        kind, resolution, label = "ground", "resolved", ""
-    else:
-        label = naming.normalize_state(state.label) or ""
-        resolution = state.resolution
-        if state.kind in {"rotational", "metastable", "resonant"}:
-            kind = state.kind
-        elif resolution == "lumped":
-            kind = "vibrational" if state.kind == "vibrational" else "electronic"
-        else:
-            kind = "resolved"
-        if label == kind:
-            label = ""
+    label = naming.normalize_state(state.label) or ""
     return candidate_state(
         record.composition,
         record.charge,
-        kind,
+        state.kind,
         label=label,
-        resolution=resolution,
+        scope=state.scope,
+        lifetime_class=state.lifetime_class,
+        identity_scope=record.identity_scope,
         classes=record.classes,
         origin="attested_only",
         introduced_by=(f"registry:{record.id}",),
@@ -591,6 +629,10 @@ def _load_materials(directory: Path, hashes: dict[Path, bytes]) -> dict[str, Mat
     out = {}
     for path in sorted(directory.glob("*.yaml")):
         data = _read(path, hashes)
+        if unsupported := data.keys() - {"id", "name", "notes"}:
+            raise ValueError(
+                f"{path}: unsupported material fields: {', '.join(sorted(unsupported))}"
+            )
         out[data["id"]] = Material(
             id=data["id"], name=data.get("name", data["id"]), notes=data.get("notes", "")
         )
@@ -600,4 +642,9 @@ def _load_materials(directory: Path, hashes: dict[Path, bytes]) -> dict[str, Mat
 def _read(path: Path, hashes: dict[Path, bytes]) -> dict:
     body = path.read_bytes()
     hashes[path] = hashlib.sha256(body).digest()
-    return yamlio.load(body.decode("utf-8")) or {}
+    data = yamlio.load(body.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: Registry documents must be mappings")
+    if "status" in (data.get("metadata") or {}):
+        raise ValueError(f"{path}: scientific status belongs to an individual record")
+    return data

@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
-from dataclasses import dataclass, field
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from math import isfinite
 from typing import NamedTuple
 
-from reactgen.data_requests import DataRequest
+from reactgen.data_requests import DataRequest, owned_value
 from reactgen.elements import ATOMIC_NUMBERS
 
 ELECTRON = "e"
 THIRD_BODY = "M"
+COLLISION_FAMILIES = frozenset({"electron", "ion", "neutral", "surface"})
 VERIFIED_STRUCTURE_BASIS = "verified_explicit_smiles"
 
 
@@ -51,55 +53,24 @@ CONDITION_INPUT_FIELDS = {
     "ion_energy": "ion_energy_eV",
     "ion_temperature": "ion_temperature_K",
     "surface_temperature": "surface_temperature_K",
+    "projectile_temperature": "projectile_temperature_K",
+    "target_temperature": "target_temperature_K",
     "electron_energy": "electron_energy_eV",
     "collision_energy": "collision_energy_eV",
 }
 
-FAMILY_ALIASES = {
-    "electron_ion": "electron",
-    "ion_neutral": "ion",
-    "ion_ion": "ion",
-    "neutral_neutral": "neutral",
-    "three_body": "neutral",
-    "unimolecular": "neutral",
-}
-
-PROCESS_ALIASES = {
-    "charge_transfer": "charge_exchange",
-    "electron_detachment": "collisional_detachment",
-    "neutralization": "mutual_neutralization",
-    "three_body_recombination": "three_body_association",
-}
+# A selection group, not a claim that elastic collisions or level transitions
+# share a coefficient or produce macroscopic relaxation at every condition.
+NEUTRAL_RELAXATION_PROCESSES = frozenset({"elastic", "v_t_relaxation", "r_t_relaxation"})
 
 
 def canonical_family(family: str) -> str:
-    written = _channel_name(family)
-    return FAMILY_ALIASES.get(written, written)
+    return _channel_name(family)
 
 
-def canonical_process(
-    process: str,
-    *,
-    family: str = "",
-    third_body: str | None = None,
-    surface: str | None = None,
-) -> str:
-    """Resolve source vocabulary before reaction identity is built."""
-
-    raw_family = _channel_name(family)
-    written = PROCESS_ALIASES.get(_channel_name(process), _channel_name(process))
-    if (surface is not None or raw_family == "surface") and written in {
-        "association",
-        "recombination",
-    }:
-        return "surface_recombination"
-    if (third_body is not None or raw_family == "three_body") and written in {
-        "association",
-        "recombination",
-        "three_body_association",
-    }:
-        return "three_body_association"
-    return written
+def canonical_process(process: str) -> str:
+    """Normalize a declared process name without inferring its physical meaning."""
+    return _channel_name(process)
 
 
 def _channel_name(value: str) -> str:
@@ -192,7 +163,20 @@ def stoichiometric_difference(
     }
 
 
-StateKey = tuple[tuple[tuple[str, int], ...], int, str, str, str, str, str | None]
+class StateKey(NamedTuple):
+    """Named physical axes; tuple encoding keeps content references independent of Python types."""
+
+    composition: tuple[tuple[str, int], ...]
+    charge: int
+    kind: str
+    label: str
+    scope: str
+    phase: str
+    lifetime_class: str
+    identity_scope: str
+    structure: str | None
+
+
 # A reaction channel is not identified by stoichiometry alone.  Elastic
 # scattering and charge exchange can have the same equation while requiring
 # different evidence and numerical data.
@@ -203,21 +187,40 @@ EquationKey = tuple[str | None, str | None, tuple, tuple]
 def state_excitation(kind: str, label: str = "") -> str:
     """Return the physical excitation axis without resolution or lifetime semantics."""
 
-    if kind == "vibrational" or (kind == "resolved" and label.startswith("v")):
+    if kind in {"electronic", "rovibronic", "ground"}:
+        assignment = DiatomicQuantumAssignment.from_label(label)
+        if assignment is not None:
+            return "rovibronic"
+        if _vibrational_mode_label(label):
+            return "vibrational"
+        if _has_quantum_assignment(label):
+            return "rovibronic"
+    if kind == "vibrational":
         return "vibrational"
-    if kind in {"electronic", "metastable", "resonant", "resolved"}:
+    if kind == "electronic":
         return "electronic"
     return kind
 
 
-def state_lifetime_class(kind: str, classes: frozenset[str] | set[str]) -> str:
+def _has_quantum_assignment(label: str) -> bool:
+    """Recognize declared axes without interpreting an incomplete assignment."""
+    return re.search(r"(?:^|,)\s*(?:v\d*|J)\s*=", label) is not None
+
+
+def _vibrational_mode_label(label: str) -> bool:
+    return re.fullmatch(r"v(?:\d+(?:=\d+)?|=\d+)", label) is not None
+
+
+def state_lifetime_class(
+    kind: str, classes: frozenset[str] | set[str], constraint: str = "unspecified"
+) -> str:
     """Return the radiative/lifetime role independently of excitation and resolution."""
 
     if "mixed_lifetime" in classes:
         return "mixed_metastable_resonant"
-    if kind == "metastable" or "metastable" in classes:
+    if constraint == "metastable" or "metastable" in classes:
         return "metastable"
-    if kind == "resonant" or "resonant" in classes:
+    if constraint == "resonant_radiative" or "resonant" in classes:
         return "resonant_radiative"
     if state_excitation(kind) == "electronic" and kind != "ground":
         return "unspecified"
@@ -230,15 +233,203 @@ def canonical_state_label(kind: str, label: str = "") -> str:
     return label or kind
 
 
+def canonical_state_kind(kind: str, label: str) -> str:
+    """Classify a described state, independently of the reference used by a transition."""
+    if kind in {"electronic", "vibrational", "rotational", "rovibronic"}:
+        if DiatomicQuantumAssignment.from_label(label) is not None:
+            return "rovibronic"
+        if _vibrational_mode_label(label):
+            return "vibrational"
+    return kind
+
+
+@dataclass(frozen=True)
+class DiatomicQuantumAssignment:
+    """The quantum numbers retained in a resolved diatomic state identity.
+
+    This is the canonical v/J label grammar, optionally qualified by an
+    electronic term and a complete Hund coupling assignment. Electronic
+    columns describe the state; their presence does not identify which
+    physical degree of freedom changes in a transition. ExoMol defines these
+    axes separately: https://www.exomol.com/data/quantum-cases/ .
+    """
+
+    v: int
+    j: Fraction
+    electronic_term: str | None = None
+    rotationless_parity: str | None = None
+    total_parity: str | None = None
+    coupling: tuple[tuple[str, Fraction], ...] = ()
+
+    @property
+    def label(self) -> str:
+        label = f"v={self.v}, J={self.j}"
+        if self.rotationless_parity is not None:
+            label += f", {self.rotationless_parity}"
+        if self.electronic_term is not None:
+            label = f"{self.electronic_term}, {label}, {self.total_parity}"
+            label += "".join(f", {name}={value}" for name, value in self.coupling)
+        return label
+
+    @classmethod
+    def from_label(cls, label: str) -> DiatomicQuantumAssignment | None:
+        """Read only complete physical assignments, never free-form descriptions."""
+        pieces = tuple(piece.strip() for piece in label.split(","))
+        term = None
+        if pieces and not pieces[0].startswith("v="):
+            term, pieces = pieces[0], pieces[1:]
+        if len(pieces) < 2 or not re.fullmatch(r"v=\d+", pieces[0]):
+            return None
+        if not pieces[1].startswith("J="):
+            return None
+        try:
+            v, j = int(pieces[0][2:]), Fraction(pieces[1][2:])
+        except (ValueError, ZeroDivisionError):
+            return None
+        if j < 0 or j.denominator not in {1, 2}:
+            return None
+        remaining = pieces[2:]
+        parity = remaining[0] if remaining and remaining[0] in {"e", "f"} else None
+        if parity is not None:
+            remaining = remaining[1:]
+        if term is None:
+            return cls(v, j, rotationless_parity=parity) if not remaining else None
+        if parity is None or not remaining or remaining[0] not in {"+", "-"}:
+            return None
+        total, remaining = remaining[0], remaining[1:]
+        coupling = cls._coupling_from_labels(remaining)
+        return cls(v, j, term, parity, total, coupling) if coupling is not None else None
+
+    @staticmethod
+    def _coupling_from_labels(pieces: tuple[str, ...]) -> tuple[tuple[str, Fraction], ...] | None:
+        coupling = {}
+        for piece in pieces:
+            name, equals, value = piece.partition("=")
+            if not equals or name in coupling:
+                return None
+            try:
+                coupling[name] = Fraction(value)
+            except (ValueError, ZeroDivisionError):
+                return None
+        for scheme in (
+            ("hunda:Lambda", "hunda:Sigma", "hunda:Omega"),
+            ("hundb:Fi", "hundb:N"),
+        ):
+            if coupling.keys() == set(scheme):
+                return tuple((name, coupling[name]) for name in scheme)
+        return None
+
+    def transition_axis(self, other: DiatomicQuantumAssignment) -> str | None:
+        """Distinguish pure vibration/rotation from electronic or unresolved changes.
+
+        J (and Hund-b N) changes at fixed electronic component, v and rotationless
+        parity identify rotation. Total parity may then change with J. A parity
+        change alone is not interpreted as an R-T event. Different electronic
+        terms/components exclude a pure V-T or R-T event even if v/J also change.
+        """
+        if (self.electronic_term is None) != (other.electronic_term is None):
+            return None
+        first, second = dict(self.coupling), dict(other.coupling)
+        if first.keys() != second.keys():
+            return None
+        electronic = tuple((name, value) for name, value in self.coupling if name != "hundb:N")
+        other_electronic = tuple(
+            (name, value) for name, value in other.coupling if name != "hundb:N"
+        )
+        if self.electronic_term != other.electronic_term or electronic != other_electronic:
+            return "electronic"
+        if self.rotationless_parity != other.rotationless_parity:
+            return None
+        vibration = self.v != other.v
+        rotation = self.j != other.j or first.get("hundb:N") != second.get("hundb:N")
+        if vibration and not rotation and self.total_parity == other.total_parity:
+            return "vibrational"
+        if rotation and not vibration:
+            return "rotational"
+        return None
+
+
 @dataclass(frozen=True)
 class CandidateState:
+    """Internal assignment and its extent, without asserting population closure.
+
+    A term identifies an electronic manifold with unassigned rovibrational
+    degrees of freedom. A group is an explicitly defined collection; a
+    hypothesis has no established internal-state extent. Lifetime constraints
+    distinguish only group/hypothesis extents. A known level's radiative role
+    belongs to its evidence/classes and does not create another physical ID.
+    """
+
     kind: str
-    resolution: str = "lumped"
+    scope: str = "hypothesis"
     label: str = ""
+    lifetime_class: str = "unspecified"
+
+    def __post_init__(self) -> None:
+        if self.kind not in {
+            "ground",
+            "electronic",
+            "vibrational",
+            "rotational",
+            "rovibronic",
+            "electron",
+            "unspecified",
+        }:
+            raise ValueError("unsupported internal-state kind")
+        if self.scope not in {"level", "term", "group", "hypothesis"}:
+            raise ValueError("unsupported internal-state scope")
+        if self.lifetime_class not in {"unspecified", "metastable", "resonant_radiative"}:
+            raise ValueError("unsupported lifetime constraint")
+        if self.scope in {"level", "term"} and self.lifetime_class != "unspecified":
+            raise ValueError("a level's lifetime is a property, not an identity constraint")
 
     @property
     def manifold(self) -> str:
         return state_excitation(self.kind, self.label)
+
+
+def same_internal_level_assignment(first: CandidateState, second: CandidateState) -> bool:
+    """Compare an explicit full assignment without supplying an electronic term.
+
+    The ground flag is an ordinal declaration, not another quantum state.
+    Both endpoints must name the same electronic term, parity and complete
+    coupling assignment. Matching v/J alone cannot resolve an omitted term.
+    Nuclear/phase/charge/structure correspondence belongs to the caller.
+    """
+    if first.scope != "level" or second.scope != "level":
+        return False
+    a = DiatomicQuantumAssignment.from_label(first.label)
+    b = DiatomicQuantumAssignment.from_label(second.label)
+    return (
+        a is not None
+        and a.electronic_term is not None
+        and a == b
+        and (first.kind == second.kind or {first.kind, second.kind} == {"ground", "rovibronic"})
+        and first.lifetime_class == second.lifetime_class
+    )
+
+
+def internal_transition_axis(initial: CandidateState, final: CandidateState) -> str | None:
+    """Compare retained quantum identities before using a declared excitation axis.
+
+    Full v/J assignments require both endpoints: a bare ground name does not
+    specify the missing quantum numbers, regardless of either state's kind.
+    Simple mode labels and declared single-axis states retain their own scope.
+    """
+    first = DiatomicQuantumAssignment.from_label(initial.label)
+    second = DiatomicQuantumAssignment.from_label(final.label)
+    if first is not None and second is not None:
+        return first.transition_axis(second)
+    if first is not None or second is not None:
+        return None
+    for state in (initial, final):
+        if _has_quantum_assignment(state.label) and not (
+            _vibrational_mode_label(state.label)
+            or (state.kind in {"vibrational", "rotational"} and "," not in state.label)
+        ):
+            return None
+    manifolds = {initial.manifold, final.manifold} - {"ground"}
+    return next(iter(manifolds)) if len(manifolds) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -254,16 +445,27 @@ class StateCandidate:
     phase: str = "gas"
     structure: str | None = None
     members: tuple[str, ...] = ()
+    identity_scope: str = "state"
+
+    def __post_init__(self) -> None:
+        if self.identity_scope not in {"state", "composition"}:
+            raise ValueError("unsupported state identity scope")
+        if self.identity_scope == "composition" and (
+            self.state.kind != "unspecified" or self.state.scope != "hypothesis"
+        ):
+            raise ValueError("a composition hypothesis cannot assert an internal state")
 
     @property
     def key(self) -> StateKey:
-        return (
+        return StateKey(
             tuple(sorted(self.composition.items())),
             self.charge,
             self.state.kind,
             self.state.label,
-            self.state.resolution,
+            self.state.scope,
             self.phase,
+            self.state.lifetime_class,
+            self.identity_scope,
             self.structure,
         )
 
@@ -305,18 +507,8 @@ class ReactionCandidate:
     transformation: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        raw_family = self.family
-        object.__setattr__(self, "family", canonical_family(raw_family))
-        object.__setattr__(
-            self,
-            "process",
-            canonical_process(
-                self.process,
-                family=raw_family,
-                third_body=self.third_body,
-                surface=self.surface,
-            ),
-        )
+        object.__setattr__(self, "family", canonical_family(self.family))
+        object.__setattr__(self, "process", canonical_process(self.process))
         if self.process in {"attachment", "recombination"} and self.stabilization is None:
             object.__setattr__(self, "stabilization", "unspecified")
 
@@ -358,25 +550,74 @@ def reaction_id(key: ReactionKey) -> str:
     return "rxn_" + hashlib.sha256(encoded.encode()).hexdigest()[:12]
 
 
+def event_description_processes(process: str) -> frozenset[str]:
+    """Possible descriptions to compare, never unconditional physical aliases."""
+    for descriptions in (
+        frozenset({"radical_abstraction", "net_group_transfer"}),
+        frozenset({"ion_pair_formation", "collision_induced_dissociation"}),
+        frozenset(
+            {
+                "level_transfer",
+                "quenching",
+                "v_t_relaxation",
+                "r_t_relaxation",
+                "ion_induced_excitation",
+                "ion_induced_deexcitation",
+            }
+        ),
+    ):
+        if process in descriptions:
+            return descriptions
+    return frozenset({process})
+
+
 def reaction_scope_processes(
-    process: str, level_classification: str | None, transformation: dict | None = None
+    process: str,
+    level_classification: str | None,
+    transformation: dict | None = None,
+    *,
+    family: str | None = None,
 ) -> frozenset[str]:
     """Keep the process labels supported by the branch's retained witnesses."""
+    if process == "ion_pair_formation" and family in {"ion", "neutral"}:
+        return frozenset({process, "collision_induced_dissociation"})
+    if process == "radical_abstraction":
+        return frozenset({process, "net_group_transfer"})
+    if level_classification is None and process in {
+        "quenching",
+        "v_t_relaxation",
+        "r_t_relaxation",
+        "ion_induced_excitation",
+        "ion_induced_deexcitation",
+    }:
+        level_classification = process
     if level_classification is None:
-        witnesses = (transformation or {}).get("alternatives")
-        if (
-            process == "radical_abstraction"
-            and isinstance(witnesses, list)
-            and any(
-                isinstance(witness, dict) and witness.get("kind") == "group_transfer"
-                for witness in witnesses
-            )
-        ):
-            return frozenset({process, "net_group_transfer"})
-        return frozenset({process})
-    if level_classification == "v_t_relaxation":
-        return frozenset({process, level_classification, "quenching", "level_transfer"})
-    return frozenset({process, level_classification, "level_transfer"})
+        scopes = frozenset({process})
+    elif level_classification in {"v_t_relaxation", "r_t_relaxation"}:
+        scopes = frozenset({process, level_classification, "quenching", "level_transfer"})
+    else:
+        scopes = frozenset({process, level_classification, "level_transfer"})
+    if family == "neutral" and not scopes.isdisjoint(NEUTRAL_RELAXATION_PROCESSES):
+        return scopes | {"energy_relaxation"}
+    return scopes
+
+
+@dataclass(frozen=True)
+class ReactionDeclaration:
+    """An original target and the established participant correspondence used with it."""
+
+    reaction: ReactionCandidate
+    state_aliases: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.reaction.id != reaction_id(self.reaction.key):
+            raise ValueError("reaction declaration requires its canonical original ID")
+        object.__setattr__(
+            self,
+            "reaction",
+            replace(self.reaction, transformation=owned_value(self.reaction.transformation)),
+        )
+        object.__setattr__(self, "state_aliases", owned_value(self.state_aliases))
 
 
 @dataclass
@@ -385,11 +626,13 @@ class CandidateSet:
     reactions: dict[str, ReactionCandidate] = field(default_factory=dict)
     complete: bool = True
     stop_reason: str = "closure"
-    limits: dict[str, int | bool] = field(default_factory=dict)
     completion: dict[str, bool] = field(default_factory=dict)
     trials: int = 0
     generation_gaps: list[dict] = field(default_factory=list)
     unexpanded: list[dict] = field(default_factory=list)
+    reaction_aliases: dict[str, str] = field(default_factory=dict)
+    reaction_declarations: dict[str, ReactionDeclaration] = field(default_factory=dict)
+    event_overlap_unresolved: list[dict] = field(default_factory=list)
 
     def nongas_participants(self, reaction: ReactionCandidate) -> dict[str, str]:
         """Retain known and unknown material phases; the electron is intrinsic."""
@@ -437,7 +680,7 @@ def coefficient_availability_verdict(status: str, dataset_statuses: Iterable[str
     Rejected/inapplicable records can rule out their use. Conflicting records
     remain unresolved; they do not establish a coefficient's unavailability.
     """
-    if status == "coefficient":
+    if status in {"coefficient", "available"}:
         return "pass"
     if status == "not_applicable":
         return "not_applicable"
@@ -492,8 +735,22 @@ class Assessment:
         object.__setattr__(self, "dependencies", tuple(sorted(set(self.dependencies))))
 
 
+def validate_calculation_value(status: str, value: object, requirements: Iterable[object]) -> None:
+    """A calculated scalar exists exactly when its prerequisites are satisfied."""
+    if status == "computed":
+        if (
+            not isinstance(value, int | float)
+            or isinstance(value, bool)
+            or not isfinite(value)
+            or tuple(requirements)
+        ):
+            raise ValueError("computed quantity contradicts its value or prerequisites")
+    elif value is not None:
+        raise ValueError("only computed quantities may have a value")
+
+
 @dataclass(frozen=True)
-class ThermochemicalCalculation:
+class QuantityCalculation:
     """Availability of one calculated quantity, independent of an energy claim.
 
     ``computed`` supplies a finite nominal value at the retained conditions.
@@ -507,10 +764,10 @@ class ThermochemicalCalculation:
     unit: str
     reason: str
     requirements: tuple[Requirement, ...] = ()
-    conditions: dict[str, float] = field(default_factory=dict)
-    inputs: tuple[dict, ...] = ()
+    conditions: Mapping[str, float] = field(default_factory=dict)
+    inputs: tuple[Mapping, ...] = ()
     operation: str = ""
-    alternatives: tuple[dict, ...] = ()
+    alternatives: tuple[Mapping, ...] = ()
     dependencies: tuple[DataRequest, ...] = ()
 
     def __post_init__(self) -> None:
@@ -523,22 +780,26 @@ class ThermochemicalCalculation:
             "out_of_range",
             "not_applicable",
         }:
-            raise ValueError("unknown thermochemical calculation status")
-        if (self.status == "computed") != (self.value is not None):
-            raise ValueError("only computed thermochemical quantities may have a value")
-        if self.value is not None and (isinstance(self.value, bool) or not isfinite(self.value)):
-            raise ValueError("thermochemical calculation value must be finite")
+            raise ValueError("unknown quantity calculation status")
+        validate_calculation_value(self.status, self.value, self.requirements)
         if not isinstance(self.unit, str) or not self.unit:
-            raise ValueError("thermochemical calculation unit must be nonempty")
+            raise ValueError("quantity calculation unit must be nonempty")
         if not isinstance(self.reason, str) or not self.reason:
-            raise ValueError("thermochemical calculation reason must be nonempty")
+            raise ValueError("quantity calculation reason must be nonempty")
         if any(not isinstance(item, Requirement) for item in self.requirements):
-            raise ValueError("thermochemical calculation requirements must be typed")
+            raise ValueError("quantity calculation requirements must be typed")
         if any(
             not isinstance(name, str) or not name or isinstance(value, bool) or not isfinite(value)
             for name, value in self.conditions.items()
         ):
-            raise ValueError("thermochemical calculation conditions must be finite quantities")
+            raise ValueError("quantity calculation conditions must be finite quantities")
         object.__setattr__(self, "requirements", tuple(dict.fromkeys(self.requirements)))
-        if any(not isinstance(item, dict) for item in self.inputs):
+        if any(not isinstance(item, Mapping) for item in self.inputs):
             raise ValueError("calculation inputs must reference scientific records")
+        object.__setattr__(self, "conditions", owned_value(self.conditions))
+        for name in ("inputs", "alternatives"):
+            object.__setattr__(self, name, tuple(owned_value(item) for item in getattr(self, name)))
+        object.__setattr__(self, "dependencies", tuple(self.dependencies))
+
+    def __deepcopy__(self, memo: dict) -> QuantityCalculation:
+        return self

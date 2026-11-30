@@ -1,106 +1,330 @@
-schema_version: 1
-pair:
-  family: neutral_neutral
-  projectile: CFO
-  target: CF3
 channels:
-- id: CFO_CF3_to_CF4_CO
-  type: reactive_scattering
-  products:
-  - species: CF4
-    n: 1
-  - species: CO
-    n: 1
-  status: literature_supported
-  data:
+- data:
     datasets:
-    - id: ds_CFO_CF3_to_CF4_CO_rate
+    - form: constant
+      id: ds_CFO_CF3_to_CF4_CO_rate
       kind: rate_coefficient
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      observable: reaction_rate
       parameters:
         value: 9.999999999999999e-18
-        source_value: 1.0e-11
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature_mechanism
-        source_id: doi:10.1007/s11090-013-9513-1
+        applicability_review: R21-R60 coefficients are adopted by this model at gas
+          temperature 700 K. Only this point is reviewed; no temperature-independent
+          elementary rate or other-temperature extrapolation is established.
         citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
           (2014), Table 1.
-        url: https://doi.org/10.1007/s11090-013-9513-1
+        primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
         record_id: R50
-        primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+        source_id: doi:10.1007/s11090-013-9513-1
         source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
-        applicability_review: R21-R60 coefficients are adopted by this model at gas
-          temperature 700 K. Only this point is reviewed; no temperature-independent
-          elementary rate or other-temperature extrapolation is established.
+        source_type: literature_mechanism
+        url: https://doi.org/10.1007/s11090-013-9513-1
+      source_declaration:
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_CFO_CF3_to_CF4_CO_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 1.0e-11
+          value: 9.999999999999999e-18
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: R21-R60 coefficients are adopted by this model at
+            gas temperature 700 K. Only this point is reviewed; no temperature-independent
+            elementary rate or other-temperature extrapolation is established.
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+          record_id: R50
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 700.0
+          minimum: 700.0
+          quantity: gas_temperature
+          unit: K
       status: literature_supported
-      reaction_order: 2
-      observable: reaction_rate
+      unit: m3/s
       validity:
-        quantity: gas_temperature
-        minimum: 700.0
         maximum: 700.0
+        minimum: 700.0
+        quantity: gas_temperature
         unit: K
-      form: constant
-      review_scope:
-      - rate_coefficient
+  id: CFO_CF3_to_CF4_CO
+  products:
+  - n: 1
+    species: CF4
+  - n: 1
+    species: CO
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
     citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
       Table 1.
-    url: https://doi.org/10.1007/s11090-013-9513-1
     record_id: R50
-- id: CFO_CF3_to_CF2O_CF2
-  type: reactive_scattering
-  products:
-  - species: CF2O
-    n: 1
-  - species: CF2
-    n: 1
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: literature_supported
-  data:
+  type: reactive_scattering
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_CFO_CF3_to_CF4_CO_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 9.999999999999999e-18
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: R21-R60 coefficients are adopted by this model at
+            gas temperature 700 K. Only this point is reviewed; no temperature-independent
+            elementary rate or other-temperature extrapolation is established.
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+          record_id: R50
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        source_declaration:
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_CFO_CF3_to_CF4_CO_rate
+          kind: rate_coefficient
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 1.0e-11
+            value: 9.999999999999999e-18
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: R21-R60 coefficients are adopted by this model at
+              gas temperature 700 K. Only this point is reviewed; no temperature-independent
+              elementary rate or other-temperature extrapolation is established.
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014), Table 1.
+            primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+            record_id: R50
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          status: literature_supported
+          unit: m3/s
+          validity:
+            maximum: 700.0
+            minimum: 700.0
+            quantity: gas_temperature
+            unit: K
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 700.0
+          minimum: 700.0
+          quantity: gas_temperature
+          unit: K
+    id: CFO_CF3_to_CF4_CO
+    products:
+    - n: 1
+      species: CF4
+    - n: 1
+      species: CO
+    provenance: &id001
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014), Table 1.
+      record_id: R50
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: literature_supported
+    type: reactive_scattering
+    source: *id001
+  reactants:
+  - species: CFO
+    n: 1.0
+  - species: CF3
+    n: 1.0
+- data:
     datasets:
-    - id: ds_CFO_CF3_to_CF2O_CF2_rate
+    - form: constant
+      id: ds_CFO_CF3_to_CF2O_CF2_rate
       kind: rate_coefficient
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      observable: reaction_rate
       parameters:
         value: 9.999999999999999e-18
-        source_value: 1.0e-11
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature_mechanism
-        source_id: doi:10.1007/s11090-013-9513-1
-        citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
-          (2014), Table 1.
-        url: https://doi.org/10.1007/s11090-013-9513-1
-        record_id: R51
-        primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
-        source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
         applicability_review: R21-R60 coefficients are adopted by this model at gas
           temperature 700 K. Only this point is reviewed; no temperature-independent
           elementary rate or other-temperature extrapolation is established.
+        citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014), Table 1.
+        primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+        record_id: R51
+        source_id: doi:10.1007/s11090-013-9513-1
+        source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+        source_type: literature_mechanism
+        url: https://doi.org/10.1007/s11090-013-9513-1
+      source_declaration:
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_CFO_CF3_to_CF2O_CF2_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 1.0e-11
+          value: 9.999999999999999e-18
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: R21-R60 coefficients are adopted by this model at
+            gas temperature 700 K. Only this point is reviewed; no temperature-independent
+            elementary rate or other-temperature extrapolation is established.
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+          record_id: R51
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 700.0
+          minimum: 700.0
+          quantity: gas_temperature
+          unit: K
       status: literature_supported
-      reaction_order: 2
-      observable: reaction_rate
+      unit: m3/s
       validity:
-        quantity: gas_temperature
-        minimum: 700.0
         maximum: 700.0
+        minimum: 700.0
+        quantity: gas_temperature
         unit: K
-      form: constant
-      review_scope:
-      - rate_coefficient
+  id: CFO_CF3_to_CF2O_CF2
+  products:
+  - n: 1
+    species: CF2O
+  - n: 1
+    species: CF2
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
     citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
       Table 1.
-    url: https://doi.org/10.1007/s11090-013-9513-1
     record_id: R51
-metadata:
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: literature_supported
+  type: reactive_scattering
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_CFO_CF3_to_CF2O_CF2_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 9.999999999999999e-18
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: R21-R60 coefficients are adopted by this model at
+            gas temperature 700 K. Only this point is reviewed; no temperature-independent
+            elementary rate or other-temperature extrapolation is established.
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+          record_id: R51
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        source_declaration:
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_CFO_CF3_to_CF2O_CF2_rate
+          kind: rate_coefficient
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 1.0e-11
+            value: 9.999999999999999e-18
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: R21-R60 coefficients are adopted by this model at
+              gas temperature 700 K. Only this point is reviewed; no temperature-independent
+              elementary rate or other-temperature extrapolation is established.
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014), Table 1.
+            primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+            record_id: R51
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          status: literature_supported
+          unit: m3/s
+          validity:
+            maximum: 700.0
+            minimum: 700.0
+            quantity: gas_temperature
+            unit: K
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 700.0
+          minimum: 700.0
+          quantity: gas_temperature
+          unit: K
+    id: CFO_CF3_to_CF2O_CF2
+    products:
+    - n: 1
+      species: CF2O
+    - n: 1
+      species: CF2
+    provenance: &id002
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014), Table 1.
+      record_id: R51
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: literature_supported
+    type: reactive_scattering
+    source: *id002
+  reactants:
+  - species: CFO
+    n: 1.0
+  - species: CF3
+    n: 1.0
+metadata:
   notes:
   - Source-table reaction retained independently of numerical solver readiness.
+pair:
+  family: neutral
+  projectile: CFO
+  target: CF3

@@ -17,9 +17,10 @@ import pytest
 from PIL import Image
 
 from reactgen import export
-from reactgen.case import Case, Limits
+from reactgen.case import Case, Conditions, Limits
 from reactgen.cli import main
-from reactgen.evidence import EvidenceCatalog
+from reactgen.data_requests import DataRequest, bound_request
+from reactgen.evidence import EvidenceCatalog, snapshot_reaction
 from reactgen.model import Requirement
 from reactgen.network_matrix import (
     MAX_MATRIX_COLUMNS,
@@ -28,6 +29,9 @@ from reactgen.network_matrix import (
     network_matrix_png,
 )
 from reactgen.pipeline import analyze
+from reactgen.quantities import QuantityResult
+from reactgen.reaction_selection import selected_reactions
+from reactgen.records import reaction_record_payload
 from reactgen.views import view
 
 
@@ -38,7 +42,13 @@ def _matrix_document(count: int) -> dict:
             "id": "Ar@ground",
             "composition": {"Ar": 1},
             "charge": 0,
-            "state": {"kind": "ground", "resolution": "resolved", "label": ""},
+            "state": {
+                "kind": "ground",
+                "scope": "level",
+                "label": "",
+                "lifetime_class": "unspecified",
+            },
+            "identity_scope": "state",
             "phase": "gas",
             "structure": None,
             "classes": ["feed"],
@@ -56,11 +66,38 @@ def _matrix_document(count: int) -> dict:
         for index in range(count)
     ]
     return {
-        "input": {"gases": ["Ar"]},
-        "metadata": {"generation": {"scope": "Rendering fixture only."}},
+        "input": {
+            "gases": ["Ar"],
+            "conditions": {},
+            "limits": Limits(max_atoms=1, max_reactions=max(1, count)).document(),
+        },
+        "metadata": {
+            "supply_state_ids": ["Ar@ground"],
+            "generation": {"complete": True, "scope": "Rendering fixture only."},
+        },
         "states": states,
         "reactions": reactions,
     }
+
+
+def test_matrix_keeps_long_state_labels_clear_of_reaction_columns():
+    saved = _matrix_document(1)
+    common = {
+        "case_name": "long label",
+        "states": saved["states"],
+        "reactions": saved["reactions"],
+    }
+    short = network_matrix_png(**common, state_names={"Ar@ground": "Ar"})
+    long = network_matrix_png(**common, state_names={"Ar@ground": "W" * 120})
+    with Image.open(BytesIO(short)) as before, Image.open(BytesIO(long)) as after:
+        assert after.width > before.width + 500
+        assert after.info["reactgen.matrix_columns_px"] == before.info["reactgen.matrix_columns_px"]
+        assert (
+            after.info["reactgen.reaction_ids_sha256"]
+            == before.info["reactgen.reaction_ids_sha256"]
+        )
+        matrix_start = after.width - 55 - int(after.info["reactgen.matrix_columns_px"])
+        assert len(after.crop((matrix_start - 23, 223, matrix_start, 241)).getcolors()) == 1
 
 
 @pytest.mark.parametrize("count", [0, 1, 8000, 8001, 10000, 16001])
@@ -144,9 +181,15 @@ def test_split_matrix_index_preserves_previous_panels_after_publish_failure(
 def test_cli_reports_the_split_matrix_index(tmp_path: Path, monkeypatch, capsys) -> None:
     from reactgen import views
 
-    monkeypatch.setattr(export, "read", lambda path: {})
+    saved = tmp_path / "saved"
+    export.write(
+        saved,
+        analyze(
+            Case("matrix", ("Ar",), limits=Limits(max_depth=1)), EvidenceCatalog.load_paths(())
+        ),
+    )
     monkeypatch.setattr(views, "view", lambda *args, **kwargs: tmp_path / "matrix.html")
-    assert main(["view", "saved", "--kind", "matrix", "--out", str(tmp_path)]) == 0
+    assert main(["view", str(saved), "--kind", "matrix", "--out", str(tmp_path)]) == 0
     assert "Split matrix: open" in capsys.readouterr().out
 
 
@@ -177,7 +220,10 @@ def test_network_preserves_saved_scientific_meaning_without_reassessment(
     tmp_path: Path, monkeypatch
 ) -> None:
     saved = export.document(
-        analyze(Case("meaning", ("Ar",), limits=Limits(max_depth=1)), EvidenceCatalog.load(None))
+        analyze(
+            Case("meaning", ("Ar",), Conditions(gas_temperature_K=700), limits=Limits(max_depth=1)),
+            EvidenceCatalog.load_paths(()),
+        )
     )
     reaction = saved["reactions"][0]
     state_id = reaction["reactants"][0]["species"]
@@ -196,8 +242,10 @@ def test_network_preserves_saved_scientific_meaning_without_reassessment(
         ],
         dependencies=[[state_id, "state"]],
     )
-    reaction["thermochemical_calculations"] = {
-        "delta_h_eV": {
+    enthalpy_request = DataRequest(reaction["id"], "delta_h_eV")
+    saved["quantity_results"][enthalpy_request.key] = QuantityResult(
+        enthalpy_request,
+        {
             "status": "computed",
             "value": 0,
             "unit": "eV",
@@ -207,17 +255,19 @@ def test_network_preserves_saved_scientific_meaning_without_reassessment(
                 "delta_h_standard_pressure_Pa": 100000,
             },
         },
-    }
-    reaction["data_use"].update(
-        status="needs_transform",
-        kind="sticking_coefficient",
-        value=0,
-        unit="1",
-        dataset_id="adopted",
-        disagreements=["alternative"],
-        reason="Saved selection and applicability reason.",
+    ).document()
+    rate_request = bound_request(
+        DataRequest(reaction["id"], "rate_coefficient"), Conditions(gas_temperature_K=700)
     )
-    use = reaction["data_use"]
+    use = {
+        "status": "needs_transform",
+        "kind": "sticking_coefficient",
+        "value": 0,
+        "unit": "1",
+        "dataset_id": "adopted",
+        "disagreements": ["alternative"],
+        "reason": "Saved selection and applicability reason.",
+    }
     use["requirements"] = [
         asdict(Requirement(role, "adopted", quantity, use["reason"]))
         for role, quantity in (
@@ -225,6 +275,7 @@ def test_network_preserves_saved_scientific_meaning_without_reassessment(
             ("transforms", "surface_flux_conversion"),
         )
     ]
+    saved["quantity_results"][rate_request.key] = QuantityResult(rate_request, use).document()
     reaction["evidence"]["overlay_datasets"] = [
         {
             "id": "adopted",
@@ -239,7 +290,19 @@ def test_network_preserves_saved_scientific_meaning_without_reassessment(
             "source": {"citation": "Competing source"},
         },
     ]
-    saved["input"]["conditions"] = {"gas_temperature_K": 700}
+    threshold = snapshot_reaction(
+        {
+            "id": "declared-threshold",
+            "reaction": reaction["equation"],
+            "type": reaction["process"],
+            "energy_properties": {
+                "threshold_eV": {"value": 12.5, "unit": "eV", "definition": "channel_threshold"}
+            },
+        },
+        datasets=(),
+    )
+    assert threshold is not None
+    reaction["evidence"]["records"].append(reaction_record_payload(threshold))
     before = copy.deepcopy(saved)
 
     def forbidden(*args, **kwargs):
@@ -248,19 +311,30 @@ def test_network_preserves_saved_scientific_meaning_without_reassessment(
     monkeypatch.setattr("reactgen.numeric.data_use", forbidden)
     monkeypatch.setattr("reactgen.assessment.evaluate", forbidden)
     html = view(saved, tmp_path, "network").read_text(encoding="utf-8")
-    scripts = re.findall(r"<script[^>]*>(.*?)</script>", html, re.DOTALL)
-    assert len(scripts) == 2
-    payload = json.loads(scripts[0])
+    scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html, re.DOTALL)
+    encoded_data = next(
+        content for attributes, content in scripts if 'id="network-data"' in attributes
+    )
+    executable = "\n".join(
+        content for attributes, content in scripts if 'type="application/json"' not in attributes
+    )
+    assert "</script><script>alert('never')</script>" not in html
+    payload = json.loads(encoded_data)
     shown = next(item for item in payload["reactions"] if item["id"] == reaction["id"])
     shown_state = next(item for item in payload["states"] if item["id"] == state_id)
     assert shown["assessments"] == reaction["assessments"]
-    assert shown["thermochemical_calculations"] == reaction["thermochemical_calculations"]
-    assert shown["data_use"] == reaction["data_use"]
+    assert shown["quantity_results"] == {
+        key: value
+        for key, value in saved["quantity_results"].items()
+        if value["target"] == reaction["id"]
+    }
     assert shown["evidence"] == reaction["evidence"]
     assert shown_state["assessments"] == state["assessments"]
     assert shown_state["evidence"] == state["evidence"]
-    assert shown["numerical_requirements"]["external_models"] == ["electron_energy_distribution"]
-    assert shown["numerical_requirements"]["user_inputs"] == []
+    assert {
+        item["responsibility"]
+        for item in shown["quantity_results"][rate_request.key]["requirements"]
+    } == {"external_models", "transforms"}
     assert "700 K" in payload["conditions_text"]
     assert saved == before
     if shutil.which("node") is not None:
@@ -276,15 +350,18 @@ assert.ok(el('sources').innerHTML.includes('&lt;/script&gt;'));
 assert.ok(!el('sources').innerHTML.includes('<script>'));
 assert.ok(el('sources').innerHTML.includes('Competing source'));
 assert.ok(el('energy-values').innerHTML.includes('ΔH reference temperature / K</dt><dd>0'));
+assert.ok(!el('energy-values').innerHTML.includes('ΔH reference temperature / K</dt><dd>700'));
+assert.ok(el('numerical-use').innerHTML.includes('700 K'));
 assert.ok(!el('energy-values').innerHTML.includes('12.5'));
-assert.ok(el('sources').innerHTML.includes('Source-declared threshold</dt><dd>12.5 eV'));
+assert.ok(el('sources').innerHTML.includes('threshold_eV'));
+assert.ok(el('sources').innerHTML.includes('12.5'));
 assert.ok(el('participant-assertions').innerHTML.includes('Saved state evidence'));
 assert.ok(el('assessments').innerHTML.includes('participant support &lt;claim&gt;'));
 assert.ok(el('assessments').innerHTML.includes('Binding is not observed existence.'));
 assert.ok(el('assessments').innerHTML.includes('Depends on:'));
 """
         encoded = json.dumps(
-            {"source": _DOM_STUB + "\n" + scripts[-1] + "\n" + assertions, "data": scripts[0]}
+            {"source": _DOM_STUB + "\n" + executable + "\n" + assertions, "data": encoded_data}
         )
         completed = subprocess.run(  # noqa: S603 - discovered local runtime, no shell
             [str(shutil.which("node")), "--input-type=commonjs", "-e", _RUN_JS],
@@ -294,6 +371,49 @@ assert.ok(el('assessments').innerHTML.includes('Depends on:'));
             check=False,
         )
         assert completed.returncode == 0, completed.stderr
+
+
+def test_other_request_point_is_visible_without_supplying_the_case_point(tmp_path):
+    point = Conditions(gas_temperature_K=300, thermochemistry_standard_pressure_Pa=100000)
+    saved = export.document(
+        analyze(Case("points", ("Ar",), point, limits=Limits(max_depth=1)), EvidenceCatalog())
+    )
+    reaction = saved["reactions"][0]
+    requests = []
+    for temperature, status, value in ((300, "unavailable", None), (500, "computed", 2.0)):
+        request = bound_request(
+            DataRequest(
+                reaction["id"], "delta_g_eV", conditions={"gas_temperature_K": temperature}
+            ),
+            point,
+        )
+        requests.append(request)
+        saved["quantity_results"][request.key] = QuantityResult(
+            request,
+            {
+                "status": status,
+                "value": value,
+                "unit": "eV",
+                "reason": "retained point-specific result",
+                "conditions": {
+                    "gas_temperature_K": temperature,
+                    "thermochemistry_standard_pressure_Pa": 100000,
+                },
+            },
+        ).document()
+    assert not selected_reactions(saved, available=("delta_g_eV",))
+    html = view(saved, tmp_path, "network").read_text(encoding="utf-8")
+    encoded = re.search(r'<script id="network-data" type="application/json">(.*?)</script>', html)
+    assert encoded is not None
+    displayed = next(
+        row for row in json.loads(encoded.group(1))["reactions"] if row["id"] == reaction["id"]
+    )
+    assert displayed["quantity_results"][requests[0].key]["status"] == "unavailable"
+    assert displayed["quantity_results"][requests[1].key]["value"] == 2.0
+    assert (
+        displayed["quantity_results"][requests[1].key]["request"]["conditions"]["gas_temperature_K"]
+        == 500
+    )
 
 
 _RUN_JS = """
@@ -355,7 +475,7 @@ assert.ok(el('pathway-related-list').innerHTML.includes('Unreachable reactants:'
 assert.ok(el('pathway-summary').textContent.includes('One shortest support'));
 const step = reactionById.get([...path.reactions][0]);
 assert.ok(el('pathway-graph').innerHTML.includes(`data-reaction-id="${{step.id}}"`));
-assert.ok(el('pathway-graph').innerHTML.includes(`>${{esc(step.reaction_type)}}</text>`));
+assert.ok(el('pathway-graph').innerHTML.includes(`>${{esc(step.process_label)}}</text>`));
 assert.ok(el('pathway-graph').innerHTML.includes('>Target</text>'));
 assert.ok(!el('pathway-graph').innerHTML.includes('>R1</text>'));
 const diagram = pathwayDiagram(data.pathway_requested_target, path, reachability);
@@ -489,7 +609,7 @@ assert.ok(!matrix.includes('consistency: unknown'));
 stateById.set('e', {id:'e', name:'e'});
 const electron = n => ({species:'e', n});
 for (const [id, n] of [['first',1],['parallel',2],['later',3]]) {
-  reactionById.set(id, {id, family:'electron', reaction_type:'test',
+  reactionById.set(id, {id, family:'electron', process_label:'test',
     diagram_reactants:[electron(1)], diagram_products:[electron(n)]});
 }
 const reactionIds = new Set(['first','parallel','later']);

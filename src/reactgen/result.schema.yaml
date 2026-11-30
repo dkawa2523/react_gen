@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "reactgen canonical analysis result version 5",
+  "title": "reactgen canonical analysis result",
   "type": "object",
   "properties": {
     "input": {
@@ -47,6 +47,18 @@
             "surface_temperature_K": {
               "type": "number",
               "exclusiveMinimum": 0
+            },
+            "projectile_temperature_K": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "target_temperature_K": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "distribution_model": {
+              "type": "string",
+              "minLength": 1
             },
             "electron_energy_eV": {
               "type": "number",
@@ -136,9 +148,6 @@
               "type": "integer",
               "minimum": 1
             },
-            "max_charge_abs": {
-              "const": 1
-            },
             "max_leaving_atoms": {
               "type": "integer",
               "minimum": 1
@@ -159,7 +168,6 @@
             "max_depth",
             "max_species",
             "max_reactions",
-            "max_charge_abs",
             "max_leaving_atoms"
           ],
           "additionalProperties": false
@@ -278,13 +286,10 @@
       "type": "object",
       "properties": {
         "schema_version": {
-          "const": 5
+          "const": 15
         },
         "generator_version": {
           "type": "string"
-        },
-        "helper_view_format": {
-          "const": 12
         },
         "evidence_snapshot_hash": {
           "type": "string",
@@ -314,18 +319,6 @@
             },
             "stop_reason": {
               "type": "string"
-            },
-            "limits": {
-              "type": "object",
-              "properties": {
-                "expand_unresolved_states": {
-                  "type": "boolean"
-                }
-              },
-              "additionalProperties": {
-                "type": "integer",
-                "minimum": 1
-              }
             },
             "scope": {
               "type": "string"
@@ -362,16 +355,9 @@
             "complete",
             "completion",
             "stop_reason",
-            "limits",
             "scope"
           ],
           "additionalProperties": false
-        },
-        "judgment_scope": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
         },
         "supply_state_ids": {
           "type": "array",
@@ -388,6 +374,13 @@
           },
           "uniqueItems": true
         },
+        "model_state_definitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/model_state_definition"
+          },
+          "uniqueItems": true
+        },
         "verified_state_aliases": {
           "type": "object",
           "propertyNames": {
@@ -396,6 +389,93 @@
           "additionalProperties": {
             "type": "string",
             "minLength": 1
+          }
+        },
+        "molecular_source_bindings": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^record-ref:[0-9a-f]{64}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "propertyNames": {
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "const": "bound"
+                    },
+                    "target": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "target"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "const": "unbound"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "const": "unresolved"
+                    },
+                    "reason": {
+                      "const": "graph_unavailable"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "charge_pair_correspondences": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^quantity_[0-9a-f]{16}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "request": {
+                "$ref": "#/$defs/data_request"
+              },
+              "correspondence": {
+                "enum": [
+                  "ordinary",
+                  "named",
+                  "unresolved"
+                ]
+              }
+            },
+            "required": [
+              "request",
+              "correspondence"
+            ],
+            "additionalProperties": false
           }
         },
         "input_structure_bindings": {
@@ -426,6 +506,75 @@
             ],
             "additionalProperties": false
           }
+        },
+        "backends": {
+          "type": "object",
+          "properties": {
+            "rdkit": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "reaction_aliases": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^rxn_[0-9a-f]{12}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^rxn_[0-9a-f]{12}$"
+          }
+        },
+        "event_overlap_unresolved": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "reaction_ids": {
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^rxn_[0-9a-f]{12}$"
+                }
+              },
+              "process_descriptions": {
+                "type": "array",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "reason": {
+                "const": "event_role_equivalence_unresolved"
+              },
+              "next_action": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "reaction_ids",
+              "process_descriptions",
+              "reason",
+              "next_action"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "reaction_declarations": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^rxn_[0-9a-f]{12}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/reaction_declaration"
+          }
         }
       },
       "required": [
@@ -433,9 +582,9 @@
         "generator_version",
         "evidence_snapshot_hash",
         "generation",
-        "judgment_scope",
-        "helper_view_format",
-        "supply_state_ids"
+        "supply_state_ids",
+        "molecular_source_bindings",
+        "charge_pair_correspondences"
       ],
       "additionalProperties": false
     },
@@ -479,13 +628,6 @@
             "reactions"
           ],
           "additionalProperties": false
-        },
-        "data_use": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "integer",
-            "minimum": 0
-          }
         },
         "interpretation": {
           "type": "string"
@@ -561,16 +703,7 @@
               ],
               "additionalProperties": false
             },
-            "coefficient_use": {
-              "$ref": "#/$defs/coverage_counts"
-            },
             "native_quantities": {
-              "type": "object",
-              "additionalProperties": {
-                "$ref": "#/$defs/coverage_counts"
-              }
-            },
-            "thermochemical_calculations": {
               "type": "object",
               "additionalProperties": {
                 "$ref": "#/$defs/coverage_counts"
@@ -578,25 +711,41 @@
             },
             "interpretation": {
               "type": "string"
+            },
+            "quantities": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/coverage_counts"
+              }
             }
           },
           "required": [
             "judgments",
             "targets",
-            "coefficient_use",
             "native_quantities",
-            "thermochemical_calculations",
-            "interpretation"
+            "interpretation",
+            "quantities"
           ],
           "additionalProperties": false
+        },
+        "quantities": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       },
       "required": [
         "state_count",
         "reaction_count",
         "judgments",
-        "data_use",
-        "interpretation"
+        "interpretation",
+        "quantities",
+        "coverage"
       ],
       "additionalProperties": false
     },
@@ -679,7 +828,7 @@
     "scientific_records": {
       "type": "object",
       "additionalProperties": {
-        "type": "object"
+        "$ref": "#/$defs/scientific_record"
       }
     },
     "calculation_reports": {
@@ -733,6 +882,11 @@
           },
           "uniqueItems": true
         },
+        "independent_keys": {
+          "type": "array",
+          "items": {"type": "string"},
+          "uniqueItems": true
+        },
         "selection_pending": {
           "type": "array",
           "items": {
@@ -752,6 +906,7 @@
         "coverage",
         "representation",
         "required_keys",
+        "independent_keys",
         "selection_pending",
         "completion"
       ],
@@ -856,6 +1011,114 @@
         },
         "selection_policy": {
           "type": "object"
+        },
+        "label": {
+          "enum": [
+            "satisfied",
+            "not_satisfied",
+            "not_applicable",
+            "available",
+            "computed",
+            "excluded",
+            "out_of_range",
+            "conflicting_data",
+            "unresolved",
+            "data_missing",
+            "identity_unresolved",
+            "input_missing",
+            "interface_unsupported",
+            "model_unsupported",
+            "review_required",
+            "selection_required"
+          ]
+        },
+        "blocking_causes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "data_missing",
+              "identity_unresolved",
+              "input_missing",
+              "interface_unsupported",
+              "model_unsupported",
+              "review_required",
+              "selection_required"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "reason": {
+          "type": "string"
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/dataset_assessment"
+          }
+        },
+        "dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "estimated": {
+          "type": "boolean"
+        },
+        "disagreements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1
+        },
+        "conditions": {
+          "type": "object"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/quantity_input"
+          }
+        },
+        "operation": {
+          "type": "string"
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "inputs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/quantity_input"
+                }
+              }
+            }
+          }
         }
       },
       "required": [
@@ -863,9 +1126,55 @@
         "target",
         "quantity",
         "status",
-        "record_refs"
+        "requirements",
+        "record_refs",
+        "selected_record_refs",
+        "selection_policy",
+        "label",
+        "blocking_causes"
       ],
-      "additionalProperties": true
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "operation"
+            ]
+          },
+          "then": {
+            "required": [
+              "value",
+              "unit",
+              "inputs",
+              "reason"
+            ],
+            "properties": {
+              "unit": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "datasets"
+            ]
+          },
+          "then": {
+            "required": [
+              "dataset_id",
+              "kind",
+              "value",
+              "unit",
+              "estimated",
+              "disagreements",
+              "scope"
+            ]
+          }
+        }
+      ]
     },
     "assessment": {
       "type": "object",
@@ -1053,22 +1362,40 @@
           "type": "object",
           "properties": {
             "kind": {
-              "type": "string"
-            },
-            "resolution": {
               "enum": [
-                "lumped",
-                "resolved"
+                "ground",
+                "electronic",
+                "vibrational",
+                "rotational",
+                "rovibronic",
+                "electron",
+                "unspecified"
+              ]
+            },
+            "scope": {
+              "enum": [
+                "level",
+                "term",
+                "group",
+                "hypothesis"
               ]
             },
             "label": {
               "type": "string"
+            },
+            "lifetime_class": {
+              "enum": [
+                "unspecified",
+                "metastable",
+                "resonant_radiative"
+              ]
             }
           },
           "required": [
             "kind",
-            "resolution",
-            "label"
+            "scope",
+            "label",
+            "lifetime_class"
           ],
           "additionalProperties": false
         },
@@ -1113,71 +1440,6 @@
           "type": "string",
           "minLength": 1
         },
-        "collision_properties": {
-          "type": "object",
-          "propertyNames": {
-            "enum": [
-              "mass_amu",
-              "dipole_moment_D",
-              "polarizability_A3",
-              "collision_radius_A"
-            ]
-          },
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "unit": {
-                "enum": [
-                  "amu",
-                  "D",
-                  "A3",
-                  "A"
-                ]
-              },
-              "value": {
-                "type": [
-                  "number",
-                  "null"
-                ],
-                "minimum": 0
-              },
-              "status": {
-                "enum": [
-                  "qualified",
-                  "conflict"
-                ]
-              },
-              "records": {
-                "type": "array",
-                "minItems": 1,
-                "uniqueItems": true,
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "record_id": {
-                      "type": "string"
-                    },
-                    "record_ref": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "record_id",
-                    "record_ref"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            },
-            "required": [
-              "unit",
-              "value",
-              "status",
-              "records"
-            ],
-            "additionalProperties": false
-          }
-        },
         "state_axes": {
           "type": "object",
           "properties": {
@@ -1204,7 +1466,26 @@
         },
         "evidence": {
           "type": "object",
-          "additionalProperties": true
+          "required": [
+            "match",
+            "records",
+            "related_records"
+          ],
+          "additionalProperties": true,
+          "properties": {
+            "records": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scientific_record"
+              }
+            },
+            "related_records": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scientific_record"
+              }
+            }
+          }
         },
         "assessments": {
           "type": "object",
@@ -1220,12 +1501,21 @@
             },
             "electron_binding": {
               "$ref": "#/$defs/assessment"
+            },
+            "identity": {
+              "$ref": "#/$defs/assessment"
             }
           },
           "required": [
             "consistency"
           ],
           "additionalProperties": false
+        },
+        "identity_scope": {
+          "enum": [
+            "state",
+            "composition"
+          ]
         }
       },
       "required": [
@@ -1241,7 +1531,8 @@
         "structure",
         "state_axes",
         "evidence",
-        "assessments"
+        "assessments",
+        "identity_scope"
       ],
       "additionalProperties": false
     },
@@ -1307,44 +1598,53 @@
         "equation": {
           "type": "string"
         },
-        "reaction_type": {
-          "type": "string"
-        },
         "evidence": {
           "type": "object",
+          "required": [
+            "records",
+            "related_records",
+            "overlay_datasets"
+          ],
           "properties": {
             "observable_records": {
               "type": "array",
               "items": {
-                "type": "object",
-                "required": [
-                  "id",
-                  "equation_key",
-                  "energy_properties",
-                  "channel_scope",
-                  "candidate_scope"
-                ],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "minLength": 1
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/scientific_record"
                   },
-                  "equation_key": {
-                    "type": "array",
-                    "minItems": 4,
-                    "maxItems": 4
-                  },
-                  "energy_properties": {
+                  {
                     "type": "object",
-                    "minProperties": 1
-                  },
-                  "channel_scope": {
-                    "const": "energy_relation"
-                  },
-                  "candidate_scope": {
-                    "const": "reference_only"
+                    "required": [
+                      "id",
+                      "equation_key",
+                      "energy_properties",
+                      "channel_scope",
+                      "candidate_scope"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "equation_key": {
+                        "type": "array",
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "energy_properties": {
+                        "type": "object",
+                        "minProperties": 1
+                      },
+                      "channel_scope": {
+                        "const": "energy_relation"
+                      },
+                      "candidate_scope": {
+                        "const": "reference_only"
+                      }
+                    }
                   }
-                }
+                ]
               }
             },
             "structure_aliases": {
@@ -1357,6 +1657,18 @@
               "type": "object",
               "additionalProperties": {
                 "type": "string"
+              }
+            },
+            "records": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scientific_record"
+              }
+            },
+            "related_records": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scientific_record"
               }
             }
           },
@@ -1388,21 +1700,18 @@
             },
             "energy_comparison": {
               "$ref": "#/$defs/assessment"
+            },
+            "identity": {
+              "$ref": "#/$defs/assessment"
+            },
+            "electron_binding": {
+              "$ref": "#/$defs/assessment"
             }
           },
           "required": [
             "consistency"
           ],
           "additionalProperties": false
-        },
-        "data_use": {
-          "$ref": "#/$defs/data_use"
-        },
-        "thermochemical_calculations": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/thermochemical_calculation"
-          }
         },
         "transformation": {
           "type": "object"
@@ -1421,7 +1730,6 @@
         "surface",
         "stabilization",
         "equation",
-        "reaction_type",
         "evidence",
         "assessments"
       ],
@@ -1441,124 +1749,6 @@
       "required": [
         "species",
         "n"
-      ],
-      "additionalProperties": false
-    },
-    "data_use": {
-      "type": "object",
-      "properties": {
-        "status": {
-          "enum": [
-            "coefficient",
-            "needs_input",
-            "needs_transform",
-            "unavailable",
-            "conflict",
-            "not_applicable"
-          ]
-        },
-        "dataset_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "kind": {
-          "enum": [
-            "rate_coefficient",
-            "cross_section",
-            "sticking_coefficient",
-            null
-          ]
-        },
-        "value": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "unit": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "reason": {
-          "type": "string"
-        },
-        "estimated": {
-          "type": "boolean"
-        },
-        "datasets": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/dataset_assessment"
-          }
-        },
-        "disagreements": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "uniqueItems": true
-        },
-        "scope": {
-          "type": "string",
-          "minLength": 1
-        },
-        "requirements": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/requirement"
-          },
-          "uniqueItems": true
-        },
-        "label": {
-          "enum": [
-            "satisfied",
-            "not_satisfied",
-            "not_applicable",
-            "available",
-            "computed",
-            "excluded",
-            "out_of_range",
-            "conflicting_data",
-            "unresolved",
-            "data_missing",
-            "identity_unresolved",
-            "input_missing",
-            "interface_unsupported",
-            "model_unsupported",
-            "review_required",
-            "selection_required"
-          ]
-        },
-        "blocking_causes": {
-          "type": "array",
-          "items": {
-            "enum": [
-              "data_missing",
-              "identity_unresolved",
-              "input_missing",
-              "interface_unsupported",
-              "model_unsupported",
-              "review_required",
-              "selection_required"
-            ]
-          },
-          "uniqueItems": true
-        }
-      },
-      "required": [
-        "status",
-        "dataset_id",
-        "kind",
-        "value",
-        "unit",
-        "reason",
-        "estimated",
-        "datasets"
       ],
       "additionalProperties": false
     },
@@ -1659,7 +1849,13 @@
         "status",
         "reason",
         "value",
-        "unit"
+        "unit",
+        "kind",
+        "observable",
+        "scope",
+        "requirements",
+        "label",
+        "blocking_causes"
       ],
       "additionalProperties": false
     },
@@ -1731,6 +1927,22 @@
           "additionalProperties": {
             "$ref": "#/$defs/quantity_selections"
           }
+        },
+        "requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "request": {
+                "$ref": "#/$defs/data_request"
+              },
+              "selection": {
+                "$ref": "#/$defs/quantity_selection"
+              }
+            },
+            "required": ["request", "selection"],
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
@@ -1742,6 +1954,7 @@
           "rate_coefficient",
           "cross_section",
           "sticking_coefficient",
+          "energy_transfer_coefficient",
           "enthalpy_formation_eV",
           "ionization_energy_eV",
           "electron_affinity_eV",
@@ -1754,9 +1967,9 @@
           "collision_radius_A",
           "thermochemical_model",
           "structure_identity",
-          "delta_e_eV",
+          "state_energy_difference_eV",
           "delta_h_standard_eV",
-          "delta_g_standard_eV",
+          "delta_g_eV",
           "threshold_eV",
           "electronic_barrier_eV",
           "zero_point_corrected_barrier_eV"
@@ -1765,106 +1978,6 @@
       "additionalProperties": {
         "$ref": "#/$defs/quantity_selection"
       }
-    },
-    "thermochemical_calculation": {
-      "type": "object",
-      "properties": {
-        "status": {
-          "enum": [
-            "computed",
-            "needs_input",
-            "unavailable",
-            "out_of_range",
-            "not_applicable"
-          ]
-        },
-        "value": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "unit": {
-          "type": "string",
-          "minLength": 1
-        },
-        "reason": {
-          "type": "string",
-          "minLength": 1
-        },
-        "requirements": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/requirement"
-          },
-          "uniqueItems": true
-        },
-        "conditions": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "number"
-          }
-        },
-        "label": {
-          "enum": [
-            "satisfied",
-            "not_satisfied",
-            "not_applicable",
-            "available",
-            "computed",
-            "excluded",
-            "out_of_range",
-            "conflicting_data",
-            "unresolved",
-            "data_missing",
-            "identity_unresolved",
-            "input_missing",
-            "interface_unsupported",
-            "model_unsupported",
-            "review_required",
-            "selection_required"
-          ]
-        },
-        "blocking_causes": {
-          "type": "array",
-          "items": {
-            "enum": [
-              "data_missing",
-              "identity_unresolved",
-              "input_missing",
-              "interface_unsupported",
-              "model_unsupported",
-              "review_required",
-              "selection_required"
-            ]
-          },
-          "uniqueItems": true
-        },
-        "inputs": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "operation": {
-          "type": "string"
-        },
-        "alternatives": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
-      },
-      "required": [
-        "status",
-        "value",
-        "unit",
-        "reason",
-        "requirements",
-        "conditions"
-      ],
-      "additionalProperties": false
     },
     "coverage_counts": {
       "type": "object",
@@ -1997,54 +2110,917 @@
         "unresolved"
       ],
       "additionalProperties": false
-    }
-  },
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "input": {
-            "not": {
-              "required": [
-                "screening"
-              ]
-            }
-          }
+    },
+    "model_state_definition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/state/properties/id"
+        },
+        "composition": {
+          "$ref": "#/$defs/state/properties/composition"
+        },
+        "charge": {
+          "$ref": "#/$defs/state/properties/charge"
+        },
+        "state": {
+          "$ref": "#/$defs/state/properties/state"
+        },
+        "classes": {
+          "$ref": "#/$defs/state/properties/classes"
+        },
+        "origin": {
+          "$ref": "#/$defs/state/properties/origin"
+        },
+        "depth": {
+          "$ref": "#/$defs/state/properties/depth"
+        },
+        "introduced_by": {
+          "$ref": "#/$defs/state/properties/introduced_by"
+        },
+        "phase": {
+          "$ref": "#/$defs/state/properties/phase"
+        },
+        "structure": {
+          "$ref": "#/$defs/state/properties/structure"
+        },
+        "members": {
+          "$ref": "#/$defs/state/properties/members"
+        },
+        "identity_scope": {
+          "$ref": "#/$defs/state/properties/identity_scope"
         }
       },
-      "then": {
-        "properties": {
-          "states": {
-            "items": {
-              "properties": {
-                "assessments": {
-                  "required": [
-                    "state",
-                    "thermochemistry"
-                  ]
-                }
-              }
+      "required": [
+        "id",
+        "composition",
+        "charge",
+        "state",
+        "classes",
+        "origin",
+        "depth",
+        "introduced_by",
+        "phase",
+        "structure",
+        "members",
+        "identity_scope"
+      ],
+      "additionalProperties": false
+    },
+    "scientific_state": {
+      "type": "object",
+      "required": [
+        "id",
+        "composition",
+        "charge",
+        "state",
+        "classes",
+        "introduced_by",
+        "members",
+        "identity_scope"
+      ],
+      "properties": {
+        "composition": {
+          "type": "object"
+        },
+        "state": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "ground",
+                "electronic",
+                "vibrational",
+                "rotational",
+                "rovibronic",
+                "electron",
+                "unspecified"
+              ]
+            },
+            "scope": {
+              "enum": [
+                "level",
+                "term",
+                "group",
+                "hypothesis"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "lifetime_class": {
+              "enum": [
+                "unspecified",
+                "metastable",
+                "resonant_radiative"
+              ]
             }
           },
-          "reactions": {
-            "items": {
-              "required": [
-                "data_use"
-              ],
+          "required": [
+            "kind",
+            "scope",
+            "label",
+            "lifetime_class"
+          ],
+          "additionalProperties": false
+        },
+        "classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "introduced_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "identity_scope": {
+          "enum": [
+            "state",
+            "composition"
+          ]
+        }
+      }
+    },
+    "scientific_property": {
+      "type": "object",
+      "required": [
+        "value",
+        "uncertainty",
+        "formation_reference",
+        "provenance",
+        "review_scope",
+        "source_declaration"
+      ],
+      "properties": {
+        "provenance": {
+          "type": "object"
+        },
+        "review_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uncertainty": {
+          "anyOf": [
+            {
+              "type": "object",
               "properties": {
-                "assessments": {
-                  "required": [
-                    "state",
-                    "thermochemistry",
-                    "reaction_evidence",
-                    "kinetics"
+                "factor": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "enum": [
+                            "nan",
+                            "inf",
+                            "-inf"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "relative": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "enum": [
+                            "nan",
+                            "inf",
+                            "-inf"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "absolute": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "enum": [
+                            "nan",
+                            "inf",
+                            "-inf"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 }
               }
+            },
+            {
+              "type": "null"
             }
+          ]
+        },
+        "formation_reference": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "temperature_K": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "enum": [
+                            "nan",
+                            "inf",
+                            "-inf"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "standard_pressure_Pa": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "enum": [
+                            "nan",
+                            "inf",
+                            "-inf"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "electron_enthalpy_eV": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "enum": [
+                            "nan",
+                            "inf",
+                            "-inf"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reaction_conditions": {
+          "type": "object"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": [
+                    "nan",
+                    "inf",
+                    "-inf"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "scientific_thermo": {
+      "type": "object",
+      "required": [
+        "low",
+        "high",
+        "t_min",
+        "t_mid",
+        "t_max",
+        "standard_pressure_Pa",
+        "provenance",
+        "review_scope",
+        "source_declaration"
+      ],
+      "properties": {
+        "low": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "nan",
+                  "inf",
+                  "-inf"
+                ]
+              }
+            ]
+          }
+        },
+        "high": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "nan",
+                  "inf",
+                  "-inf"
+                ]
+              }
+            ]
+          }
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "review_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "t_min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": [
+                "nan",
+                "inf",
+                "-inf"
+              ]
+            }
+          ]
+        },
+        "t_mid": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": [
+                "nan",
+                "inf",
+                "-inf"
+              ]
+            }
+          ]
+        },
+        "t_max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": [
+                "nan",
+                "inf",
+                "-inf"
+              ]
+            }
+          ]
+        },
+        "standard_pressure_Pa": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "enum": [
+                    "nan",
+                    "inf",
+                    "-inf"
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "scientific_dataset": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "form",
+        "asset",
+        "validity",
+        "uncertainty",
+        "parameters",
+        "reaction_order",
+        "reference_temperature_K",
+        "provenance",
+        "review_scope",
+        "source_declaration"
+      ],
+      "properties": {
+        "parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": [
+                  "nan",
+                  "inf",
+                  "-inf"
+                ]
+              }
+            ]
+          }
+        },
+        "asset": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "reference",
+                "local_path"
+              ],
+              "properties": {
+                "local_path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "validity": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "minimum",
+                "maximum"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncertainty": {
+          "anyOf": [
+            {
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "review_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       }
+    },
+    "scientific_record": {
+      "type": "object",
+      "required": [
+        "id",
+        "provenance",
+        "review_scope",
+        "source_declaration",
+        "candidate_scope"
+      ],
+      "properties": {
+        "candidate_scope": {
+          "enum": [
+            "nominate",
+            "reference_only"
+          ]
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "review_scope": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "candidate": {
+          "$ref": "#/$defs/scientific_state"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/scientific_property"
+          }
+        },
+        "thermo": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/scientific_thermo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "molecular_identity": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "smiles",
+                "source"
+              ],
+              "properties": {
+                "source": {
+                  "type": "object"
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "molecular_identities": {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "smiles",
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "object"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "equation_key": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "prefixItems": [
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scientific_state"
+          }
+        },
+        "datasets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scientific_dataset"
+          }
+        },
+        "energy_properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/scientific_property"
+          }
+        },
+        "calculation_assets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "minLength": 64,
+                "maxLength": 64
+              },
+              "original_path": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "minItems": 1
+        },
+        "endpoint_series": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "candidate"
+            ]
+          },
+          "then": {
+            "required": [
+              "properties",
+              "members"
+            ]
+          },
+          "else": {
+            "required": [
+              "equation_key",
+              "states",
+              "datasets",
+              "energy_properties",
+              "family",
+              "process"
+            ]
+          }
+        }
+      ]
+    },
+    "quantity_input": {
+      "type": "object",
+      "properties": {
+        "request_key": {
+          "type": "string",
+          "pattern": "^quantity_[0-9a-f]{16}$"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coefficient": {
+          "type": "number"
+        }
+      },
+      "not": {
+        "required": [
+          "calculation"
+        ]
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "request_key"
+            ]
+          },
+          "then": {
+            "properties": {
+              "request_key": {
+                "type": "string",
+                "pattern": "^quantity_[0-9a-f]{16}$"
+              },
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "coefficient": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "reaction_declaration": {
+      "type": "object",
+      "properties": {
+        "reaction": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/reaction/properties/id"
+            },
+            "reactants": {
+              "$ref": "#/$defs/reaction/properties/reactants"
+            },
+            "products": {
+              "$ref": "#/$defs/reaction/properties/products"
+            },
+            "family": {
+              "$ref": "#/$defs/reaction/properties/family"
+            },
+            "process": {
+              "$ref": "#/$defs/reaction/properties/process"
+            },
+            "origin": {
+              "$ref": "#/$defs/reaction/properties/origin"
+            },
+            "generation_rule": {
+              "$ref": "#/$defs/reaction/properties/generation_rule"
+            },
+            "depth": {
+              "$ref": "#/$defs/reaction/properties/depth"
+            },
+            "third_body": {
+              "$ref": "#/$defs/reaction/properties/third_body"
+            },
+            "surface": {
+              "$ref": "#/$defs/reaction/properties/surface"
+            },
+            "stabilization": {
+              "$ref": "#/$defs/reaction/properties/stabilization"
+            },
+            "transformation": {
+              "$ref": "#/$defs/reaction/properties/transformation"
+            }
+          },
+          "required": [
+            "id",
+            "reactants",
+            "products",
+            "family",
+            "process",
+            "origin",
+            "generation_rule",
+            "depth",
+            "third_body",
+            "surface",
+            "stabilization",
+            "transformation"
+          ],
+          "additionalProperties": false
+        },
+        "state_aliases": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "reaction",
+        "state_aliases"
+      ],
+      "additionalProperties": false
     }
-  ]
+  }
 }

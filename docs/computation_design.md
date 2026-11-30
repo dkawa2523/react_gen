@@ -1,37 +1,32 @@
 # 独立した気相計算の使い方と設計
 
-気相P0・P1の候補式と経路を調べるために、出典が見つからない端点や指定経路の値を計算で補います。反応候補の網羅性、入射エネルギーの必要条件、化学反応の観測による支持は、それぞれ既存の結果から確認できます。[反応別対応表](reaction_judgment_matrix.md)・[現行の責務](core_design.md)
+必要な気相の端点・準位・熱化学量・指定経路の障壁を、入力した物理モデルで補うためのガイドです。まず量の定義と参照点を選び、状態・構造・核種・モデルを揃えます。計算後は原出力から、その量を指定の反応や状態に使える条件を確認します。[候補生成と証拠評価の責務](core_design.md)
+
+## 計算を選ぶ
+
+| 操作 | 得られる量 | 入力で決めること |
+| --- | --- | --- |
+| `endpoints` | 0 K端点差、対応する解離エネルギー・断熱IE/EA・標準形成量 | 状態と構造、理論水準、対象量、形成量に必要な原子参照 |
+| `levels` | 基底からの調和振動・限定された剛体回転の準位差 | 親端点報告、モード・量子数、回転モデルの適用範囲 |
+| `electronic` | 対応する電子項間の断熱準位差 | 電子項の帰属、同じ核系の端点と電子状態モデル |
+| `thermal` | 指定温度・標準圧での気相の標準反応エンタルピーとGibbsエネルギー | 正味量論に寄与する状態、親端点報告、温度・標準圧、回転対称数と電子縮退度 |
+| `barrier` | 指定経路の電子障壁と調和零点補正後の障壁 | 分離端点、鞍点、両側の原子対応、理論水準 |
+
+端点計算で得る0 K参照差は極小のエネルギーと零点補正から求めます。衝突における全内部エネルギー差の要求 `total_internal_state_difference` では、必要な内部自由度とその状態を別途確定します。計算可能な量、結果から判断する命題、外部モデルが必要な範囲はそれぞれの節を参照してください。[衝突条件とエネルギーの判断](reaction_judgment_matrix.md)
 
 ## 設計と担当
 
-| 処理 | 入力と出力 | 成立を判断する範囲 |
-|---|---|---|
-| 候補生成 | 供給、明示反応、探索用の資料、上限 → 有限候補 | 構成と過程から展開できる候補の範囲。物性参照専用の資料は既知候補の評価に使う。 |
-| 独立計算 | 同定した状態、原子順・核種、構造、計算法、必要な計算条件 → 値と原出力 | 0 K端点は極小と対象状態、有限温度は熱補正と標準状態、障壁は指定電子面の鞍点と端点への接続を確認。 |
-| 準位計算 | 検証済み端点アーカイブとモードまたは回転準位の指定 → 基底からの近似準位エネルギー | 一量子の調和振動、限定された二原子分子の剛体回転。状態の帰属と衝突遷移の支持は別の根拠で確認する。 |
-| 証拠評価 | 実測・文献・計算の記録、審査範囲、採用指定 → 値と原記録 | 対象・定義・相・参照条件を合わせ、適格な値と競合・代替を保持。計算スナップショットは未審査から始まる。 |
-| 物理判定 | 量論・状態・選択した量・衝突条件 → 保存済み命題 | エネルギー必要条件、過程の整合、状態の支持、生成物付きチャネルの支持をそれぞれ評価する。 |
-| 利用者向け出力 | 保存結果 → 反応表、判定表、出典、経路図、DNT | 対象式・条件・命題・値・不足を保存結果から取り出す。 |
+### 準備と実行
 
-`reactgen_compute` は共通の状態ID・量論・単位・記録形式を使います。Psi4アダプターは起動、設定、構造とエンジン結果を扱い、`archive` は入力原本・親アーカイブ・報告と参照専用snapshotの保存を担当します。原本のパスとSHA-256はコアの `calculation_assets` と同じ規則で検証します。端点差・熱補正・指定経路の接続判定は別々の計算です。コアはローカルの科学記録を評価します。Registryへの保存は `rgen adopt` の責務です。 [開発指針](../AGENTS.md)
+独立CLIはjobの原入力と相対参照を読み、設定実行は `requirements` から同じ完全要求を `compute.*` のproviderへ渡します。設定では計算法・構造・多重度などを `inputs` に指定します。`prepare_jobs` が具体的な科学入力と要求ごとの出力の対応を固定し、`execute_job` が実行します。Pythonの `reactgen_compute.resolver.resolve(operation, requests, inputs, out, resources=None, candidates=...)` はこの組合せで、APIの操作名は表の短名です。独立CLIの `prepare` は端点のjobファイルを出力します。
 
-設定実行はrequirementsから同じDataRequestを取得・計算へ渡します。Python入口は `reactgen_compute.resolver.resolve(operation, requests, inputs, out, resources=None, candidates=...)`。対象・量・式・参照点をjobに再記載せず、model/states/固有物理入力を与えます。thermalは親報告を指定するか必要端点を共有計算し、levelsは明示親報告を使います。低位CLIのrun_fileは既存科学jobの正確なbytesと相対参照を保ちます。未指定の必要入力はneeds_input、形式不正・矛盾は入力エラーで、別の科学量として成功にしません。
+producerは量ごとの前提、科学入力、報告への変換を担当します。Psi4アダプターがエンジンを呼び出し、アーカイブ処理が入力・報告・参照専用snapshotを保存します。準位と熱補正の `endpoint_report` は計算に用いる親報告です。準備時にSHA-256へ束縛し、実行時に再照合します。設定実行の熱補正は、親報告の指定がなければ必要端点を同じモデルで共有計算します。相対ファイル参照と原本の検証は、使う計算が担当します。
 
-設定実行と独立APIは`prepare_jobs`と`execute_job`を共有します。前者は完全要求・具体的な科学入力・要求と出力slotの対応を持つ`PreparedJob`と準備不足を返し、後者が実行します。`resolve`は両者の合成です。`DataAttempt`は完全なrequestを保持し、target/quantityだけから元要求を推測しません。prepareの成功はjob成果物で表し、架空の`endpoint_job`物理量は出しません。
+### 原本と数値の受入
 
-`PreparedJob`は要求・科学入力・資源設定の正規snapshotを所有します。元の入力辞書、`payload`・`resources`・`requests`の取得結果、`document()`の投影を変更しても準備済み入力は変わりません。各完全要求の寄与入力を準備してから共有端点をまとめ、全体のjob IDと要求別の入力IDを同じ入力から導きます。バッチを作った後に単独準備を再実行して識別子を復元する経路はありません。
+端点・電子準位・障壁は子プロセスで実行します。独立CLIでは `--timeout-s`、設定では `resources.timeout_s` で期限を指定し、既定は86400秒です。`execution.json` には実効設定、Python実体と実行環境、終了状態、所要時間を記録します。標準出力・標準エラーは原本として参照できます。時間切れや異常終了の部分snapshotは通常の自動採用の対象外です。一部の量まで計算できた正規の部分終了では、成功した量と原因を保管します。モデル範囲外、必要入力の不足、不正な入力、計算失敗を区別します。
 
-各producerは、受け取れる要求、具体的な科学入力の組立て、低位jobの宣言、科学報告からの数量別成否を所有します。`operations`はproducerの明示表を使い、子process・期限・異常終了・原本と成果物の受渡しを担当します。熱補正に必要な端点の共有計算と数量別部分成功は`thermal_jobs`が所有し、汎用runnerへ物理モデル固有の分岐を追加しません。新しい計算を加えるときはproducer側の入力・成立条件・報告変換を実装し、同じ明示表からCLIとconfigの受付範囲を導きます。
-
-configに書いた相対ファイル参照は、計算を所有するproducerの`FILE_FIELDS`で解決します。config共通処理はprovider固有のフィールド名を解釈しません。低位`run_file`は入力の正確なbytesと、そのファイルに対する相対参照を引き続き保持します。
-
-既存親を使う`thermal`と`levels`の準備では、親報告のSHA-256をjobの入力に含めます。実行は成果物を作る前に同じ内容か照合し、差替えや削除があれば入力エラーにします。親を更新した場合は`prepare_jobs`から準備し直します。親が参照する原入力・ログと計算段階の検証は、それぞれの量の読込み処理が担当します。
-
-通常の量評価は保存資料を使う軽量処理で、任意の科学判定のOn/Offと独立です。`compute.*`はその評価が示す完全要求を受ける明示操作です。原本付きの計算記録を共通評価へ戻し、エンジンの終了・数量の生成・その用途での利用可能性を分けます。
-
-構造源を`Case.structures: {対象: {from: evidence}}`と明示すると、取得済みのSMILES宣言をグラフ検証・出典選択して同じ対象IDへ束縛します。計算statesの短縮名も同じaliasで束縛します。初期座標は`initial_geometry: {method: etkdgv3, seed: 42}`で指定し、選択した原構造のrecord-refはgeometry_source.structure_recordへ残します。端点・電子項・障壁のprepareはseed付き宣言を組み立てるだけで、worker内で初期座標を生成・検証します。最適化後も核接続・対応する立体・核種を照合します。構造の入力利用は元記録の審査や実在支持を昇格させません。
-
-端点・電子準位・障壁のproducerは子processで実行します。CLIは`--timeout-s`、API/configはresources.timeout_sで各jobの期限を指定し、省略時は86400秒です。実効設定・終了状態・終了code・所要時間をexecution.json、stdout/stderrを個別原本へ保存します。Windowsはjob object、POSIXはprocess groupで子孫を回収します。時間切れ・native異常終了の途中snapshotはpartial_snapshotとなり、通常採用へ渡しません。入力不正と予期しないworkerの実装エラーを、数量の未収録へ読み替えません。親アーカイブを使う熱補正・準位・準備はローカル処理です。再開用checkpointや別の量子化学エンジンを自動で切り替える機構は持ちません。
+計算モデルは単位・物理前提付きの計算を所有し、受入側は対象、定義、参照点、計算段階、元入力・報告と数値の整合を確認します。入力・報告・親報告・必要ログは役割とSHA-256で辿れます。既定の採用方針は審査済みの値です。明示の `use: checked_calculation` では対応モデルで原本との一致を確認できた値も候補に加え、元の記録資格を維持します。原本不足・非対応モデル・数値不一致は、該当量の理由と次の作業に反映します。[科学記録と原本の形式](registry_data_guide.md#出典と資格)・[採用要求の指定](output_reference.md#数値の採用要求)
 
 ## 実行方法
 
@@ -80,7 +75,7 @@ micromamba run -n reactgen-qc rgen-compute endpoints f2.yaml --out work/f2 --thr
 
 `report.json` は計算した量、各状態のエネルギーと振動、使用条件、コピーした入力とエンジンログの参照を持ちます。計算できた量を `snapshot.yaml` へ未審査で出します。数値を利用する場合は原出力と適用を確認し、対象量を審査します。適格な同一量が複数あれば通常の採用指定を使います。 [数値の採用指定](output_reference.md#数値の採用要求)
 
-未審査の端点差を解析に追加したときは、`rgen needs RESULT --detail` で対象の審査作業を、`rgen records RESULT --target REACTION_ID --quantity delta_e_eV --detail` でその原記録を確認できます。審査では状態・量の定義・参照・設定の適用性を確認します。別手法や実測が同じ量を与える場合、数値の差が利用条件での判定を変えるかを確認します。判定が分かれた枝は、違いを生む設定や状態を特定し、対象に適した追加計算または独立の根拠で絞ります。比較した計算の幅はその設定で観察された感度です。 [反応エネルギー記録の定義](registry_data_guide.md#科学量の定義と反応エネルギー)・[理論熱化学の不確かさの評価](https://doi.org/10.1002/qua.24605)
+未審査の端点差を解析に追加したときは、`rgen needs RESULT --detail` で対象の審査作業を、`rgen records RESULT --target REACTION_ID --quantity state_energy_difference_eV --detail` でその原記録を確認できます。審査では状態・量の定義・参照・設定の適用性を確認します。別手法や実測が同じ量を与える場合、数値の差が利用条件での判定を変えるかを確認します。判定が分かれた枝は、違いを生む設定や状態を特定し、対象に適した追加計算または独立の根拠で絞ります。比較した計算の幅はその設定で観察された感度です。 [反応エネルギー記録の定義](registry_data_guide.md#科学量の定義と反応エネルギー)・[理論熱化学の不確かさの評価](https://doi.org/10.1002/qua.24605)
 
 `endpoints` では要求量の一部が求まらない場合も、各量の結果と理由を保存して終了コード1を返します。`barrier` は指定経路が未確定の場合に理由付きの報告を保存し、同じ終了コードを返します。入力不正や出力先への書込み失敗は終了コード2です。
 
@@ -113,7 +108,33 @@ limits: {max_depth: 1, max_atoms: 2}
 
 ### 共通要求から端点ジョブを準備する
 
-高位のrunは反応集合の必要量から直接準備するため、診断needsを加工して渡す必要はありません。独立CLIで準備だけ行う場合、requests.yamlに物理的な要求を指定します。
+設定実行では、`requirements` の対象・量から必要な端点を準備します。次の設定は、FとF⁺の基底項を宣言し、HF/aug-cc-pVDZの端点差から断熱電離エネルギーを求める例です。モデルの値を参照するときは、電子項と参照条件を揃えます。
+
+```yaml
+case:
+  gases: [F]
+  screening: {families: [], layers: [state]}
+  data_selection:
+    quantities:
+      ionization_energy_eV: {use: checked_calculation, mode: only, methods: [calculated]}
+requirements:
+  targets:
+    fluorine_ie: {target: F, quantity: ionization_energy_eV, related_state: F+}
+providers:
+  - id: endpoints
+    operation: compute.endpoints
+    inputs:
+      model: {method: hf, basis: aug-cc-pvdz}
+      states:
+        F: {atoms: [F], geometry: [[0, 0, 0]], units: bohr, multiplicity: 2, electronic_state: ground 2P}
+        F+: {atoms: [F], geometry: [[0, 0, 0]], units: bohr, multiplicity: 3, electronic_state: ground 3P}
+    resources: {threads: 1, memory: '1 GiB'}
+output: {directory: fluorine_result}
+```
+
+`rgen run --config fluorine.yaml` で実行し、`rgen records fluorine_result --target F --quantity ionization_energy_eV --detail` で対象量の根拠を確認します。
+
+独立CLIで端点jobの準備と実行を分ける場合は、同じ物理量を `requests.yaml` に指定します。
 
 ```yaml
 requests:
@@ -125,13 +146,11 @@ rgen-compute prepare requests.yaml --using using.yaml --out job.yaml
 rgen-compute endpoints job.yaml --out work/endpoints
 ```
 
-using.yamlはmodel、states、任意のelectronic_model/optimization_coordinates等の物理入力です。対象と量はrequests.yamlへ宣言します。反応量ではrequests.yamlのreactionsへequation/processを宣言し、その正規candidate IDをtargetへ指定します。共通prepareは同じモデルの実際の寄与端点を共有し、他の状態を仮定しません。IE/EAの相手を一意に同定できなければrelated_stateを要求します。
+`using.yaml` には上の例の `inputs` と同じ階層の `model`、`states`、必要に応じて `electronic_model`、`optimization_coordinates` などを書きます。対象と量は `requests.yaml` が指定します。反応量では `reactions` に `equation` と `process` を宣言し、その反応の正規IDを `target` に使います。準備は同じモデルを使う寄与端点を共有します。IE/EAの相手を一意に同定できない場合は `related_state` が必要です。
 
 prepareの出力は実行する宣言です。初期座標生成を指定したstateにはinitial_geometryを保持します。実際の原子と座標、生成条件は計算後のreport.jsonのgeometry_bohr・geometry_sourceから参照できます。
 
-明示SMILESに `initial_geometry: {method: etkdgv3, seed: 42}`、多重度、電子状態を与えれば、初期座標を作成できます。出力には再現用seed・RDKit版・核種を含む座標を保存します。既知構造や複数配座の検討を不要にするものではありません。[ETKDG原著](https://doi.org/10.1021/acs.jcim.5b00654)
-
-needsは保存済みの不足と責務の表示を所有します。取得・計算入力の推定テンプレートは生成しません。計算で得た記録はimportedのまま保存し、明示checked_calculation利用または独立した審査から通常の数値評価へ渡します。判定と反応表・経路は同じ保存結果を使います。
+明示SMILESに `initial_geometry: {method: etkdgv3, seed: 42}`、多重度、電子状態を与えると初期座標を生成できます。既存の科学記録から構造を選ぶ場合はCaseの `structures` で `from: evidence` を指定します。生成は実行時に行い、seed、RDKit版、核種付き座標、記録由来の場合は元構造の参照を残します。これは初期配座の一つです。対象に応じて複数配座や既知構造を比較します。[ETKDG原著](https://doi.org/10.1021/acs.jcim.5b00654)・[構造資料の取得](data_sources.md#同定と存在根拠)
 
 ### 振動・回転準位
 
@@ -148,17 +167,23 @@ vibrations:
 rgen-compute levels levels.yaml --out work/f2-levels
 ```
 
+準位・熱補正のnative jobでは、`endpoint_report`に加えて任意の`endpoint_report_sha256`を指定できます。指定時は、実際に解釈する報告のバイト列がそのSHA-256と一致することを読込み時に確認します。共通resolverは準備済み親のSHA-256をこの入力へ必ず束縛し、熱補正のため親を生成する場合も、生成後に捕捉した同じ報告を各子計算に使います。
+
 `indices` はアーカイブの `frequencies_cm` の1始まりの番号です。モード名は利用者が、原出力の振動モードや分光資料と照合して指定します。一量子の調和準位差は `h c ν̃` です。縮退成分としてまとめる場合はすべての番号と `mode_resolution_cm` を指定し、アーカイブ上で選択成分がその幅に収まり、未選択成分と分離することを確認します。この幅は数値の照合に使います。分光学的な帰属は利用者の審査に残ります。 [NISTの調和振動数と観測基本振動](https://cccbdb.nist.gov/vibnotesx.asp)
 
 異核・中性・一重項の二原子分子で基底電子状態がΣと帰属されている場合、`rotation: {electronic_symmetry: sigma, J: [1, 2]}` を指定できます。保存した核質量と平衡核間距離から `E(J) − E(0) = ℏ²J(J+1)/(2μrₑ²)` を求めます。低いJでの近似を想定し、遠心ひずみ、振動による回転定数の変化、電子微細構造は別に扱います。 [H³⁵Clの分光定数](https://webbook.nist.gov/cgi/cbook.cgi?ID=C7647010&Mask=FFFF)
 
 `levels.json` に原アーカイブ、計算法、モード・核の指定と値を保存し、`snapshot.yaml` に未審査の `excitation_energy_eV` を出します。準位は基準段階の構造・核質量・振動数を使うため、基準段階が検証できれば追加の電子単一点計算が失敗した場合も求められます。解析に渡す際は、調べる準位を明示反応、供給、または既存資料の候補で指定します。照合済み・審査済みの値は、電子・イオン・中性粒子に共通する準位差計算で使います。
 
+要求の受付と原記録の成分モデル判定は `stationary_models` の同じ規則を使います。番号付きの `vN=1` は一量子の調和成分、明示された `v=0, J≥1` の整数Jは平衡構造の剛体回転成分に対応し、表示上の励起分類には依存しません。回転成分に電子項・parity・結合方式などの追加帰属がある場合、このモデルで扱えない指定を捨てて受理せず、未指定のvも0へ補完しません。`harmonic_fundamental` と `rigid_rotor_at_equilibrium_geometry` の値・参照・原本を保持し、成分の値を実際の衝突の全内部エネルギー差へ昇格させません。
+
 同じ準位に審査済みの実測と計算があり、値が一致しない場合は、用途に適した出典を `data_selection` で明示できます。未審査の計算値は、既存の審査済み資料を使った判定に影響しません。 [数値の採用指定](output_reference.md#数値の採用要求)
 
 ### 分子の電子準位
 
 `rgen-compute electronic JOB.yaml --out DIR --threads 2` は、同定済みの中性分子の閉殻一重項基底と、帰属済みの最低三重項の間の断熱準位差を計算します。両端を個別に構造緩和し、電子エネルギー差に調和零点エネルギー差を加えます。原子順・核種・結合構造、振動解析による極小、参照波動関数のスピン期待値を照合します。空間対称性・最低三重項の帰属は入力側の前提です。結果には `electronic.json` と、成立時に未審査の準位記録を出します。 [Psi4のスピン診断](https://psicode.org/psi4manual/1.10.x/scf.html)
+
+設定実行の準備、直接計算の入力、原本受入は同じモデル適用域を使います。原子・荷電粒子などのモデル外対象は`not_supported`、端点の同定不足は`identity_unresolved`、必要な計算設定の不足は`needs_input`として区別します。一重項基底を前提とするため電子数は偶数である必要があり、多重度の明示だけで奇数電子分子を通しません。電子状態によってLewis表現の結合次数や形式電荷は変わり得ますが、端点の核系・核種の対応は保持する必要があります。準備ジョブの作成は、座標検証・エンジン実行・極小やスピンの検査が完了したことを意味しません。[Psi4の電荷と多重度](https://psicode.org/psi4manual/1.10.x/psithonmol.html#charge-multiplicity)
 
 ```yaml
 model: {method: b3lyp, basis: def2-tzvp}
@@ -170,7 +195,7 @@ ground:
   multiplicity: 1
   electronic_state: X 1A1
 lowest_triplet:
-  state: 'SiH2@a3b1;structure=smiles:[SiH2]'
+  state: 'SiH2@a3B1;structure=smiles:[SiH2]'
   atoms: [Si, H, H]
   geometry: [[0, 0, 0], [1.22, 0, 1.24], [-1.22, 0, 1.24]]
   units: angstrom
@@ -178,7 +203,7 @@ lowest_triplet:
   electronic_state: a 3B1
 ```
 
-SiH₂の値はB3LYP/def2-TZVPで約 **0.904 eV**、PBE0/def2-TZVPDで約 **0.664 eV**、分光値は **0.94 ± 0.01 eV** でした。両計算の三重項のスピン期待値はともに約2です。採用前に、同一対象の分光値と、目的のエネルギー条件で必要な精度を確認します。原子・原子イオンの準位には評価済みASDの明示行を使えます。 [SiH₂の分光原著](https://pubs.rsc.org/en/content/articlelanding/2025/cp/d5cp00558b)・[ASDの取得手順](data_sources.md#原子準位熱化学物性)
+SiH₂では、同じ電子状態と0 K参照を揃え、分光値 **0.94 ± 0.01 eV** と比較します。計算法・基底を変えた差は、その設定でのモデル感度として保存し、実験的不確かさと区別します。採用前に、目的の衝突エネルギー条件で必要な精度を確認します。原子・原子イオンの準位には評価済みASDの明示行を使えます。 [SiH₂の分光原著](https://pubs.rsc.org/en/content/articlelanding/2025/cp/d5cp00558b)・[ASDの取得手順](data_sources.md#原子準位熱化学物性)
 
 同じコマンドで、帰属が得られている中性異核二原子分子の閉殻一重項基底から最低一重項Πへの断熱準位差を計算できます。`lowest_singlet_pi` を選び、両状態の結合距離の初期値と `bond_step_angstrom` を指定します。基底はCCSD、上位状態はEOM-CCSDを使います。原子核を結ぶ方向に沿った5点で極小を挟むこと、上位状態ではC₂ᵥのB₁・B₂に対応する成分が一致し、各サンプルの次のB₁根と分離することを確認します。局所曲率と換算質量から調和零点補正を求めます。外側の点から求めた近似値も保存します。 [Psi4のEOM-CCSD](https://psicode.org/psi4manual/1.10.x/cc.html)
 
@@ -194,7 +219,7 @@ ground:
   multiplicity: 1
   electronic_state: X 1Sigma+
 lowest_singlet_pi:
-  state: 'CO@a1pi;structure=smiles:[12C-]#[16O+]'
+  state: 'CO@a1Pi;structure=smiles:[12C-]#[16O+]'
   atoms: [C, O]
   mass_numbers: [12, 16]
   geometry: [[0, 0, 0], [0, 0, 1.240]]
@@ -203,15 +228,22 @@ lowest_singlet_pi:
   electronic_state: A 1Pi
 ```
 
-¹²C¹⁶OのA¹Π−X¹Σ⁺では **8.23025 eV**（電子差8.27094 eV、調和零点差−0.04070 eV）を得ました。高分解能分光の0–0原点は **64746.762(4) cm⁻¹（約8.028 eV）** です。量は回転を分解しない0–0原点で、電子項の帰属と単一参照模型の適用性は事前に確認します。接近した同対称性状態、多配置性が強い開殻一重項、スピン–軌道成分は対象ごとの分光資料で補えます。 [COの高分解能分光](https://doi.org/10.1080/00268976.2013.793889)
+```bash
+micromamba run -n reactgen-qc rgen-compute electronic co.yaml --out work/co --threads 1 --memory "2 GiB"
+```
+
+収束しなかったサンプルは原ログと未確定の報告を保持し、そのエネルギーから準位差を採用しません。スレッド数等の実行設定も原本から確認できます。
+
+¹²C¹⁶Oの高分解能分光の有効Hamiltonian fitによるA¹Π(v=0)の項原点 `T_v` は **64746.762(4) cm⁻¹（約8.028 eV）** です。`T_v` は原著の分子定数規約に属するため、ここで計算するscalar・調和断熱差とは独立の規模比較に使います。電子差・零点差とその合計を実行結果から比較し、定義の異なる量を実験精度での同量一致へ読み替えません。電子項の帰属と単一参照模型の適用性は事前に確認します。接近した同対称性状態、多配置性が強い開殻一重項、スピン–軌道成分は対象ごとの分光資料で補えます。 [COの高分解能分光](https://doi.org/10.1080/00268976.2013.793889)
 
 ### 有限温度の気相熱化学
 
-同じ端点アーカイブから指定温度・標準圧の反応熱と標準Gibbsエネルギーを求めます。次を `thermal.yaml` として `f2.yaml` と同じディレクトリに置きます。`states` は正味量論に残る端点を正規IDで指定します。この例のF原子はスカラーの²P項で、電子縮退度は6です。スピン軌道を分解した²P₃/₂端点なら縮退度は4ですが、端点エネルギーもその準位に対応させます。近接した電子準位の温度依存人口を扱う場合、単一の固定縮退度による熱補正の適用範囲を確認します。[NISTのF準位](https://physics.nist.gov/PhysRefData/Handbook/Tables/fluorinetable5.htm)
+同じ端点アーカイブから指定温度・標準圧の反応熱と標準Gibbsエネルギーを求めます。次を `thermal.yaml` として `f2.yaml` と同じディレクトリに置きます。`states` は正味量論に残る端点を指定します。端点計算と熱化学計算は同じ状態名の規則を使い、`F`の短縮名やエスケープ前のSMILES表記も受け付けます。正規化後に同じ状態となるキーの重複は拒否します。この例のF原子はスカラーの²P項で、電子縮退度は6です。スピン軌道を分解した²P₃/₂端点なら縮退度は4ですが、端点エネルギーもその準位に対応させます。近接した電子準位の温度依存人口を扱う場合、単一の固定縮退度による熱補正の適用範囲を確認します。[NISTのF準位](https://physics.nist.gov/PhysRefData/Handbook/Tables/fluorinetable5.htm)
 
 ```yaml
 endpoint_report: work/f2/report.json
 equation: 'F2 -> 2 F'
+process: dissociation
 temperature_K: 298.15
 standard_pressure_Pa: 100000
 states:
@@ -243,7 +275,7 @@ runの標準ΔH°／ΔG°要求は、同定済み反応の過程・安定化条�
 
 原子対応を固定した端点の重ね合わせは`reactgen.geometry`で計算時と保存原本の再検査に共有します。平行移動と正回転だけを許し、反射・原子の置換・長さの拡縮を同一構造へ吸収しません。四元数による最小二乗回転を使い、独立な行列SVD実装との一致を検証しています。`endpoint_matching`には使用した共有結合半径・取得元と版を残し、再読込み時も同じ端点分離の条件を確認します。原本の再検査でも同じendpoint_matchingの宣言を必要とします。[Hornの一次論文](https://people.csail.mit.edu/bkph/papers/Absolute_Orientation_Scanned.pdf)
 
-両側の物理状態・量論を反応式で区別できる場合は `snapshot.yaml` に正逆の障壁を出します。各方向の分離反応物を基準とし、電子エネルギー差と調和零点補正後の差を別の量として保持します。原子番号だけが入れ替わる次のH＋H₂例は `barrier.json` で経路を確認します。 [IUPACのArrhenius活性化エネルギーの定義](https://goldbook.iupac.org/terms/view/A00102)
+両側の物理状態・量論を反応式で区別できる場合は `snapshot.yaml` に正逆の障壁を出します。各方向の分離反応物を基準とし、電子エネルギー差と調和零点補正後の差を別の量として保持します。同じ状態と個数を持つ両端の原子交換は、設定実行の量要求で `not_supported` を返します。次のH＋H₂例のような原子対応ごとの経路は、独立計算の `barrier.json` で確認できます。 [IUPACのArrhenius活性化エネルギーの定義](https://goldbook.iupac.org/terms/view/A00102)
 
 原子対応の最小例はH原子とH₂の交換です。次を `h3.yaml` として保存します。前後で組成は同じですが、H₂を作る原子番号が変わります。
 
@@ -272,7 +304,7 @@ micromamba run -n reactgen-qc rgen-compute barrier h3.yaml --out work/h3 --threa
 
 準位・熱化学・障壁の `snapshot.yaml` は、他の科学資料と同様に `rgen analyze --input CASE.yaml --evidence SNAPSHOT.yaml --out RESULT` で指定できます。計算スナップショットは参照専用です。熱化学・障壁の資料は、参加状態・相・量論・反応方向・過程・安定化が一致する既存の反応枝に対応します。粒子の相殺で同じ正味式になる衝突には流用しません。対象候補が自動生成されない場合は、反応式を入力へ明記します。
 
-結果に一致する熱化学・障壁は `reaction_quantities.csv` とネットワークの反応詳細で参照できます。同じ反応枝・向きで指定温度と標準圧に適用できる審査済みの標準熱化学量は、通常解析の `delta_h_standard_eV` または `delta_g_eV` に接続します。条件が揃わない量は原記録として参照でき、障壁は指定経路の参考量として保持します。`rgen records RESULT --target REACTION_ID --quantity delta_g_standard_eV --detail` で参照条件と原記録を確認できます。 [公開出力仕様](output_reference.md#補助表図)
+結果に一致する熱化学・障壁は `reaction_quantities.csv` とネットワークの反応詳細で参照できます。同じ反応枝・向きで指定温度と標準圧に適用できる審査済みの標準熱化学量は、通常解析の `delta_h_standard_eV` または `delta_g_eV` に接続します。条件が揃わない量は原記録として参照でき、障壁は指定経路の参考量として保持します。`rgen records RESULT --target REACTION_ID --quantity delta_g_eV --detail` で参照条件と原記録を確認できます。 [公開出力仕様](output_reference.md#補助表図)
 
 過程を指定しない`rgen-compute barrier`のスナップショットは、過程未割当です。過程を持つ枝と式が一致する場合、直接読み込んだ障壁は関連資料として `rgen records RESULT --target REACTION_ID --quantity zero_point_corrected_barrier_eV --detail` で確認できます。枝へ割り当てるには、`rgen ingest` で対象の枝に照合し、`rgen adopt` で原本とともに保存します。数値利用は独立した審査、または対応原本を再構成できる値への明示 `use: checked_calculation` で指定します。照合・保存だけで審査状態は変えません。逆方向の候補が結果にない場合、その方向の障壁は照合待ちに残ります。 [記録の照合と保存](registry_data_guide.md#更新操作)
 
@@ -280,11 +312,13 @@ micromamba run -n reactgen-qc rgen-compute barrier h3.yaml --out work/h3 --threa
 
 ## 検証
 
-量ごとの成立条件と適用範囲は上の各計算に置きます。通常の品質入口は変換・評価・保存・表示の既存テストを実行し、実エンジンの導入や長時間の検算は独立環境で明示的に実行します。実計算では版・入力・理論水準・対象・原出力・所要時間を記録します。[品質確認](quality.md)・[変更時の検証](../AGENTS.md#検証と変更の完了)
+通常の品質入口では、モデルの数値、原本との照合、量の採用、保存と表示までの境界を既存テストで確認します。実エンジンでの確認は、版、入力、理論水準、対象、原出力、所要時間を伴う作業記録で範囲を示します。[品質確認](quality.md)・[変更時の検証](../AGENTS.md#検証と変更の完了)
+
+開発時にはPsi4でF/F⁺の端点と補完資料への再読込み、H₂の熱補正と親報告の参照、H＋H₂の指定経路と原子対応を確認しました。確認した範囲は、非同梱の作業記録 `work/retirement-review-20261130/README.md` から各実行に辿れます。本文のF₂、SiH₂、COは、入力と計算モデルの使い方を説明する例です。その値を採用する場合は、実際に使った理論水準・対象・参照条件と原出力を確認します。手法変更に対する感度と、実測の不確かさはそれぞれ評価します。
 
 ## 量の境界
 
-原子・線形・非線形の回転自由度は`thermo.molecular_motion`が座標から決め、振動数数を`3N−3−r`へ照合します。Psi4出力、保存原本の検証、RRHOが共用し、振動数数から形状を逆算しません。幾何から自由度を求める方針は[Psi4 v1.10の振動解析](https://github.com/psi4/psi4/blob/v1.10/psi4/driver/qcdb/vib.py)と[回転子の実装](https://github.com/psi4/psi4/blob/v1.10/psi4/src/psi4/libmints/molecule.cc)に沿います。
+原子・線形・非線形の回転自由度は`reactgen.thermo.molecular_motion`が座標から決め、振動数数を`3N−3−r`へ照合します。Psi4出力、保存原本の検証、RRHOが共用し、振動数数から形状を逆算しません。幾何から自由度を求める方針は[Psi4 v1.10の振動解析](https://github.com/psi4/psi4/blob/v1.10/psi4/driver/qcdb/vib.py)と[回転子の実装](https://github.com/psi4/psi4/blob/v1.10/psi4/src/psi4/libmints/molecule.cc)に沿います。
 
 線形性は最長核間距離に対する最大横ずれ比で比較します。`≤1e-8`を数値的線形、`≥1e-6`を非線形とし、中間は近線形の数値境界として受入を保留します。これは本実装の数値受入精度であり、文献から引用した普遍的な物理閾値ではありません。平行移動・回転・長さ単位・核種によらない分類を確認しています。極小・鞍点で必要な振動の符号条件は各producerが所有します。
 

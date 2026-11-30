@@ -7,15 +7,15 @@ from pathlib import Path
 
 from reactgen import yamlio
 from reactgen.balance import mass_inventory
+from reactgen.calculation_inputs import Model
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob, normalize_quantity
+from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
 from reactgen.energy import charge_pair_requires_name
 from reactgen.model import ReactionCandidate, StateCandidate
+from reactgen.scientific_assets import sha256_file
 from reactgen.structure import physical_state_id
 from reactgen_compute import endpoints, seeds
-from reactgen_compute.archive import publish_new_files, sha256_file
-from reactgen_compute.psi4 import Model
 
 INPUT_FIELDS = frozenset(
     {"model", "electronic_model", "optimization_coordinates", "states", "atomic_references"}
@@ -51,13 +51,13 @@ def read_requests(document: object) -> tuple[tuple[DataRequest, ...], dict[str, 
     return requests, candidates
 
 
-def project(
+def _project(
     request: DataRequest, inputs: dict, candidates: Mapping[str, ReactionCandidate]
 ) -> dict:
     """Bind one supported 0 K quantity to its declared model and state inputs."""
     if request.conditions and request.conditions != {"gas_temperature_K": 0}:
         raise RequestUnavailable("endpoint calculations supply 0 K quantities only")
-    quantity, target = normalize_quantity(request.quantity), request.target
+    quantity, target = request.quantity, request.target
     if (
         request.reference
         and quantity != endpoints.FORMATION
@@ -65,14 +65,10 @@ def project(
     ):
         raise RequestUnavailable("this endpoint does not supply the requested scientific reference")
     if quantity == "state_energy_difference_eV":
-        quantity = "delta_e_eV"
-    if quantity in endpoints.REACTION_VALUES:
+        return _reaction_quantity(request, "delta_e_eV", candidates)
+    if quantity == "dissociation_energy_eV":
         return _reaction_quantity(request, quantity, candidates)
-    state = parse_state_id(target)
-    if state is None or state.phase != "gas" or state.state.kind != "ground":
-        raise RequestUnavailable(
-            "an identified gas ground-state endpoint is required", "identity_unresolved"
-        )
+    state = _ground_endpoint(target)
     if quantity in endpoints.CHARGE_VALUES:
         expected = "atomic" if sum(state.composition.values()) == 1 else "adiabatic"
         if request.definition not in {None, expected}:
@@ -80,13 +76,27 @@ def project(
                 f"this endpoint supplies the {expected} charge-step definition"
             )
         related = request.related_state or _charge_partner(request, inputs)
-        partner = parse_state_id(related)
-        if partner is None:
-            raise RequestUnavailable("identify the related charge state", "identity_unresolved")
+        partner = _ground_endpoint(related)
         return {"quantity": quantity, "state": state.id, "related_state": partner.id}
     if quantity == endpoints.FORMATION:
         return _formation_quantity(request, inputs)
     raise RequestUnavailable(f"endpoint calculations do not supply {request.quantity}")
+
+
+def _ground_endpoint(target: str) -> StateCandidate:
+    state = parse_state_id(target)
+    if (
+        state is None
+        or state.phase == "unknown"
+        or state.identity_scope != "state"
+        or state.state.scope == "hypothesis"
+    ):
+        raise RequestUnavailable(
+            "an identified gas ground-state endpoint is required", "identity_unresolved"
+        )
+    if state.phase != "gas" or state.state.kind != "ground":
+        raise RequestUnavailable("this endpoint model supports gas ground-state references only")
+    return state
 
 
 def _reaction_quantity(
@@ -100,11 +110,9 @@ def _reaction_quantity(
     if reaction.third_body is not None or reaction.surface is not None:
         raise RequestUnavailable("endpoint jobs do not model third-body or surface exchange")
     for term in reaction.reactants + reaction.products:
-        state = parse_state_id(term.species)
-        if state is None or state.id == "e":
+        if term.species == "e":
             continue
-        if state.phase != "gas" or state.state.kind != "ground":
-            raise RequestUnavailable("this endpoint model requires material gas ground states")
+        _ground_endpoint(term.species)
     if request.related_state is not None or request.definition not in {
         None,
         "products_minus_reactants",
@@ -206,37 +214,29 @@ def _charge_partner(request: DataRequest, inputs: dict) -> str:
     return choices[0]
 
 
-def build(
-    requests: tuple[DataRequest, ...],
-    inputs: object,
-    candidates: Mapping[str, ReactionCandidate] | None = None,
+def _request_job(
+    request: DataRequest,
+    inputs: dict,
+    candidates: Mapping[str, ReactionCandidate],
 ) -> dict:
-    """Share actual contributing endpoints between requests at one declared model level."""
-    declared = yamlio.mapping(inputs, "endpoint inputs", set(INPUT_FIELDS))
-    if not requests:
-        raise ValueError("at least one physical quantity request is required")
-    quantities = [project(request, declared, candidates or {}) for request in requests]
-    needed: set[str] = set()
-    for item in quantities:
-        if item["quantity"] in endpoints.REACTION_VALUES:
-            needed.update(endpoints.reaction_quantity(item["quantity"], item).coefficients)
-        else:
-            needed.add(item["state"])
-            if "related_state" in item:
-                needed.add(item["related_state"])
-            needed.update(entry["state"] for entry in item.get("atomic_references", []))
-    require_model(declared)
-    selected = state_inputs(declared.get("states"), needed)
-    job = {
+    quantity = _project(request, inputs, candidates)
+    if quantity["quantity"] in endpoints.REACTION_VALUES:
+        needed = set(endpoints.reaction_quantity(quantity["quantity"], quantity).coefficients)
+    else:
+        needed = {quantity["state"]}
+        needed.update(entry["state"] for entry in quantity.get("atomic_references", []))
+        if "related_state" in quantity:
+            needed.add(quantity["related_state"])
+    require_model(inputs)
+    return {
         **{
-            key: declared[key]
+            key: inputs[key]
             for key in ("model", "electronic_model", "optimization_coordinates")
-            if key in declared
+            if key in inputs
         },
-        "states": selected,
-        "quantities": list({str(item): item for item in quantities}.values()),
+        "states": state_inputs(inputs.get("states"), needed),
+        "quantities": [quantity],
     }
-    return job
 
 
 def state_inputs(value: object, needed: set[str]) -> dict:
@@ -305,34 +305,6 @@ def require_model(inputs: dict) -> None:
         Model.from_document(value)
 
 
-INPUT_FILE = "input.yaml"
-REPORT_FILE = None
-USES_ENGINE = False
-
-
-def declared_requests(job: dict) -> tuple[tuple[DataRequest, ...], tuple[str, ...]]:
-    return (), ()
-
-
-def run_job(job: Path, out: Path) -> None:
-    data = yamlio.mapping(
-        yamlio.load(job.read_bytes()), "prepare job", {"requests", "reactions", "inputs"}
-    )
-    requests, candidates = read_requests(
-        {key: value for key, value in data.items() if key != "inputs"}
-    )
-    prepared = build(requests, data.get("inputs"), candidates)
-    publish_new_files(
-        out, {"job.yaml": yamlio.dump(prepared, sort_keys=False, allow_unicode=True).encode()}
-    )
-
-
-def outcomes(
-    out: Path, requests: tuple[DataRequest, ...], outputs: tuple[str, ...]
-) -> tuple[DataAttempt, ...]:
-    return ()
-
-
 def parent_path(value: object) -> str:
     if value is None:
         raise RequestUnavailable(
@@ -358,24 +330,23 @@ def unavailable(
 
 
 def prepare_jobs(
-    operation: str,
     requests: tuple[DataRequest, ...],
     inputs: dict,
     resources: dict | None,
     candidates: Mapping[str, ReactionCandidate],
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    yamlio.mapping(inputs, "endpoint inputs", set(INPUT_FIELDS))
+    declared = yamlio.mapping(inputs, "endpoint inputs", set(INPUT_FIELDS))
     options = dict(resources or {})
     singles, blocked = [], []
     for request in requests:
         try:
-            scientific = build((request,), inputs, candidates)
+            scientific = _request_job(request, declared, candidates)
         except RequestUnavailable as error:
-            blocked.append(unavailable(request, operation, str(error), error.status))
+            blocked.append(unavailable(request, "endpoints", str(error), error.status))
         else:
             singles.append(
                 PreparedJob(
-                    f"compute.{operation}",
+                    "compute.endpoints",
                     job_payload(scientific),
                     (request,),
                     ("quantity:0",),
@@ -395,7 +366,7 @@ def prepare_jobs(
         outputs.append(f"quantity:{scientific['quantities'].index(quantity)}")
     return (
         PreparedJob(
-            f"compute.{operation}",
+            "compute.endpoints",
             job_payload(scientific),
             tuple(single.requests[0] for single in singles),
             tuple(outputs),
@@ -403,13 +374,3 @@ def prepare_jobs(
             tuple(single.key for single in singles),
         ),
     ), tuple(blocked)
-
-
-FILE_FIELDS: frozenset[str] = frozenset()
-
-
-DESCRIPTION = "prepare a declared endpoint job"
-
-
-def supports(request: DataRequest) -> bool:
-    return endpoints.supports(request)

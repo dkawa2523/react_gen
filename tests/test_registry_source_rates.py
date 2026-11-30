@@ -4,20 +4,15 @@ from math import exp
 from pathlib import Path
 
 import pytest
+from quantity_helpers import consistency_claim
 
 from reactgen.assessment import assess_reaction_evidence
 from reactgen.case import Conditions
-from reactgen.evidence import (
-    EvidenceCatalog,
-    ReactionEvidence,
-    registry_reaction_candidate,
-    registry_state_candidate,
-)
+from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import CandidateSet
 from reactgen.numeric import data_use
-from reactgen.process import assess_consistency
 from reactgen.records import RegistryReaction, dataset_payload, normalized_dataset
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_reaction_candidate, registry_state_candidate
 from reactgen.selection import DataSelection
 
 ROOT = Path(__file__).resolve().parents[1] / "registry"
@@ -52,7 +47,7 @@ def test_two_to_one_source_model_equations_do_not_claim_scattering_or_stabilizat
         matched.append(reaction)
         assert reaction.process == "association"
         assert reaction.stabilization == "unspecified"
-        assert assess_consistency(reaction, CandidateSet(states=states)).verdict == "pass"
+        assert consistency_claim(reaction, CandidateSet(states=states)).verdict == "pass"
     assert matched
 
 
@@ -68,12 +63,14 @@ def test_oxygen_state_footnote_retains_both_explicit_source_model_channels(
     for oxygen in ("O", "O_1D"):
         channel = next(
             item
-            for item in registry.channels[("neutral_neutral", reactant, oxygen)]
+            for item in registry.channels[("neutral", reactant, oxygen)]
             if item.source.get("record_id") == record_id
         )
         assert channel.type == "association"
         dataset = channel.datasets[0]
-        assert dataset.parameters["source_value"] == pytest.approx(rate, rel=1e-12, abs=0)
+        assert dataset.source_declaration["parameters"]["source_value"] == pytest.approx(
+            rate, rel=1e-12, abs=0
+        )
         assert dataset.parameters["value"] == pytest.approx(rate * 1e-6, rel=1e-12, abs=0)
         assert dataset.reaction_order == 2
         assert "footnote a" in dataset.source["source_table"]
@@ -95,7 +92,7 @@ def test_tabulated_constants_keep_unknown_applicability_after_user_conditions(
         assert dataset.observable == "reaction_rate"
         assert dataset.validity is None
         assert dataset.parameters["value"] == pytest.approx(
-            dataset.parameters["source_value"] * 1e-6, rel=1e-12, abs=0
+            dataset.source_declaration["parameters"]["source_value"] * 1e-6, rel=1e-12, abs=0
         )
 
     channel, dataset = next(entry for entry in entries if entry[0].source["record_id"] == "R119")
@@ -130,11 +127,11 @@ def test_reviewed_son_heavy_particle_constants_are_only_the_declared_model_point
         assert dataset.validity.unit == "K"
         assert dataset.unit == "m3/s"
         assert dataset.parameters["value"] == pytest.approx(
-            dataset.parameters["source_value"] * 1e-6, rel=1e-12, abs=0
+            dataset.source_declaration["parameters"]["source_value"] * 1e-6, rel=1e-12, abs=0
         )
 
     channel, dataset = next(
-        entry for entry in entries if entry[0] in registry.channels[("neutral_neutral", "CF2", "F")]
+        entry for entry in entries if entry[0] in registry.channels[("neutral", "CF2", "F")]
     )
     assert normalized_dataset(dataset_payload(dataset)) == dataset
     reaction = registry_reaction_candidate(channel, registry.species)
@@ -162,6 +159,7 @@ def test_one_reactant_source_table_entry_does_not_infer_a_first_order_coefficien
     )
     reaction = registry_reaction_candidate(channel, registry.species)
     assert reaction is not None
+    assert reaction.family == "neutral"
     assert sum(x.n for x in reaction.reactants) == 1
     assert not channel.datasets
     assert data_use(reaction, ReactionEvidence(), Conditions()).status == "unavailable"
@@ -186,12 +184,12 @@ def test_evaluated_quenching_rates_use_source_term_scope_and_explicit_temperatur
     # JPL Evaluation 20, Table 1A and full Notes A7 / A12: rates for the
     # O(3P) term, not individual J branches. A7 explicitly recommends
     # 100--675 K; A12 adoption is restricted to its explicit fit-data window.
-    channel = registry.channels[("neutral_neutral", "O_1D", target)][0]
+    channel = registry.channels[("neutral", "O_1D", target)][0]
     reaction = registry_reaction_candidate(channel, registry.species)
     assert reaction is not None
     states = {state.id: state for state in map(registry_state_candidate, registry.species.values())}
-    assert assess_consistency(reaction, CandidateSet(states=states)).verdict == "unknown"
-    catalog = EvidenceCatalog.load(registry.root)
+    assert consistency_claim(reaction, CandidateSet(states=states)).verdict == "unknown"
+    catalog = EvidenceCatalog.load_paths((registry.root,))
     assert assess_reaction_evidence(reaction, catalog.reaction(reaction)).verdict == "pass"
     dataset = channel.datasets[0]
     assert dataset.provenance.provider == "NASA_JPL"
@@ -221,9 +219,7 @@ def test_evaluated_quenching_rates_use_source_term_scope_and_explicit_temperatur
     assert {
         item.quantity for item in missing.requirements if item.responsibility == "user_inputs"
     } == {"conditions.gas_temperature_K"}
-    assert (
-        states[registry_state_candidate(registry.species["O_3P"]).id].state.resolution == "lumped"
-    )
+    assert states[registry_state_candidate(registry.species["O_3P"]).id].state.scope == "group"
 
 
 def test_term_summed_source_does_not_supply_an_individual_fine_structure_rate(
@@ -232,14 +228,15 @@ def test_term_summed_source_does_not_supply_an_individual_fine_structure_rate(
     level = registry_state_candidate(registry.species["O"])
     term = registry_state_candidate(registry.species["O_3P"])
     assert level.key != term.key
-    assert term.state.resolution == "lumped"
-    assert term.state.label == "3p"
+    assert term.state.scope == "group"
+    assert level.state.scope == "level"
+    assert term.state.label == "3P"
     assert all(
         record.value("excitation_energy_eV") is None for record in registry.species["O_3P"].records
     )
     assert all(record.thermo is None for record in registry.species["O_3P"].records)
     assert all(not record.properties for record in registry.species["O_3P"].records)
-    for channel in registry.channels[("neutral_neutral", "O_1D", "O2")]:
+    for channel in registry.channels[("neutral", "O_1D", "O2")]:
         reaction = registry_reaction_candidate(channel, registry.species)
         assert reaction is not None
         result = data_use(

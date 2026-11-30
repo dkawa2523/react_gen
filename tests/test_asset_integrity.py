@@ -6,19 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from reactgen import adopt, export, ingest, numeric, yamlio
+from reactgen import adopt, export, ingest, numeric, records, yamlio
 from reactgen.case import Case, Conditions, Limits
-from reactgen.evidence import (
-    EvidenceCatalog,
-    ReactionEvidence,
-    registry_reaction_candidate,
-    snapshot_reaction,
-)
+from reactgen.data_requests import DataRequest, baseline_quantity_index
+from reactgen.evidence import EvidenceCatalog, ReactionEvidence, snapshot_reaction
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import data_use, table_points
 from reactgen.pipeline import analyze
 from reactgen.records import AssetReference, dataset_payload, normalized_dataset
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_reaction_candidate
 
 TABLE = b"temperature_K,k_m3_s\n300,1e-15\n500,2e-15\n"
 CHANGED = b"temperature_K,k_m3_s\n300,8e-15\n500,9e-15\n"
@@ -75,7 +71,12 @@ def registry(root: Path) -> Path:
         {
             "pair": {"family": "neutral", "projectile": "Ar", "target": "Ar"},
             "channels": [
-                {"id": "container", "type": "elastic", "products": [{"species": "Ar", "n": 2}]}
+                {
+                    "reactants": [{"species": "Ar"}, {"species": "Ar"}],
+                    "id": "container",
+                    "type": "elastic",
+                    "products": [{"species": "Ar", "n": 2}],
+                }
             ],
         },
     )
@@ -150,6 +151,74 @@ def test_direct_python_asset_requires_an_observed_checksum(tmp_path):
         replace(dataset, asset={"path": path.name})
 
 
+def test_catalog_fingerprint_distinguishes_observed_table_bytes_from_saved_checksums(tmp_path):
+    path = tmp_path / "curve.csv"
+    selected_hash = sha256(TABLE).hexdigest()
+    source = {"path": path.name, "sha256": selected_hash, "declared_sha256": selected_hash}
+
+    def catalog(reference):
+        dataset = normalized_dataset(record(reference), base=tmp_path)
+        return EvidenceCatalog(overlay_datasets={REACTION.id: (dataset,)})
+
+    path.write_bytes(TABLE)
+    verified = catalog(source)
+    copied = tmp_path / "copy.csv"
+    copied.write_bytes(TABLE)
+    same = catalog(source | {"path": copied.name})
+    assert same.fingerprint == verified.fingerprint
+    assert same.input_files != verified.input_files
+    assert verified.input_files[0].sha256 == selected_hash
+    repeated = EvidenceCatalog.combine((verified, verified))
+    assert repeated.fingerprint == verified.fingerprint
+    assert repeated.input_files == verified.input_files
+
+    path.unlink()
+    missing = catalog(source)
+    assert missing.fingerprint != verified.fingerprint
+    assert not missing.input_files
+    path.write_bytes(CHANGED)
+    damaged = catalog(source)
+    assert len({catalog.fingerprint for catalog in (damaged, verified, missing)}) == 3
+    assert damaged.input_files[0].sha256 == sha256(CHANGED).hexdigest()
+    path.write_bytes(TABLE)
+    dataset = damaged.overlay_datasets[REACTION.id][0]
+    assert not dataset.asset.integrity_ok
+    assert catalog(source).fingerprint == verified.fingerprint
+
+
+def test_typed_catalog_observes_checksum_bound_table_inputs_once(tmp_path, monkeypatch):
+    source = tmp_path / "first" / "curve.csv"
+    other = tmp_path / "other" / source.name
+    for candidate in (source, other):
+        candidate.parent.mkdir()
+    source.write_bytes(TABLE)
+    other.write_bytes(CHANGED)
+    digest = sha256(TABLE).hexdigest()
+    observed = []
+    original_sha256 = records.sha256_file
+
+    def capture(path):
+        observed.append(path)
+        return original_sha256(path)
+
+    monkeypatch.setattr(records, "sha256_file", capture)
+    normal = normalized_dataset(record(source.name), base=source.parent)
+    assert observed == [source]
+
+    def catalog(path):
+        declared = replace(normal, asset=AssetReference(source.name, path, digest))
+        return EvidenceCatalog(overlay_datasets={REACTION.id: (declared,)})
+
+    intact, damaged = catalog(source), catalog(other)
+    assert observed == [source, source, other]
+    assert intact.fingerprint != damaged.fingerprint
+    assert intact.input_files[0].sha256 == digest
+    assert damaged.input_files[0].sha256 == sha256(CHANGED).hexdigest()
+    other.write_bytes(TABLE)
+    assert not damaged.overlay_datasets[REACTION.id][0].asset.integrity_ok
+    assert catalog(other).fingerprint == intact.fingerprint
+
+
 def test_fresh_declaration_and_saved_missing_observation_remain_distinct(tmp_path):
     path = tmp_path / "curve.csv"
     path.write_bytes(TABLE)
@@ -221,7 +290,9 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
     bundle = tmp_path / "bundle"
     export.write(
         bundle,
-        analyze(Case("argon", ("Ar",), limits=Limits(max_depth=1)), EvidenceCatalog.load(root)),
+        analyze(
+            Case("argon", ("Ar",), limits=Limits(max_depth=1)), EvidenceCatalog.load_paths((root,))
+        ),
     )
     paths = []
     for index, name in enumerate(("first.csv", "second.csv")):
@@ -232,7 +303,7 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
         paths.append(
             write(
                 tmp_path / f"snapshot-{index}.yaml",
-                {"snapshot_version": 1, "kind": "rate_coefficient", "records": [entry]},
+                {"snapshot_version": 3, "kind": "rate_coefficient", "records": [entry]},
             )
         )
     direct = EvidenceCatalog.load_paths(tuple(paths))
@@ -240,27 +311,31 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
     assert len({item.id for item in direct.reaction(REACTION).datasets}) == 1
     overlay = tmp_path / "output" / "overlay.yaml"
     for path in (*paths, paths[1]):
-        assert ingest.ingest(path, bundle, overlay).accepted == 1
-    catalog = EvidenceCatalog.load(None, overlay)
+        assert ingest.ingest(path, bundle, overlay.parent).accepted == 1
+    catalog = EvidenceCatalog.load_paths((overlay,))
     datasets = next(iter(catalog.overlay_datasets.values()))
     assert len(datasets) == 2
     assert use(*datasets).status == "coefficient"
     public = tmp_path / "public"
-    export.write(
-        public,
-        analyze(
-            Case(
-                "argon",
-                ("Ar",),
-                conditions=Conditions(gas_temperature_K=350),
-                limits=Limits(max_depth=1),
-            ),
-            catalog,
+    analysis = analyze(
+        Case(
+            "argon",
+            ("Ar",),
+            conditions=Conditions(gas_temperature_K=350),
+            limits=Limits(max_depth=1),
         ),
+        catalog,
     )
+    analysis.query(DataRequest(next(iter(catalog.overlay_datasets)), "rate_coefficient"))
+    export.write(public, analysis)
     saved = export.read(public, verify_views=True)
-    selected = [item for item in saved["reactions"] if item["data_use"]["status"] == "coefficient"]
-    assert selected[0]["data_use"]["value"] == pytest.approx(1.25e-15)
+    quantities = baseline_quantity_index(saved["quantity_results"], saved["input"]["conditions"])
+    selected = [
+        row["rate_coefficient"]
+        for row in quantities.values()
+        if row.get("rate_coefficient", {}).get("status") == "available"
+    ]
+    assert selected[0]["value"] == pytest.approx(1.25e-15)
     assert adopt.adopt(overlay, root).values == 4
     assert adopt.adopt(overlay, root).values == 0
     datasets = Registry.load(root).channels[("neutral", "Ar", "Ar")][0].datasets
@@ -271,7 +346,7 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
     if native:
         (tmp_path / "second.csv").write_bytes(CHANGED)
         before = overlay.read_bytes()
-        rejected = ingest.ingest(paths[1], bundle, overlay)
+        rejected = ingest.ingest(paths[1], bundle, overlay.parent)
         assert rejected.accepted == 0
         assert overlay.read_bytes() == before
 

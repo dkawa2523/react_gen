@@ -1,23 +1,19 @@
-schema_version: 1
-phase: gas
-id: CF4+
-composition:
-  C: 1
-  F: 4
 charge: 1
 classes:
 - positive_ion
 - molecular_ion
-state:
-  kind: ground
-  label: X
+composition:
+  C: 1
+  F: 4
+id: CF4+
 metadata:
   notes:
   - Parent CF4+ is retained as an effective/surrogate ion; CF4 ionization is often
     dissociative.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: estimated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -35,9 +31,9 @@ records:
         unit: eV
         value: 5.028063556775134
       status: imported
+      tier: estimated
       unit: eV
       value: 5.028063556775134
-      evidence_tier: estimated
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -47,9 +43,9 @@ records:
       source: registry:CF4+
       source_declaration: registry:CF4+
       status: estimated
+      tier: estimated
       unit: eV
       value: 0.0
-      evidence_tier: estimated
     mass_amu:
       method: unknown
       provenance:
@@ -62,11 +58,12 @@ records:
         unit: amu
         value: 88.0037514
       status: imported
+      tier: imported
       unit: amu
       value: 88.0037514
-      evidence_tier: imported
   provenance:
     source_id: registry:CF4+
+  record_id: local-state:e7ac474193b62ea4350b
   review_scope:
   - excitation_energy_eV
   source:
@@ -76,9 +73,15 @@ records:
     kind: ground
     label: X
   species: CF4+@ground
+  status: estimated
+  tier: estimated
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: estimated
-  record_id: local-state:e7ac474193b62ea4350b
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

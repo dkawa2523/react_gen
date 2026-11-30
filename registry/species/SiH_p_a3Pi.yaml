@@ -1,20 +1,15 @@
-schema_version: 1
-id: SiH_p_a3Pi
-composition:
-  Si: 1
-  H: 1
 charge: 1
-phase: gas
 classes:
 - positive_ion
 - molecule
 - excited
-state:
-  kind: electronic
-  label: a3Pi
+composition:
+  H: 1
+  Si: 1
+id: SiH_p_a3Pi
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Mass-selected photoelectron spectrum assigns the first excited
     cation electronic origin.
   members: []
@@ -35,16 +30,17 @@ records:
         scope: T0(a+) minus T0(X+) reported in Section III.A, no individual spin–orbit
           component assignment.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.005
       unit: eV
       value: 2.271
-      evidence_tier: reviewed
   provenance:
     citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
     provider: AIP
     source_id: registry:SiH_p_a3Pi
     url: https://doi.org/10.1063/5.0094863
+  record_id: local-state:aa647f24ce2e4dd05615
   review_scope:
   - state_existence
   source:
@@ -67,11 +63,17 @@ records:
       url: https://doi.org/10.1063/5.0094863
     status: reviewed
     term: a+ 3Pi
-  species: SiH+@a3p
-  state:
-    kind: resolved
-    label: a3p
-    resolution: resolved
+  species: SiH+@a3Pi
   status: reviewed
   term: a+ 3Pi
-  record_id: local-state:aa647f24ce2e4dd05615
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: term
+    label: a3Pi
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: term
+  label: a3Pi
+  lifetime_class: unspecified

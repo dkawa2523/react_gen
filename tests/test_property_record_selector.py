@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import quantity_payload
 
 from reactgen import export
 from reactgen.case import Case, Limits
@@ -11,7 +12,7 @@ from reactgen.chemistry import candidate_state
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess
+from reactgen.quantities import resolve
 from reactgen.records import (
     FormationReference,
     Property,
@@ -57,21 +58,21 @@ def selected_delta_h(result, catalog):
         and any(term.species == "F2@ground" for term in reaction.reactants)
         and any(term.species == "F@ground" and term.n == 2 for term in reaction.products)
     )
-    assess(
+    resolve(
         DataRequest(reaction.id, "delta_h_eV"),
         candidates=result.candidates,
         evaluation=result.evaluation,
         catalog=catalog,
         conditions=result.evaluation.conditions,
         selection=result.evaluation.data_selection,
-    )
-    return result.evaluation.thermochemical_calculations[reaction.id]["delta_h_eV"]
+    ).document()
+    return quantity_payload(result.evaluation, reaction.id, "delta_h_eV")
 
 
 def test_anonymous_id_from_result_is_selectable_without_mutating_the_input_catalog(tmp_path: Path):
     initial = records()
     catalog = EvidenceCatalog(state_records=initial)
-    base = Case("fluorine", ("F2",), limits=Limits(max_atoms=2, max_depth=1))
+    base = Case("fluorine", ("F2",), supplies=("e",), limits=Limits(max_atoms=2, max_depth=1))
     listing = export.document(analyze(base, catalog))
     ground = next(state for state in listing["states"] if state["id"] == "F2@ground")
     chosen = next(
@@ -114,6 +115,7 @@ def test_a_target_selector_does_not_remove_another_species_value_or_change_its_s
     case = Case(
         "fluorine",
         ("F2",),
+        supplies=("e",),
         data_selection=request,
         limits=Limits(max_atoms=2, max_depth=1),
     )
@@ -143,7 +145,7 @@ def test_rejected_record_with_the_same_value_cannot_supply_formation_enthalpy():
     atom, offered, _ = records()
     good = replace(offered, record_id="good")
     bad = replace(offered, record_id="bad", status="rejected")
-    case = Case("fluorine", ("F2",), limits=Limits(max_atoms=2, max_depth=1))
+    case = Case("fluorine", ("F2",), supplies=("e",), limits=Limits(max_atoms=2, max_depth=1))
     catalog = EvidenceCatalog(state_records=(atom, bad, good))
     for record_id in ("good", "bad"):
         selection = DataSelection.from_document(

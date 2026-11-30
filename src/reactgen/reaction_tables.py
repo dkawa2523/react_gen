@@ -5,18 +5,30 @@ from __future__ import annotations
 import csv
 import io
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, baseline_quantity_index
 from reactgen.model import (
     DECLARED_COLLISION_MARGINS,
     GROUP_ENERGY_LOWER,
     GROUP_ENERGY_UPPER,
 )
 from reactgen.presentation import reaction_equation, reaction_observable_rows, state_name
+from reactgen.propositions import saved_reaction_judgments
 from reactgen.reaction_selection import VERDICTS
 
 _IDENTITY = ("equation", "family", "process", "stabilization")
-_INDEX_JUDGMENTS = ("conservation", "consistency", "energy", "reaction_evidence")
+_INDEX_JUDGMENTS = (
+    "conservation",
+    "consistency",
+    "state",
+    "identity",
+    "electron_binding",
+    "thermochemistry",
+    "energy",
+    "reaction_evidence",
+    "kinetics",
+)
 LEVEL_RESOLUTION_COLUMNS = (
     "level_resolution_reason",
     "level_resolution_coverage",
@@ -42,6 +54,7 @@ _ENERGY_COLUMNS = (
     "target_at_rest",
     "relative_collision_energy_eV",
     "state_energy_difference_eV",
+    "total_internal_state_difference_eV",
     "collision_energy_margin_eV",
     "collision_input",
 )
@@ -139,9 +152,26 @@ def state_labels(payload: dict) -> dict[str, str]:
     }
 
 
-def energy_values(reaction: dict) -> dict:
+def energy_quantity_index(payload: dict) -> dict[str, dict[str, dict]]:
+    """Read the reference and full-internal definitions at the saved Case point.
+
+    The qualified display key refers to the same canonical definition-bound
+    request; it is neither a new scientific quantity nor a second stored value.
+    """
+    results, conditions = payload["quantity_results"], payload["input"]["conditions"]
+    indexed = baseline_quantity_index(results, conditions)
+    internal = baseline_quantity_index(
+        results, conditions, definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+    )
+    for target, quantities in internal.items():
+        if result := quantities.get("state_energy_difference_eV"):
+            indexed.setdefault(target, {})["total_internal_state_difference_eV"] = result
+    return indexed
+
+
+def energy_values(reaction: dict, quantities: Mapping[str, dict]) -> dict:
     """Read the collision binding and values retained by the energy calculation."""
-    calculations = reaction.get("thermochemical_calculations", {})
+    calculations = quantities
     margin = calculations.get("collision_energy_margin_eV", {})
     incident: dict = next((term for term in margin.get("inputs", ()) if "input" in term), {})
     incident_energy = incident.get("energy_eV")
@@ -166,6 +196,9 @@ def energy_values(reaction: dict) -> dict:
         "state_energy_difference_eV": calculations.get("state_energy_difference_eV", {}).get(
             "value"
         ),
+        "total_internal_state_difference_eV": calculations.get(
+            "total_internal_state_difference_eV", {}
+        ).get("value"),
         "collision_energy_margin_eV": margin.get("value"),
         "collision_input": incident.get("input"),
         **{key: calculations[key]["value"] for key in _GROUP_ENERGY_COLUMNS if key in calculations},
@@ -177,9 +210,9 @@ def energy_values(reaction: dict) -> dict:
     }
 
 
-def saved_collision_margins(reaction: dict) -> tuple[float, ...]:
+def saved_collision_margins(quantities: Mapping[str, dict]) -> tuple[float, ...]:
     """Return the distinct numerical residuals already compared for this branch."""
-    margin = reaction.get("thermochemical_calculations", {}).get("collision_energy_margin_eV", {})
+    margin = quantities.get("collision_energy_margin_eV", {})
     return tuple(
         sorted(
             {
@@ -191,9 +224,11 @@ def saved_collision_margins(reaction: dict) -> tuple[float, ...]:
     )
 
 
-def saved_declared_collision_intervals(reaction: dict) -> tuple[tuple[float, float], ...]:
+def saved_declared_collision_intervals(
+    quantities: Mapping[str, dict],
+) -> tuple[tuple[float, float], ...]:
     """Pair the two retained bounds by their scientific record."""
-    calculations = reaction.get("thermochemical_calculations", {})
+    calculations = quantities
     limits = []
     for quantity in DECLARED_COLLISION_MARGINS:
         result = calculations.get(quantity, {})
@@ -220,7 +255,8 @@ def reaction_table(
 ) -> str:
     """Provide the compact index used to find and cross-reference candidates."""
     reactions = payload["reactions"] if reactions is None else reactions
-    names: tuple[str, ...] = _INDEX_JUDGMENTS
+    enabled = saved_reaction_judgments(payload)
+    names = tuple(name for name in _INDEX_JUDGMENTS if name in enabled)
     if any("energy_comparison" in row["assessments"] for row in payload["reactions"]):
         names = (*names, "energy_comparison")
     columns = tuple(f"{name}_verdict" for name in names)
@@ -268,19 +304,20 @@ def judgment_tables(
     """One reaction table per recorded judgment, with its own values and work."""
     reactions = payload["reactions"] if reactions is None else reactions
     rows = _reaction_rows(payload, reactions)
-    names = _judgment_names(payload["reactions"], judgment)
+    quantities = energy_quantity_index(payload)
+    names = (
+        [judgment]
+        if judgment is not None and judgment in saved_reaction_judgments(payload)
+        else _judgment_names(payload["reactions"], judgment)
+    )
     columns = dict(_JUDGMENT_COLUMNS)
     level_columns = (
         LEVEL_RESOLUTION_COLUMNS if any(row.get("level_resolution") for row in reactions) else ()
     )
-    if any(
-        GROUP_ENERGY_LOWER in item.get("thermochemical_calculations", {})
-        for item in payload["reactions"]
-    ):
+    if any(GROUP_ENERGY_LOWER in quantities.get(item["id"], {}) for item in payload["reactions"]):
         columns["energy"] = (*columns["energy"], *_GROUP_ENERGY_COLUMNS)
     if any(
-        "delta_h_standard_eV" in item.get("thermochemical_calculations", {})
-        for item in payload["reactions"]
+        "delta_h_standard_eV" in quantities.get(item["id"], {}) for item in payload["reactions"]
     ):
         columns["thermochemistry"] = (*columns["thermochemistry"], *_STANDARD_ENTHALPY_COLUMNS)
     return {
@@ -288,7 +325,7 @@ def judgment_tables(
             (
                 identity
                 | _claim_fields(claim)
-                | _judgment_values(reaction, name)
+                | _judgment_values(reaction, name, quantities.get(reaction["id"], {}))
                 | level_resolution_fields(reaction)
                 for identity, reaction in rows
                 if (claim := reaction["assessments"].get(name)) is not None
@@ -307,13 +344,18 @@ def state_table(payload: dict) -> str:
             "state": labels[state["id"]],
             "phase": state["phase"],
             "kind": state["state"]["kind"],
-            "resolution": state["state"]["resolution"],
+            "scope": state["state"]["scope"],
+            "lifetime_class": state["state_axes"]["lifetime_class"],
+            "identity_scope": state["identity_scope"],
             "structure": state["structure"],
             "id": state["id"],
         }
         for state in states
     )
-    return csv_text(rows, ("state", "phase", "kind", "resolution", "structure", "id"))
+    return csv_text(
+        rows,
+        ("state", "phase", "kind", "scope", "lifetime_class", "identity_scope", "structure", "id"),
+    )
 
 
 def state_judgment_tables(
@@ -403,19 +445,19 @@ def _requirement_text(requirements: Iterable[dict]) -> str:
     )
 
 
-def _judgment_values(reaction: dict, name: str) -> dict:
+def _judgment_values(reaction: dict, name: str, quantities: Mapping[str, dict]) -> dict:
     if name == "energy":
-        values = energy_values(reaction)
+        values = energy_values(reaction, quantities)
         return {
             key: value for key, value in values.items() if key not in DECLARED_COLLISION_MARGINS
         }
     if name == "energy_comparison":
-        values = energy_values(reaction)
+        values = energy_values(reaction, quantities)
         return {key: values[key] for key in _JUDGMENT_COLUMNS[name] if key in values}
     if name == "thermochemistry":
         thermal = {}
-        for quantity, calculation in reaction.get("thermochemical_calculations", {}).items():
-            if calculation["status"] == "computed":
+        for quantity, calculation in quantities.items():
+            if calculation["status"] == "available":
                 thermal[quantity] = calculation["value"]
                 thermal.update(calculation["conditions"])
         return {
@@ -424,7 +466,7 @@ def _judgment_values(reaction: dict, name: str) -> dict:
             if quantity in thermal
         }
     if name == "kinetics":
-        use = reaction["data_use"]
+        use = quantities["rate_coefficient"]
         return {
             "numerical_use": use.get("status"),
             "quantity": use.get("kind"),

@@ -4,9 +4,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen import export, needs
-from reactgen.case import Case, Conditions, Limits, RequestedReaction
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, snapshot_reaction
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import assess_dataset, data_use, table_points
@@ -43,6 +44,8 @@ def dataset(
         "review_scope": [kind],
     }
     document.update(changes)
+    if document["form"] != "constant" and "parameters" not in changes:
+        document["parameters"] = {}
     return normalized_dataset(document)
 
 
@@ -81,6 +84,8 @@ def test_unrepresentable_positive_rate_is_a_calculation_limit_after_roundtrip(
         "arithmetic range",
         ("Ar",),
         Conditions(gas_temperature_K=1000),
+        supplies=("e",),
+        screening=Screening(layers=("kinetics",)),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     initial = analyze(case, EvidenceCatalog())
@@ -100,9 +105,9 @@ def test_unrepresentable_positive_rate_is_a_calculation_limit_after_roundtrip(
     export.write(tmp_path, result)
     saved = export.read(tmp_path, verify_views=True)
     item = next(item for item in saved["reactions"] if item["id"] == reaction.id)
-    assert item["data_use"]["status"] == "unavailable"
-    assert item["data_use"]["value"] is None
-    native = item["data_use"]["datasets"][0]
+    assert saved_quantities(saved, item["id"])["rate_coefficient"]["status"] == "unavailable"
+    assert saved_quantities(saved, item["id"])["rate_coefficient"]["value"] is None
+    native = saved_quantities(saved, item["id"])["rate_coefficient"]["datasets"][0]
     assert native["status"] == "unavailable"
     assert native["blocking_causes"] == ["model_unsupported"]
     assert item["assessments"]["kinetics"]["verdict"] == "unknown"
@@ -142,6 +147,7 @@ def table(tmp_path: Path, content: str, **changes: object) -> NumericDataset:
     return replace(
         dataset(**changes),
         form="table",
+        parameters={},
         asset=normalized_dataset(
             {"asset": path.name},
             base=tmp_path,
@@ -195,9 +201,9 @@ def test_curve_threshold_comparison_requires_a_common_collision_coordinate(
                     "definition": "channel_threshold",
                     "value": threshold,
                     "unit": "eV",
-                    "evidence_tier": "reviewed",
+                    "tier": "reviewed",
                     "review_scope": ["threshold_eV"],
-                    "source_declaration": {"frame": frame},
+                    "source_declaration": {"energy_frame": frame},
                 }
             },
         }
@@ -292,6 +298,7 @@ def test_curve_comparison_uses_only_common_numeric_and_source_domain(tmp_path) -
             replace(
                 curve(identifier),
                 form="table",
+                parameters={},
                 validity=curve(
                     validity={
                         "quantity": "electron_energy",
@@ -525,14 +532,17 @@ def test_arrhenius_uses_only_its_declared_formula_parameters(extra: float) -> No
         parameter_units={"Ea": "eV"},
         reference_temperature_K=300,
     )
-    changed = replace(base, parameters=base.parameters | {"unconsumed_source_column": extra})
+    changed = replace(
+        base,
+        source_declaration=base.source_declaration | {"unconsumed_source_column": extra},
+    )
     conditions = Conditions(gas_temperature_K=350)
     first = data_use(REACTION, ReactionEvidence(overlay_datasets=(base,)), conditions)
     second = data_use(REACTION, ReactionEvidence(overlay_datasets=(changed,)), conditions)
     assert second == first
     assert second.status == "coefficient"
     assert second.value == 1e-15
-    assert "unconsumed_source_column" in changed.parameters
+    assert "unconsumed_source_column" in changed.source_declaration
 
 
 @pytest.mark.parametrize("parameter", ["A", "b", "Ea"])

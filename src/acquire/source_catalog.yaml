@@ -1,0 +1,111 @@
+schema_version: 3
+policy:
+  analysis_network_access: forbidden
+  selection: explicit_analysis_request
+  catalog_scope: Access routes and quantities; registration does not approve scientific
+    records or grant redistribution rights. Providers may also be supplied explicitly
+    in user data without catalog registration.
+  capabilities: Executable physical-information imports are supplied by acquire.sources.
+    The catalog does not determine scientific review or data selection.
+sources:
+- source_id: asd
+  access: explicit_public_query
+  converters:
+  - acquire asd ELEMENT --out WORK
+  endpoint: https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - citation
+    - level_assignment
+    - metastable_or_resonant_class
+- source_id: cccbdb
+  access: saved_html_or_explicit_public_query
+  converters:
+  - acquire cccbdb RESULT.yaml --page PAGE.html --out WORK
+  endpoint: https://cccbdb.nist.gov/
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - citation
+    - formula
+    - electronic_state
+- source_id: chemicals
+  access: optional_local_package
+  converters:
+  - acquire chemicals RESULT.yaml --out WORK
+  endpoint: https://chemicals.readthedocs.io/
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - package_license
+    - underlying_source
+    - formula
+    - state
+- source_id: pubchem
+  access: explicit_public_api
+  converters:
+  - acquire pubchem RESULT.yaml --out WORK
+  endpoint: https://pubchem.ncbi.nlm.nih.gov/docs/
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - citation
+    - formula
+    - identifiers
+  scope: identity is not reaction evidence
+- source_id: atoms
+  access: optional_local_package
+  converters:
+  - acquire atoms ELEMENT --out WORK
+  endpoint: https://mendeleev.readthedocs.io/en/latest/data.html
+  rights:
+    status: check_source_and_upstream
+- source_id: webbook
+  access: saved_html_or_explicit_public_query
+  converters:
+  - acquire webbook SPECIES.yaml --page PAGE.html --out WORK
+  - acquire webbook SPECIES.yaml --out WORK
+  endpoint: https://webbook.nist.gov/chemistry/guide/
+  rights:
+    status: check_source_and_upstream
+- source_id: nasa
+  access: explicit_local_original
+  converters:
+  - acquire nasa SPECIES.yaml --file THERMO.yaml --source-phase gas --out WORK
+  endpoint: https://ntrs.nasa.gov/citations/19940013151
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - compilation_source
+    - phase
+    - composition
+    - charge
+    - temperature_range
+    - standard_pressure
+- source_id: chemkin
+  access: explicit_local_original
+  converters:
+  - acquire chemkin THERMO.dat --out WORK
+  endpoint: https://ansyshelp.ansys.com/public/Views/Secured/corp/v251/en/chemkin_in/ckin_therm_sec_defaut.html
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - original_compilation
+    - phase
+    - temperature_range
+    - standard_pressure
+- source_id: exomol
+  access: explicit_local_original
+  converters:
+  - acquire exomol SOURCE.def.json SOURCE.states --ground GROUND_STATE --ground-row
+    ID --rows ID --out WORK
+  endpoint: https://www.exomol.com/data/quantum-cases/
+  rights:
+    status: check_source_and_upstream
+    review_items:
+    - dataset_citation
+    - release
+    - isotopologue
+    - quantum_case
+    - level_assignment

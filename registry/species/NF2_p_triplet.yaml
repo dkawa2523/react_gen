@@ -1,26 +1,22 @@
-schema_version: 1
-id: NF2_p_triplet
-phase: gas
-composition:
-  N: 1
-  F: 2
 charge: 1
 classes:
 - ion
 - cation
 - molecule
-state:
-  kind: electronic
-  label: triplet
+composition:
+  F: 2
+  N: 1
+id: NF2_p_triplet
+phase: gas
 records:
-- evidence_tier: imported
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
   properties: {}
   provenance:
     source_id: registry:NF2_p_triplet
+  record_id: local-state:cd6092ec8dc26048cb72
   review_scope: []
   source:
     source_id: registry:NF2_p_triplet
@@ -29,15 +25,15 @@ records:
     label: triplet
     term: triplet
   species: NF2+@triplet
-  state:
-    kind: resolved
-    label: triplet
-    resolution: resolved
   status: draft
   term: triplet
-  record_id: local-state:cd6092ec8dc26048cb72
-- evidence_tier: imported
-  existence: unknown
+  tier: imported
+  state:
+    kind: electronic
+    scope: term
+    label: triplet
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -77,9 +73,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=2267
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 1376.4
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory.
@@ -134,8 +130,15 @@ records:
     status: imported
     tier: imported
   species: NF2+@triplet
-  state:
-    kind: resolved
-    label: triplet
-    resolution: resolved
   status: imported
+  tier: imported
+  state:
+    kind: electronic
+    scope: term
+    label: triplet
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: term
+  label: triplet
+  lifetime_class: unspecified

@@ -3,28 +3,100 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from reactgen.case import Conditions
 
-_QUANTITY_ALIASES = {
-    "delta_e_eV": "state_energy_difference_eV",
-    "delta_g_standard_eV": "delta_g_eV",
+TOTAL_INTERNAL_STATE_DIFFERENCE = "total_internal_state_difference"
+
+_SOURCE_QUANTITIES = {
+    "state_energy_difference_eV": "delta_e_eV",
+    "delta_g_eV": "delta_g_standard_eV",
 }
-_SOURCE_QUANTITIES = {requested: source for source, requested in _QUANTITY_ALIASES.items()}
 
 
-def normalize_quantity(quantity: str) -> str:
-    """Canonicalize a requested use, without changing original scientific records."""
-    return _QUANTITY_ALIASES.get(quantity, quantity)
+class _OwnedMapping(Mapping):
+    """Owned immutable data; dataclass projections receive ordinary dictionaries."""
+
+    __slots__ = ("_data",)
+    _data: Mapping
+
+    def __init__(self, value: Mapping) -> None:
+        object.__setattr__(
+            self, "_data", MappingProxyType({key: owned_value(item) for key, item in value.items()})
+        )
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("owned scientific data cannot be changed")
+
+    def __getitem__(self, key: str) -> Any:
+        return self._data[key]
+
+    def __iter__(self) -> Iterator:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __deepcopy__(self, memo: dict) -> dict:
+        return {key: deepcopy(value, memo) for key, value in self.items()}
+
+    def __or__(self, other: Mapping) -> dict:
+        return deepcopy(self) | deepcopy(dict(other))
+
+    def __ror__(self, other: Mapping) -> dict:
+        return deepcopy(dict(other)) | deepcopy(self)
+
+
+class _OwnedList(Sequence):
+    """Preserve list semantics and shape without exposing writable members."""
+
+    __slots__ = ("_data",)
+    _data: tuple
+
+    def __init__(self, value: list) -> None:
+        object.__setattr__(self, "_data", tuple(owned_value(item) for item in value))
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("owned scientific data cannot be changed")
+
+    def __getitem__(self, index: Any) -> Any:
+        return self._data[index]
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, list | _OwnedList) and list(self) == list(other)
+
+    def __deepcopy__(self, memo: dict) -> list:
+        return [deepcopy(item, memo) for item in self]
+
+
+def owned_value(value: Any) -> Any:
+    """Own nested document data without changing its public serialization shape."""
+    if isinstance(value, _OwnedMapping | _OwnedList):
+        return value
+    if isinstance(value, Mapping):
+        return _OwnedMapping(value)
+    if isinstance(value, list):
+        return _OwnedList(value)
+    if isinstance(value, tuple):
+        return tuple(owned_value(item) for item in value)
+    return value
 
 
 def source_quantity(quantity: str) -> str:
-    """Return the stored property/policy name for a canonical requested use."""
+    """Project a requested quantity onto its original scientific record field."""
+    if quantity in _SOURCE_QUANTITIES.values():
+        raise ValueError("quantity must name a requested use, not an original record field")
     return _SOURCE_QUANTITIES.get(quantity, quantity)
 
 
@@ -34,8 +106,8 @@ class DataRequest:
     quantity: str
     related_state: str | None = None
     definition: str | None = None
-    conditions: dict = field(default_factory=dict)
-    reference: dict = field(default_factory=dict)
+    conditions: Mapping = field(default_factory=dict)
+    reference: Mapping = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if any(
@@ -46,9 +118,9 @@ class DataRequest:
         for value in (self.related_state, self.definition):
             if value is not None and (not isinstance(value, str) or not value.strip()):
                 raise ValueError("request definition and related_state must be nonempty text")
-        if not isinstance(self.conditions, dict):
+        if not isinstance(self.conditions, Mapping):
             raise ValueError("request conditions must be a mapping")
-        if not isinstance(self.reference, dict):
+        if not isinstance(self.reference, Mapping):
             raise ValueError("request reference must be a mapping")
         if self.reference:
             from reactgen.records import FormationReference
@@ -67,6 +139,8 @@ class DataRequest:
                     if value is not None
                 },
             )
+        object.__setattr__(self, "conditions", owned_value(self.conditions))
+        object.__setattr__(self, "reference", owned_value(self.reference))
 
     @property
     def key(self) -> str:
@@ -77,24 +151,27 @@ class DataRequest:
             key: value for key, value in asdict(self).items() if value is not None and value != {}
         }
 
+    def __deepcopy__(self, memo: dict) -> DataRequest:
+        return self
+
 
 def normalize_request(request: DataRequest) -> DataRequest:
-    """Normalize names and explicit condition values at the shared input boundary.
+    """Normalize explicit condition values at the shared input boundary.
 
     Quantity applicability belongs to its evaluator. This function adds no
     unspecified physical conditions and does not resolve participant identities.
     """
     from reactgen.case import Conditions
 
-    conditions = Conditions.from_document(request.conditions).document()
-    return replace(request, quantity=normalize_quantity(request.quantity), conditions=conditions)
+    conditions = Conditions.from_document(deepcopy(request.conditions)).document()
+    return replace(request, conditions=conditions)
 
 
 def bind_request_conditions(request: DataRequest, conditions: Conditions) -> Conditions:
     """Bind explicit request coordinates without changing the analysis's base point."""
     from reactgen.case import Conditions
 
-    effective = conditions.document() | request.conditions
+    effective = conditions.document() | deepcopy(dict(request.conditions))
     if request.quantity == "thermochemical_model":
         effective.update(
             {
@@ -109,6 +186,114 @@ def bind_request_conditions(request: DataRequest, conditions: Conditions) -> Con
     return Conditions.from_document(effective)
 
 
+_REFERENCE_CONDITIONS = frozenset({"gas_temperature_K", "thermochemistry_standard_pressure_Pa"})
+_COLLISION_CONDITIONS = frozenset(
+    {
+        "collision_pairs",
+        "collision_energy_eV",
+        "collision_energy_frame",
+        "projectile_state",
+        "target_state",
+        "target_at_rest",
+        "electron_energy_eV",
+        "ion_energy_eV",
+    }
+)
+
+
+def condition_fields(quantity: str) -> frozenset[str]:
+    """Case condition fields the quantity's evaluator can consume.
+
+    A record's own reference is retained even where no condition-query model
+    exists. Declaring an unrelated condition on a request is never a conversion.
+    """
+    from reactgen.model import CONDITION_INPUT_FIELDS, DECLARED_COLLISION_MARGINS
+    from reactgen.selection import NUMERICAL_QUANTITIES
+
+    if quantity == "proton_affinity_eV":
+        return frozenset({"gas_temperature_K"})
+    if quantity in {
+        "enthalpy_formation_eV",
+        "gas_basicity_eV",
+        "thermochemical_model",
+        "delta_h_standard_eV",
+        "delta_g_eV",
+        "equilibrium_constant_number_density",
+    }:
+        return _REFERENCE_CONDITIONS
+    if quantity in NUMERICAL_QUANTITIES:
+        return (
+            _COLLISION_CONDITIONS
+            | frozenset(CONDITION_INPUT_FIELDS.values())
+            | ({"distribution_model"} if quantity == "energy_transfer_coefficient" else set())
+        )
+    if quantity == "collision_energy_margin_eV" or quantity in DECLARED_COLLISION_MARGINS:
+        return _COLLISION_CONDITIONS
+    return frozenset()
+
+
+def bound_request(request: DataRequest, conditions: Conditions) -> DataRequest:
+    """Normalize a complete request and bind only the physical conditions it consumes."""
+    request = normalize_request(request)
+    fields = condition_fields(request.quantity)
+    explicit = {
+        field
+        for field, name in (
+            ("gas_temperature_K", "temperature_K"),
+            ("thermochemistry_standard_pressure_Pa", "standard_pressure_Pa"),
+        )
+        if name in request.reference
+    }
+    return replace(
+        request,
+        conditions={
+            name: value
+            for name, value in conditions.document().items()
+            if name in fields - explicit
+        }
+        | deepcopy(dict(request.conditions)),
+    )
+
+
+def is_baseline(
+    request: DataRequest, conditions: Conditions | Mapping, *, definition: str | None = None
+) -> bool:
+    """Compare normalized physical coordinates without rebuilding every input object."""
+    point = conditions if isinstance(conditions, Mapping) else conditions.document()
+    return (
+        request.related_state is None
+        and request.definition == definition
+        and not request.reference
+        and request.conditions
+        == {
+            name: value
+            for name, value in point.items()
+            if name in condition_fields(request.quantity)
+        }
+    )
+
+
+def baseline_quantity_index(
+    results: Mapping[str, dict], conditions: Conditions | Mapping, *, definition: str | None = None
+) -> dict[str, dict[str, dict]]:
+    """Index saved quantities at the case point once, without evaluating a value.
+
+    One explicit definition can be requested; the default indexes reference
+    quantities. Other definitions, paired targets, scientific references and
+    points remain in the full result map. Values are the saved documents.
+    """
+    indexed: dict[str, dict[str, dict]] = {}
+    for result in results.values():
+        request = DataRequest(**result["request"])
+        if not is_baseline(request, conditions, definition=definition):
+            continue
+        target = indexed.setdefault(request.target, {})
+        if request.quantity in target:
+            raise ValueError("duplicate quantity requests at the case point")
+        target[request.quantity] = result
+    return indexed
+
+
 @dataclass(frozen=True)
 class DataAttempt:
     request: DataRequest
@@ -117,6 +302,7 @@ class DataAttempt:
     source: str = ""
     identified_target: str | None = None
     output: str | None = None
+    records: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.request, DataRequest):
@@ -134,6 +320,13 @@ class DataAttempt:
             "needs_input",
         }:
             raise ValueError(f"unknown data production status: {self.status}")
+        if (
+            not isinstance(self.records, tuple)
+            or any(type(index) is not int or index < 0 for index in self.records)
+            or len(set(self.records)) != len(self.records)
+            or (self.records and self.status != "produced")
+        ):
+            raise ValueError("only produced attempts can reference unique snapshot records")
 
     @property
     def target(self) -> str:
@@ -144,7 +337,11 @@ class DataAttempt:
         return self.request.quantity
 
     def document(self) -> dict:
-        return {key: value for key, value in asdict(self).items() if value is not None}
+        return {
+            key: list(value) if key == "records" else value
+            for key, value in asdict(self).items()
+            if value is not None and (key != "records" or value)
+        }
 
 
 @dataclass(frozen=True, init=False)

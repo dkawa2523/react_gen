@@ -1,30 +1,33 @@
-schema_version: 1
-id: NF3_v2_1
-phase: gas
-composition:
-  N: 1
-  F: 3
 charge: 0
 classes:
 - neutral
 - molecule
+composition:
+  F: 3
+  N: 1
+id: NF3_v2_1
 molecular_identity:
   smiles: N(F)(F)F
   source:
-    provider: NIST
-    collection: SRD 69
-    record_id: C7783542
     citation: NIST Chemistry WebBook, SRD 69, Nitrogen trifluoride (molecular structure)
+    collection: SRD 69
+    provider: NIST
+    record_id: C7783542
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7783542
-state:
-  kind: vibrational
-  label: v2=1
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Observed gas-phase v2 fundamental band of 14NF3.
   members: []
   method: unknown
+  molecular_identity:
+    smiles: N(F)(F)F
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Nitrogen trifluoride (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7783542
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7783542
   phase: gas
   properties:
     excitation_energy_eV:
@@ -47,11 +50,11 @@ records:
         source_license: Creative Commons Attribution License, as declared by the article.
         uncertainty_definition: One standard deviation from the spectroscopic fit.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 7.3e-06
       unit: cm^-1
       value: 647.1340617
-      evidence_tier: reviewed
   provenance:
     citation: H. Najib, The Scientific World Journal 2013, 813249, Table 2 and Eq.
       (4).
@@ -60,6 +63,7 @@ records:
     record_id: Najib2013:Table2:NF3:v2
     source_id: registry:NF3_v2_1
     url: https://doi.org/10.1155/2013/813249
+  record_id: source-state:e4618e5fb9c44862d3f3
   review_scope:
   - state_existence
   source:
@@ -88,18 +92,16 @@ records:
     status: reviewed
     term: X1A1
   species: NF3@v2%3D1
-  state:
-    kind: resolved
-    label: v2=1
-    resolution: resolved
   status: reviewed
   term: X1A1
-  record_id: source-state:e4618e5fb9c44862d3f3
-  molecular_identity:
-    smiles: N(F)(F)F
-    source:
-      citation: NIST Chemistry WebBook, SRD 69, Nitrogen trifluoride (molecular structure)
-      collection: SRD 69
-      provider: NIST
-      record_id: C7783542
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7783542
+  tier: reviewed
+  state:
+    kind: vibrational
+    scope: level
+    label: v2=1
+    lifetime_class: unspecified
+state:
+  kind: vibrational
+  scope: level
+  label: v2=1
+  lifetime_class: unspecified

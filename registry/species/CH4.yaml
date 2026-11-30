@@ -1,23 +1,19 @@
-schema_version: 1
-phase: gas
-id: CH4
-composition:
-  C: 1
-  H: 4
 charge: 0
 classes:
 - neutral
 - molecule
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  C: 1
+  H: 4
+id: CH4
 metadata:
   notes:
   - Process feedstock identity; reaction acquisition remains explicit.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +30,9 @@ records:
         unit: A
         value: 1.7924
       status: imported
+      tier: imported
       unit: A
       value: 1.7924
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -49,9 +45,27 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.2378
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.2378
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -67,9 +81,9 @@ records:
         unit: eV
         value: -0.77249
       status: imported
+      tier: imported
       unit: eV
       value: -0.77249
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -85,9 +99,9 @@ records:
         unit: J/mol/K
         value: 186.3
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 186.3
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -97,9 +111,9 @@ records:
       source: registry:CH4
       source_declaration: registry:CH4
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     polarizability_A3:
       method: unknown
       provenance:
@@ -115,27 +129,9 @@ records:
         unit: A3
         value: 2.448
       status: imported
+      tier: imported
       unit: A3
       value: 2.448
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.2378
-      status: imported
-      unit: eV
-      value: 0.2378
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -148,11 +144,12 @@ records:
         unit: K
         value: 167.15
       status: imported
+      tier: imported
       unit: K
       value: 167.15
-      evidence_tier: imported
   provenance:
     source_id: registry:CH4
+  record_id: local-state:b66177895d7e586e32d1
   review_scope:
   - excitation_energy_eV
   source:
@@ -162,10 +159,6 @@ records:
     kind: ground
     label: X
   species: H4C@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -253,10 +246,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:b66177895d7e586e32d1
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -331,9 +328,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: -0.7731701060867903
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       CH4, L 8/88
@@ -403,8 +400,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: H4C@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

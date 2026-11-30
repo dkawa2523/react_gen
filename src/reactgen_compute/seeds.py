@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from importlib import import_module
 from typing import Any
 
 from reactgen import yamlio
 from reactgen.chemistry import parse_state_id
+from reactgen.rdkit_support import RDKitUnavailable, rdkit_modules, rdkit_version
 from reactgen.structure import StructureUnavailable, structure_key
 from reactgen_compute.psi4 import BackendError
 
@@ -73,7 +73,7 @@ def initial_geometry(identifier: str, document: object) -> object:
         "geometry_source": {
             "method": EMBEDDING_METHOD,
             "seed": source["seed"],
-            "rdkit_version": import_module("rdkit").__version__,
+            "rdkit_version": rdkit_version(),
             **({"structure_record": reference} if reference is not None else {}),
         },
     }
@@ -81,10 +81,9 @@ def initial_geometry(identifier: str, document: object) -> object:
 
 def _embed(identifier: str, smiles: str, seed: int) -> Any:
     try:
-        chem = import_module("rdkit.Chem")
-        embed = import_module("rdkit.Chem.rdDistGeom")
-    except (ImportError, OSError) as error:
-        raise BackendError("ETKDG requires an available RDKit installation") from error
+        chem, embed = rdkit_modules("Chem", "Chem.rdDistGeom")
+    except RDKitUnavailable as error:
+        raise BackendError(f"ETKDG: {error}") from error
     molecule = chem.AddHs(chem.MolFromSmiles(smiles))
     if len(chem.GetMolFrags(molecule)) != 1:
         raise ValueError(f"{identifier}: supply coordinates for a single connected endpoint")

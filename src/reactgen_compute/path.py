@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import chdir
 from dataclasses import asdict, dataclass, replace
 from importlib import import_module
@@ -13,26 +13,29 @@ from pathlib import Path
 from typing import Any
 
 from reactgen import yamlio
-from reactgen.barrier_checks import (
-    BARRIER_SETTINGS,
-    barrier_values,
-    mapped_equation,
-    mapped_target,
-    spin_coupling_supported,
-)
+from reactgen.calculation_inputs import Model
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
 from reactgen.geometry import IRCBranch, accepted_irc_branch, irc_departure, mapped_fragments_match
+from reactgen.mapped_path import (
+    BARRIER_SETTINGS,
+    barrier_energies,
+    mapped_equation,
+    mapped_target,
+    spin_coupling_supported,
+)
 from reactgen.model import ReactionCandidate
+from reactgen.scientific_assets import sha256_file
+from reactgen.stationary_models import StationaryEnergy
 from reactgen_compute import prepare
+from reactgen_compute.errors import CalculationInputError
 
-from .archive import archive_input, sha256_file
+from .archive import archive_input
 from .observables import write_result
 from .psi4 import (
     BackendError,
     Geometry,
-    Model,
     Psi4,
     StationaryPoint,
 )
@@ -173,11 +176,12 @@ def _trace(
 def _path_quantities(job: BarrierInput, result: dict) -> tuple[tuple[str, dict], ...]:
     if result["status"] != "calculated":
         return ()
-    reactants = Counter(fragment.state for fragment in job.reactants)
-    products = Counter(fragment.state for fragment in job.products)
     # An atom permutation can have an IRC barrier while sharing its material
     # equation with elastic scattering. Retain it in the mapped-path report.
-    if reactants == products:
+    if not _distinct_material_sides(
+        (fragment.state for fragment in job.reactants),
+        (fragment.state for fragment in job.products),
+    ):
         return ()
     sides = {
         "reactants": [(f.state, f.indices) for f in job.reactants],
@@ -203,6 +207,11 @@ def _path_quantities(job: BarrierInput, result: dict) -> tuple[tuple[str, dict],
             ("reverse", mapped_equation(sides, reverse=True)),
         )
     )
+
+
+def _distinct_material_sides(reactants: Iterable[str], products: Iterable[str]) -> bool:
+    """An equation-level barrier requires different multisets of states."""
+    return Counter(reactants) != Counter(products)
 
 
 def _endpoint_matches(
@@ -308,26 +317,33 @@ def _calculate(job: BarrierInput, backend: Psi4, raw: Path, result: dict[str, An
             "IRC endpoints did not uniquely connect the mapped reactants and products"
         )
     result["irc_assignment"] = matches
-    result["energies"] = barrier_values(
-        {
-            "reactants": [(f.state, f.indices) for f in job.reactants],
-            "products": [(f.state, f.indices) for f in job.products],
-        },
-        {state: asdict(point) for state, point in reference.items()},
-        asdict(saddle),
+    result["energies"] = barrier_energies(
+        (
+            StationaryEnergy(reference[f.state].energy_hartree, reference[f.state].frequencies_cm)
+            for f in job.reactants
+        ),
+        (
+            StationaryEnergy(reference[f.state].energy_hartree, reference[f.state].frequencies_cm)
+            for f in job.products
+        ),
+        StationaryEnergy(saddle.energy_hartree, saddle.frequencies_cm),
     )
 
 
 def run_job(path: Path, out: Path, *, threads: int, memory: str) -> int:
     data = path.read_bytes()
-    job = BarrierInput.from_document(yamlio.load(data))
+    try:
+        job = BarrierInput.from_document(yamlio.load(data))
+    except ValueError as error:
+        raise CalculationInputError(str(error)) from error
     out = out.resolve()
-    archive_input(out, data, path="raw/job.yaml")
+    input_reference = archive_input(out, data, path="raw/job.yaml")
     raw = out / "raw"
     result: dict[str, Any] = {
         "status": "unresolved",
         "stage": "engine_setup",
         "model": asdict(job.model),
+        "input": input_reference,
         "reaction": {
             name: [{"state": f.state, "atoms": [i + 1 for i in f.indices]} for f in side]
             for name, side in (("reactants", job.reactants), ("products", job.products))
@@ -369,8 +385,13 @@ def run_job(path: Path, out: Path, *, threads: int, memory: str) -> int:
         for file in sorted(raw.rglob("*"))
         if file.is_file()
     }
+    result["irc_originals"] = {
+        direction: {"path": name, "sha256": result["raw_sha256"][name]}
+        for direction in ("forward", "backward")
+        if (name := f"raw/irc-{direction}/optking.json") in result["raw_sha256"]
+    }
     report = out / "barrier.json"
-    result["path_id"] = f"psi4-path:{result['raw_sha256']['raw/job.yaml']}"
+    result["path_id"] = f"psi4-path:{input_reference['sha256']}"
     write_result(
         report,
         result,
@@ -379,7 +400,16 @@ def run_job(path: Path, out: Path, *, threads: int, memory: str) -> int:
         target=job.target,
         calculation={
             key: result[key]
-            for key in ("model", "reaction", "charge", "multiplicity", "raw_sha256", "scope")
+            for key in (
+                "model",
+                "input",
+                "reaction",
+                "charge",
+                "multiplicity",
+                "raw_sha256",
+                "scope",
+                "irc_originals",
+            )
         }
         | {"engine": result.get("engine")}
         | ({"target": result["target"]} if "target" in result else {}),
@@ -418,8 +448,18 @@ def outcomes(
 ) -> tuple[DataAttempt, ...]:
     report = json.loads((out / REPORT_FILE).read_bytes())
     status = "produced" if report["status"] == "calculated" else "failed"
+    has_records = (out / "snapshot.yaml").is_file()
     return tuple(
-        DataAttempt(request, status, report.get("reason", ""), "compute.barrier", output=output)
+        DataAttempt(
+            request,
+            status,
+            report.get("reason", ""),
+            "compute.barrier",
+            output=output,
+            records=(int(output.startswith("reverse:")),)
+            if status == "produced" and has_records
+            else (),
+        )
         for request, output in zip(requests, outputs, strict=True)
     )
 
@@ -435,6 +475,10 @@ def _barrier_job(target: str, inputs: dict, candidates: Mapping[str, ReactionCan
             "the mapped saddle model has no third-body or surface exchange"
         )
     sides = _barrier_sides(reaction)
+    if not _distinct_material_sides(sides["reactants"], sides["products"]):
+        raise prepare.RequestUnavailable(
+            "an equation-level barrier requires distinct material sides"
+        )
     settings = _path_settings(inputs.get("paths"), target)
     mapped = _map_fragments(settings["atom_mapping"], sides)
     prepare.require_model(inputs)

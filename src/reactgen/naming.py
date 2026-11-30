@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from reactgen.elements import ATOMIC_NUMBERS
+from reactgen.model import DiatomicQuantumAssignment
 
 # Charge written after the formula. Digits *before* the sign are a subscript
 # (``SF5-`` is SF5 with charge -1), so a magnitude only counts when a caret or a
@@ -42,24 +43,35 @@ def parse(text: str) -> Name:
     if body.lower() in ELECTRON_NAMES:
         return Name(composition={}, charge=-1)
 
-    body, charge = _take_charge(body)
-    body, state, excited = _take_state(body)
-    return Name(composition=_composition(body), charge=charge, state=state, excited=excited)
+    starred = body.endswith("*")
+    body = body.rstrip("*").strip()
+    state_text, outer_charge = _take_charge(body)
+    outer_declared = state_text != body
+    formula_text, state, excited = _take_state(state_text)
+    uncharged, inner_charge = _take_charge(formula_text)
+    # A charge can follow the complete state spelling or the formula before
+    # its state suffix. Two charge declarations are not one larger charge.
+    if outer_declared and uncharged != formula_text:
+        return Name()
+    return Name(
+        composition=_composition(uncharged),
+        charge=outer_charge or inner_charge,
+        state=state,
+        excited=starred or excited,
+    )
 
 
 def normalize_state(label: str | None) -> str | None:
-    """Fold a state label to compare spellings of the same written term."""
+    """Normalize typography and complete quantum syntax, retaining opaque labels."""
 
     if not label:
         return None
     # A sign can identify reflection symmetry or a signed projection. Fold
     # typographic forms of +/- without erasing a sign or interpreting another
     # symbol (such as an en dash or ±) as one of those scientific labels.
-    folded = re.sub(r"[_\s()]", "", label.translate(_STATE_SIGNS)).lower()
-    # Greek letters are written out or abbreviated to their initial.
-    for name, initial in (("delta", "d"), ("sigma", "s"), ("pi", "p"), ("gamma", "g")):
-        folded = folded.replace(name, initial)
-    return folded or None
+    normalized = label.translate(_STATE_SIGNS).strip()
+    assignment = DiatomicQuantumAssignment.from_label(normalized)
+    return assignment.label if assignment is not None else normalized or None
 
 
 def _take_charge(text: str) -> tuple[str, int]:

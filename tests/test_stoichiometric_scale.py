@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen import export
 from reactgen.balance import conservation, imbalance
@@ -13,7 +14,7 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import Term, side_key
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess
+from reactgen.quantities import resolve
 from reactgen.records import Property, ReactionRecord, RegistryReaction
 
 
@@ -110,6 +111,7 @@ def test_declared_isotope_change_is_not_a_pathway_producer() -> None:
                 review_scope=("delta_e_eV",),
             )
         },
+        candidate_scope="nominate",
     )
     case = Case(
         "isotope mismatch",
@@ -137,7 +139,9 @@ def test_fractional_source_equation_retains_identity_through_result_storage(tmp_
     assert parsed is not None
     equation, states = parsed
     assert equation[2] == equation[3] == (("Ar@ground", 0.3),)
-    record = ReactionRecord("fractional", equation, "neutral", "elastic", states)
+    record = ReactionRecord(
+        "fractional", equation, "neutral", "elastic", states, candidate_scope="nominate"
+    )
     case = Case("fractional source", ("Ar",))
     catalog = EvidenceCatalog(reaction_records=(record,))
     result = analyze(case, catalog)
@@ -146,17 +150,19 @@ def test_fractional_source_equation_retains_identity_through_result_storage(tmp_
         for reaction in result.candidates.reactions.values()
         if reaction.equation_key == equation
     )
-    outcome = assess(
+    outcome = resolve(
         DataRequest(target.id, "equilibrium_constant_number_density"),
         candidates=result.candidates,
         evaluation=result.evaluation,
         catalog=catalog,
         conditions=case.conditions,
         selection=case.data_selection,
-    )
+    ).document()
     assert outcome["status"] == "available"
     export.write(tmp_path / "result", result)
     document = export.read(tmp_path / "result", verify_views=True)
     saved = next(reaction for reaction in document["reactions"] if reaction["id"] == target.id)
     assert saved["reactants"] == saved["products"] == [{"species": "Ar@ground", "n": 0.3}]
-    assert saved["thermochemical_calculations"]["equilibrium_constant_number_density"]["value"] == 1
+    assert (
+        saved_quantities(document, saved["id"])["equilibrium_constant_number_density"]["value"] == 1
+    )

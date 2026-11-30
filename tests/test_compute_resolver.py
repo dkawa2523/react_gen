@@ -2,22 +2,65 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from quantity_helpers import record_for_use, required_run_quantities
 
 from reactgen import yamlio
-from reactgen.calculation_checks import checked_quantities
+from reactgen.calculation_checks import check_calculation
 from reactgen.calculation_originals import archived_document
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import state_id
-from reactgen.data_requests import DataRequest
+from reactgen.data_requests import (
+    TOTAL_INTERNAL_STATE_DIFFERENCE,
+    DataAttempt,
+    DataRequest,
+    DataResult,
+)
 from reactgen.evidence import EvidenceCatalog
 from reactgen.scientific_assets import calculation_assets, verified_asset
+from reactgen.stationary_models import zero_point_eV
 from reactgen_compute import electronic, endpoints, operations, path, resolver, seeds, states
+from reactgen_compute.archive import asset_reference, read_endpoint_report
 from reactgen_compute.psi4 import BackendError, StationaryPoint
 
 pytestmark = pytest.mark.usefixtures("engine_producer")
+
+
+def _only_artifact(result: DataResult, name: str) -> Path:
+    (path,) = [path for path in result.artifacts.values() if path.name == name]
+    return path
+
+
+def test_reference_endpoint_producer_does_not_claim_a_full_internal_difference():
+    reaction = RequestedReaction("H2 -> 2 H", "dissociation")
+    reference = DataRequest(reaction.candidate.id, "state_energy_difference_eV")
+    internal = replace(reference, definition=TOTAL_INTERNAL_STATE_DIFFERENCE)
+    assert resolver.supports("endpoints", reference)
+    assert not resolver.supports("endpoints", internal)
+    jobs, blocked = resolver.prepare_jobs("endpoints", (internal,), {})
+    assert jobs == ()
+    assert [(attempt.request, attempt.status) for attempt in blocked] == [
+        (internal, "not_supported")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("target", "status"),
+    [
+        ("O2@a1Delta", "not_supported"),
+        ("Ne@ground;phase=solid", "not_supported"),
+        ("Ne@ground;phase=unknown", "identity_unresolved"),
+        ("O2@electronic", "identity_unresolved"),
+    ],
+)
+def test_endpoint_model_domain_is_separate_from_missing_target_identity(target, status):
+    request = DataRequest(target, "ionization_energy_eV")
+    jobs, blocked = resolver.prepare_jobs("endpoints", (request,), {})
+    assert jobs == ()
+    assert [(attempt.request, attempt.status) for attempt in blocked] == [(request, status)]
 
 
 def _atom_inputs():
@@ -128,7 +171,9 @@ def test_endpoint_partial_input_does_not_block_a_calculable_request(tmp_path, mo
     assert catalog.declared_states(nomination_only=True) == ()
     assert len(catalog.state_records) == 1
     assert catalog.state_records[0].status == "imported"
-    assert catalog.state_records[0].checked_quantities == {"ionization_energy_eV"}
+    assert record_for_use(catalog, catalog.state_records[0]).checked_quantities == {
+        "ionization_energy_eV"
+    }
 
 
 def test_missing_model_is_pending_input_while_contradictory_geometry_is_an_error(tmp_path):
@@ -169,11 +214,11 @@ def test_thermal_automatically_computes_shared_endpoints_and_retains_originals(
     assert {item.status for item in result.attempts} == (
         {"failed"} if fail_molecule else {"produced"}
     )
-    assert result.artifacts["endpoint_report"].is_file()
+    assert _only_artifact(result, endpoints.REPORT_FILE).is_file()
     if fail_molecule:
-        assert not list((tmp_path / "rrho").glob("thermal-*/thermal.json"))
+        assert not any(path.name == "thermal.json" for path in result.artifacts.values())
         return
-    report_path = next(path for path in result.artifacts.values() if path.name == "thermal.json")
+    report_path = _only_artifact(result, "thermal.json")
     report = json.loads(report_path.read_bytes())
     assert report["temperature_K"] == 300
     assert report["standard_pressure_Pa"] == 100000
@@ -193,7 +238,22 @@ def test_thermal_automatically_computes_shared_endpoints_and_retains_originals(
         for record in catalog.reaction_records
         if record.provenance.collection == "gas_phase_rrho"
     )
+    thermal_record = record_for_use(catalog, thermal_record)
     assert thermal_record.checked_quantities == {"delta_h_standard_eV", "delta_g_standard_eV"}
+    reports = {
+        digest: archived_document(original)
+        for digest, original in thermal_record.calculation_reports.items()
+    }
+    gibbs = thermal_record.energy_properties["delta_g_standard_eV"]
+    changed = replace(
+        thermal_record,
+        energy_properties=thermal_record.energy_properties
+        | {"delta_g_standard_eV": replace(gibbs, value=gibbs.value + 1)},
+    )
+    checked = check_calculation(changed, reports)
+    assert checked.quantities == {"delta_h_standard_eV"}
+    assert checked.issues["delta_g_standard_eV"].responsibility == "source_review"
+    assert "delta_h_standard_eV" not in checked.issues
     assert thermal_record.stabilization == stabilization
     assert thermal_record in catalog.reaction(candidate).observable_records
     if stabilization is not None:
@@ -201,9 +261,37 @@ def test_thermal_automatically_computes_shared_endpoints_and_retains_originals(
             digest: archived_document(original)
             for digest, original in thermal_record.calculation_reports.items()
         }
-        assert not checked_quantities(
+        assert not check_calculation(
             replace(thermal_record, stabilization="different_context"), reports
-        )
+        ).quantities
+
+    altered = json.loads(report_path.read_bytes())
+    altered["model"] = "unsupported_thermal_model"
+    raw = json.dumps(altered).encode()
+    report_path.write_bytes(raw)
+    digest = asset_reference(report_path, snapshot.parent)
+    for record in document["records"]:
+        if record["source"]["collection"] != "gas_phase_rrho":
+            continue
+        declaration = record["source_declaration"]
+        old_digest = declaration["report"]["sha256"]
+        declaration["report"] = digest
+        declaration["calculation"]["model"] = altered["model"]
+        for asset in record["calculation_assets"]:
+            if asset["sha256"] == old_digest:
+                asset["sha256"] = digest["sha256"]
+    snapshot.write_text(yamlio.dump(document), encoding="utf-8")
+    unsupported = EvidenceCatalog.load_paths((snapshot,))
+    current = next(
+        record
+        for record in unsupported.reaction_records
+        if record.provenance.collection == "gas_phase_rrho"
+    )
+    current = record_for_use(unsupported, current)
+    assert not current.checked_quantities
+    assert {item.responsibility for item in current.calculation_issues.values()} == {
+        "external_models"
+    }
 
 
 def test_thermal_preparation_preserves_fractional_extensivity(tmp_path, monkeypatch):
@@ -272,13 +360,13 @@ def test_requested_level_uses_the_explicit_parent_and_ground_reference(tmp_path,
         tmp_path / "parent",
         candidates={candidate.id: candidate},
     )
-    target = state_id({"H": 2}, 0, "resolved", "v1=1", resolution="resolved")
+    target = state_id({"H": 2}, 0, "vibrational", "v1=1", scope="level")
     request = DataRequest(target, "excitation_energy_eV", "H2@ground", "harmonic_fundamental")
     result = resolver.resolve(
         "levels",
         (request,),
         {
-            "endpoint_report": str(parent.artifacts["endpoint_report"]),
+            "endpoint_report": str(_only_artifact(parent, endpoints.REPORT_FILE)),
             "mode_indices": {target: [1]},
         },
         tmp_path / "level",
@@ -288,7 +376,8 @@ def test_requested_level_uses_the_explicit_parent_and_ground_reference(tmp_path,
     assert record["species"] == target
     assert record["related_state"] == request.related_state
     assert record["status"] == "imported"
-    (loaded,) = EvidenceCatalog.load_paths((result.artifacts["snapshot"],)).state_records
+    catalog = EvidenceCatalog.load_paths((result.artifacts["snapshot"],))
+    loaded = record_for_use(catalog, catalog.state_records[0])
     assert loaded.checked_quantities == {"excitation_energy_eV"}
     bad = DataRequest(target, request.quantity, "HF@ground", request.definition)
     rejected = resolver.resolve("levels", (bad,), {}, tmp_path / "different")
@@ -296,19 +385,23 @@ def test_requested_level_uses_the_explicit_parent_and_ground_reference(tmp_path,
 
 
 @pytest.mark.parametrize("operation", ["levels", "thermal"])
-def test_prepared_parent_is_checked_before_execution(tmp_path, monkeypatch, operation):
+@pytest.mark.parametrize("replacement", ["whitespace", "changed_frequency"])
+def test_prepared_parent_is_checked_before_and_during_consumption(
+    tmp_path, monkeypatch, operation, replacement
+):
     calls = _fake_backend(monkeypatch)
     candidate = RequestedReaction("H2 -> 2 H", "dissociation").candidate
-    parent = resolver.resolve(
+    calculated = resolver.resolve(
         "thermal",
         _thermal_requests(candidate),
         _hydrogen_inputs(),
         tmp_path / "parent",
         candidates={candidate.id: candidate},
-    ).artifacts["endpoint_report"]
+    )
+    parent = _only_artifact(calculated, endpoints.REPORT_FILE)
     inputs = {"endpoint_report": str(parent)}
     if operation == "levels":
-        target = state_id({"H": 2}, 0, "resolved", "v1=1", resolution="resolved")
+        target = state_id({"H": 2}, 0, "vibrational", "v1=1", scope="level")
         requests = (DataRequest(target, "excitation_energy_eV", "H2@ground"),)
         inputs["mode_indices"] = {target: [1]}
     else:
@@ -328,6 +421,24 @@ def test_prepared_parent_is_checked_before_execution(tmp_path, monkeypatch, oper
     assert {attempt.status for attempt in control.attempts} == {"produced"}
     report = json.loads(control.artifacts["calculation-1.report"].read_bytes())
     assert report["endpoint_report"]["sha256"] == job.payload["parent_sha256"]
+    original = parent.read_bytes()
+    changed = _replaced_parent(original, replacement)
+    # Both replacements remain valid archives; they differ from the prepared input.
+    parent.write_bytes(changed)
+    read_endpoint_report(parent)
+    parent.write_bytes(original)
+    run = operations.run
+
+    def replace_before_consumption(*args, **kwargs):
+        parent.write_bytes(changed)
+        return run(*args, **kwargs)
+
+    with monkeypatch.context() as execution:
+        execution.setattr(operations, "run", replace_before_consumption)
+        with pytest.raises(ValueError, match="prepared endpoint asset checksum mismatch"):
+            resolver.execute_job(job, tmp_path / "replaced-during-execution")
+    assert not list((tmp_path / "replaced-during-execution").rglob("snapshot.yaml"))
+    parent.write_bytes(original)
     # Even a valid report with only whitespace changed is a different declared input.
     parent.write_bytes(parent.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="prepared endpoint asset checksum mismatch"):
@@ -347,23 +458,62 @@ def test_prepared_parent_is_checked_before_execution(tmp_path, monkeypatch, oper
     assert len(calls) == 2
 
 
-def test_electronic_and_barrier_projection_do_not_accept_second_target_declarations(
-    tmp_path, monkeypatch
+def _replaced_parent(raw, replacement):
+    if replacement == "whitespace":
+        return raw + b"\n"
+    report = json.loads(raw)
+    endpoint = report["states"]["H2@ground"]
+    endpoint["frequencies_cm"] = [4400.0]
+    endpoint["zpe_eV"] = zero_point_eV(endpoint["frequencies_cm"])
+    endpoint["e0_eV"] = endpoint["electronic_energy_eV"] + endpoint["zpe_eV"]
+    return json.dumps(report).encode()
+
+
+@pytest.mark.parametrize("replacement", ["whitespace", "changed_frequency"])
+def test_generated_thermal_parent_is_bound_to_the_consumed_report(
+    tmp_path, monkeypatch, replacement
 ):
+    calls = _fake_backend(monkeypatch)
+    candidate = RequestedReaction("H2 -> 2 H", "dissociation").candidate
+    (job,), blocked = resolver.prepare_jobs(
+        "thermal",
+        _thermal_requests(candidate),
+        _hydrogen_inputs(),
+        candidates={candidate.id: candidate},
+    )
+    assert not blocked
+    assert "endpoint_report" not in job.payload
+    run = operations.run
+
+    def replace_before_thermal(operation, scientific, *args, **kwargs):
+        if operation == "thermal":
+            parent = Path(scientific["endpoint_report"])
+            parent.write_bytes(_replaced_parent(parent.read_bytes(), replacement))
+            read_endpoint_report(parent)
+        return run(operation, scientific, *args, **kwargs)
+
+    monkeypatch.setattr(operations, "run", replace_before_thermal)
+    with pytest.raises(ValueError, match="prepared endpoint asset checksum mismatch"):
+        resolver.execute_job(job, tmp_path / "generated-parent")
+    assert not list((tmp_path / "generated-parent").rglob("snapshot.yaml"))
+    assert len(calls) == 2
+
+
+def test_projection_binds_requested_states_and_reports_missing_path_inputs(tmp_path, monkeypatch):
     calls = []
 
     def run(operation, job, out, resources=None, *, requests, outputs):
         calls.append((operation, job))
-        return operations.DataResult(
+        return DataResult(
             {},
             tuple(
-                operations.DataAttempt(request, "produced", output=output)
+                DataAttempt(request, "produced", output=output)
                 for request, output in zip(requests, outputs, strict=True)
             ),
         )
 
     monkeypatch.setattr(operations, "run", run)
-    upper = state_id({"H": 2}, 0, "resolved", "a3Sigma", resolution="resolved")
+    upper = state_id({"H": 2}, 0, "electronic", "a3Sigma", scope="term")
     request = DataRequest(upper, "excitation_energy_eV", "H2@ground", electronic.DEFINITION)
     inputs = _hydrogen_inputs()
     ground = {
@@ -380,10 +530,6 @@ def test_electronic_and_barrier_projection_do_not_accept_second_target_declarati
     assert result.attempts[0].target == upper
     assert calls[0][1]["ground"]["state"] == request.related_state
     assert calls[0][1]["lowest_triplet"]["state"] == request.target
-    with pytest.raises(ValueError, match="unsupported"):
-        resolver.resolve(
-            "electronic", (request,), inputs | {"target": "other"}, tmp_path / "duplicate"
-        )
     candidate = RequestedReaction("H2 -> 2 H", "dissociation").candidate
     missing = resolver.resolve(
         "barrier",
@@ -405,10 +551,10 @@ def test_barrier_derives_fragment_targets_from_the_candidate_and_keeps_atom_assi
 
     def run(operation, job, out, resources=None, *, requests, outputs):
         calls.append((operation, job))
-        return operations.DataResult(
+        return DataResult(
             {},
             tuple(
-                operations.DataAttempt(request, "produced", output=output)
+                DataAttempt(request, "produced", output=output)
                 for request, output in zip(requests, outputs, strict=True)
             ),
         )
@@ -471,6 +617,25 @@ def test_unsupported_endpoint_model_does_not_abort_other_request_processing(
     assert "snapshot" not in result.artifacts
 
 
+def test_equivalent_material_sides_have_no_configured_barrier_quantity(tmp_path, monkeypatch):
+    candidate = RequestedReaction("H + H2 -> H2 + H", "elastic").candidate
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("a permutation does not require a quantity-producing calculation")
+
+    monkeypatch.setattr(operations, "run", unexpected)
+    result = resolver.resolve(
+        "barrier",
+        (DataRequest(candidate.id, "electronic_barrier_eV"),),
+        {},
+        tmp_path / "out",
+        candidates={candidate.id: candidate},
+    )
+    assert result.attempts[0].status == "not_supported"
+    assert "distinct material sides" in result.attempts[0].reason
+    assert "snapshot" not in result.artifacts
+
+
 @pytest.mark.parametrize("operation", ["endpoints", "electronic", "barrier"])
 def test_preparation_stops_before_every_native_input_boundary(monkeypatch, operation):
     def forbidden(*_args, **_kwargs):
@@ -492,7 +657,7 @@ def test_preparation_stops_before_every_native_input_boundary(monkeypatch, opera
     }
     reaction = RequestedReaction("H2 -> 2 H", "dissociation").candidate
     if operation == "electronic":
-        upper = state_id({"H": 2}, 0, "resolved", "a3Sigma", resolution="resolved")
+        upper = state_id({"H": 2}, 0, "electronic", "a3Sigma", scope="term")
         inputs["states"][upper] = inputs["states"]["H2"] | {
             "multiplicity": 3,
             "electronic_state": "a 3Sigma",
@@ -648,7 +813,7 @@ def test_failed_quantity_is_not_reexecuted_after_partial_batch(tmp_path, monkeyp
     assert len(calls) == 3
     assert len(result.report["providers"]) == 1
     assert result.report["completion"]["forced_providers"] is False
-    assert {row["quantity"]: row["status"] for row in result.report["requirements"].values()} == {
+    assert {row["quantity"]: row["status"] for row in required_run_quantities(result).values()} == {
         "ionization_energy_eV": "available",
         "electron_affinity_eV": "unavailable",
     }

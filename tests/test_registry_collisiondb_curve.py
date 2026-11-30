@@ -6,6 +6,7 @@ import pytest
 
 from reactgen import export
 from reactgen.case import Case, Conditions, Limits
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.numeric import assess_dataset, data_use, table_points
 from reactgen.pipeline import analyze
@@ -20,7 +21,7 @@ def test_hydrogen_source_curve_keeps_its_quantity_domain_and_conversion_boundary
     channel = registry.channels[("electron", "e", "H")][0]
     reaction = registry_reaction_candidate(channel, registry.species)
     assert reaction is not None
-    catalog = EvidenceCatalog.load(ROOT)
+    catalog = EvidenceCatalog.load_paths((ROOT,))
     evidence = catalog.reaction(reaction)
     dataset = evidence.datasets[0]
     native = assess_dataset(dataset, reaction, evidence, Conditions())
@@ -67,15 +68,34 @@ def test_hydrogen_source_curve_keeps_its_quantity_domain_and_conversion_boundary
         conditions=Conditions(electron_energy_eV=40),
         limits=Limits(max_atoms=1, max_depth=1),
     )
-    result = export.document(analyze(case, catalog))
+    analysis = analyze(case, catalog)
+    result = export.document(analysis)
     (saved_reaction,) = [
         row
         for row in result["reactions"]
         if any(record["id"] == dataset.id for record in numerical_records(row))
     ]
+    analysis.query(DataRequest(saved_reaction["id"], "cross_section"))
+    analysis.query(DataRequest(saved_reaction["id"], "rate_coefficient"))
+    result = export.document(analysis)
     shown = registered_records(result, saved_reaction["id"], "cross_section")
     listed = next(record for record in shown["records"] if record["id"] == dataset.id)
-    assert listed["native_evaluation"]["status"] == "valid"
-    assert "value" not in listed["native_evaluation"]
-    assert shown["coefficient_use"]["status"] == "needs_transform"
-    assert "value" not in shown["coefficient_use"]
+    assert listed["kind"] == "cross_section"
+    (native_result,) = shown["quantity_results"]
+    assert native_result["status"] == "available"
+    assert native_result["dataset_id"] == dataset.id
+    assert native_result["value"] is None
+    coefficient = registered_records(result, saved_reaction["id"], "rate_coefficient")
+    (coefficient_result,) = coefficient["quantity_results"]
+    assert coefficient_result["status"] == "needs_transform"
+    assert coefficient_result["value"] is None
+    (native_evaluation,) = coefficient_result["datasets"]
+    assert native_evaluation["dataset_id"] == dataset.id
+    assert native_evaluation["status"] == "valid"
+    assert native_evaluation["value"] is None
+    assert {
+        (item["responsibility"], item["quantity"]) for item in coefficient_result["requirements"]
+    } == {
+        ("external_models", "electron_energy_distribution"),
+        ("transforms", "eedf_integration"),
+    }

@@ -19,7 +19,7 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.process import checked_balance, conservation_assessment, equation_assessment
-from reactgen.quantities import assess
+from reactgen.quantities import resolve
 from reactgen.records import FormationReference, Property, ReactionRecord, StateRecord, Uncertainty
 from reactgen.units import JOULE_PER_EV
 
@@ -252,12 +252,18 @@ def test_participant_aggregate_references_distinct_existence_and_binding_claims(
     )
     result = evaluate(candidates, EvidenceCatalog(state_records=(record,)), Conditions())
     assert result.state_assessments[neutral.id]["state"].proposition == "state_existence_support"
-    assert (
-        result.state_assessments[anion.id]["state"].proposition == "ground_anion_electron_binding"
-    )
+    existence = result.state_assessments[anion.id]["state"]
+    assert existence.proposition == "state_existence_support"
+    assert existence.verdict == "unknown"
+    assert {(need.target, need.quantity) for need in existence.requirements} == {
+        (anion.id, "state_existence")
+    }
+    electron_binding = result.state_assessments[anion.id]["electron_binding"]
+    assert electron_binding.proposition == "ground_anion_electron_binding"
+    assert electron_binding.verdict == "pass"
     aggregate = result.reaction_assessments[reaction.id]["state"]
     assert aggregate.proposition == "participant_state_support"
-    assert aggregate.verdict == "pass"
+    assert aggregate.verdict == "unknown"
     assert set(aggregate.dependencies) == {(neutral.id, "state"), (anion.id, "state")}
     assert aggregate.requirements == ()
     binding = result.reaction_assessments[reaction.id]["thermochemistry"]
@@ -268,6 +274,20 @@ def test_participant_aggregate_references_distinct_existence_and_binding_claims(
         for findings in (*result.state_assessments.values(), *result.reaction_assessments.values())
         for assessment in findings.values()
     )
+    observed = StateRecord(
+        "independent anion observation",
+        anion,
+        existence="confirmed",
+        existence_source="observed anion identity",
+        tier="reviewed",
+        review_scope=("state_existence",),
+    )
+    supported = evaluate(
+        candidates, EvidenceCatalog(state_records=(record, observed)), Conditions()
+    )
+    assert supported.state_assessments[anion.id]["state"].verdict == "pass"
+    assert supported.state_assessments[anion.id]["electron_binding"] == electron_binding
+    assert supported.reaction_assessments[reaction.id]["state"].verdict == "pass"
 
 
 def test_calculable_delta_h_does_not_supply_an_unimplemented_occurrence_judgment() -> None:
@@ -311,13 +331,13 @@ def test_calculable_delta_h_does_not_supply_an_unimplemented_occurrence_judgment
     )
     conditions = Conditions()
     evaluation = evaluate(candidates, catalog, conditions)
-    quantity = assess(
+    quantity = resolve(
         DataRequest(reaction.id, "delta_h_eV"),
         candidates=candidates,
         evaluation=evaluation,
         catalog=catalog,
         conditions=conditions,
-    )
+    ).document()
     result = evaluation.reaction_assessments[reaction.id]["thermochemistry"]
     assert quantity["status"] == "available"
     assert quantity["value"] == 2
@@ -416,7 +436,7 @@ def test_charge_transfer_compares_declared_defect_ranges_without_a_fixed_energy_
     [
         {"phase": "solid"},
         {"structure": "another structure"},
-        {"kind": "electronic", "label": "excited level", "resolution": "resolved"},
+        {"kind": "electronic", "label": "excited level", "scope": "level"},
     ],
 )
 def test_charge_transfer_model_mismatch_does_not_request_more_ground_ie(product_changes):
@@ -606,7 +626,7 @@ def test_ground_parent_ie_is_only_a_lower_bound_for_the_corresponding_excited_io
             definition="channel_threshold",
             review_scope=("threshold_eV",),
         ),
-        product_changes={"kind": "electronic", "label": "resolved level", "resolution": "resolved"},
+        product_changes={"kind": "electronic", "label": "declared excited level", "scope": "level"},
     )
     assert result.verdict == "pass"
     assert result.proposition == "ionization_threshold_lower_bound"

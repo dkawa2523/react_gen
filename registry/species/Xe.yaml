@@ -1,21 +1,16 @@
-schema_version: 1
-phase: gas
-id: Xe
-composition:
-  Xe: 1
 charge: 0
 classes:
 - neutral
 - atom
-state:
-  kind: ground
-  label: ''
+composition:
+  Xe: 1
+id: Xe
 metadata:
   notes:
   - Ground-state atom acquired for the gases that produce it.
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -32,9 +27,9 @@ records:
         unit: A
         value: 1.9288
       status: imported
+      tier: imported
       unit: A
       value: 1.9288
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -47,9 +42,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -62,9 +57,9 @@ records:
         unit: eV
         value: -0.055999999999999994
       status: imported
+      tier: imported
       unit: eV
       value: -0.055999999999999994
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -77,9 +72,9 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -89,9 +84,9 @@ records:
       source: registry:Xe
       source_declaration: registry:Xe
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -104,9 +99,9 @@ records:
         unit: eV
         value: 12.1298437
       status: imported
+      tier: imported
       unit: eV
       value: 12.1298437
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -119,9 +114,9 @@ records:
         unit: amu
         value: 131.293
       status: imported
+      tier: imported
       unit: amu
       value: 131.293
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -137,9 +132,9 @@ records:
         unit: A3
         value: 4.0484
       status: imported
+      tier: imported
       unit: A3
       value: 4.0484
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -152,11 +147,12 @@ records:
         unit: K
         value: 224.23
       status: imported
+      tier: imported
       unit: K
       value: 224.23
-      evidence_tier: imported
   provenance:
     source_id: registry:Xe
+  record_id: local-state:240b049c18e7d374b62a
   review_scope:
   - excitation_energy_eV
   source:
@@ -166,10 +162,6 @@ records:
     kind: ground
     label: ''
   species: Xe@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -277,10 +269,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:240b049c18e7d374b62a
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -355,9 +351,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: -1.9729821250252943e-13
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       Xe, L12/91
@@ -426,8 +422,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: Xe@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

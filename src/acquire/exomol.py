@@ -12,7 +12,7 @@ import io
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from acquire.results import Acquired
 from reactgen import yamlio
 from reactgen.chemistry import parse_state_id, state_id
 from reactgen.data_requests import DataRequest
-from reactgen.model import StateCandidate
+from reactgen.model import DiatomicQuantumAssignment, StateCandidate
 from reactgen.structure import bind_structure
 
 _ISOTOPE_GROUP = re.compile(r"\(([1-9][0-9]*)([A-Z][a-z]?)\)([1-9][0-9]*)?")
@@ -105,6 +105,7 @@ def records(
             raise ValueError("the open-shell E=0 row must identify the ground electronic term X")
     elif reference.j != 0:
         raise ValueError("the closed-shell ground row must have J=0")
+    ground = _reference_ground(ground, reference)
     source = {
         "source_type": "exomol",
         "provider": "exomol",
@@ -122,12 +123,14 @@ def records(
         acquisition.pop("raw_path")
     declaration = {
         "isotopologue": definition.slug,
-        "ground": _level_source(reference) | {"state": ground.id},
+        "ground": _level_source(reference) | {"state": ground.id, "requested_state": ground_id},
         "definition_file": definition_acquisition,
         "states_file": states_acquisition
         | {"declared_rows": definition.count, "parsed_rows": count},
     }
-    return source, [_record(ground, levels[row], declaration) for row in sorted(requested)]
+    return source, [
+        _record(ground, levels[row], reference, declaration) for row in sorted(requested)
+    ]
 
 
 def _mapping(parent: object, field: str) -> dict:
@@ -216,7 +219,7 @@ def _ground(identifier: str, isotopes: Counter[tuple[str, str]]) -> StateCandida
         or state.charge != 0
         or state.phase != "gas"
         or state.state.kind != "ground"
-        or state.state.resolution != "resolved"
+        or state.state.scope not in {"level", "term"}
         or state.structure is None
         or not state.structure.startswith("smiles:")
     ):
@@ -230,6 +233,39 @@ def _ground(identifier: str, isotopes: Counter[tuple[str, str]]) -> StateCandida
     ):
         raise ValueError("ground SMILES must be one diatom with the ExoMol isotope inventory")
     return bound
+
+
+def _reference_ground(ground: StateCandidate, reference: Level) -> StateCandidate:
+    """Retain the selected source row's assignment in its ground endpoint.
+
+    A bare ground input leaves these quantum numbers unspecified. An explicit
+    assignment is an assertion to check against the row, not permission to
+    replace a different electronic, rotational or vibrational reference.
+    """
+    assignment = _quantum_assignment(reference)
+    if (
+        ground.state.label
+        and DiatomicQuantumAssignment.from_label(ground.state.label) != assignment
+    ):
+        raise ValueError(
+            "the declared ground quantum assignment differs from the ExoMol ground row"
+        )
+    state = replace(ground.state, label=assignment.label, scope="level")
+    return replace(
+        ground,
+        id=state_id(
+            ground.composition,
+            ground.charge,
+            state.kind,
+            state.label,
+            scope=state.scope,
+            lifetime_class=state.lifetime_class,
+            identity_scope=ground.identity_scope,
+            phase=ground.phase,
+            structure=ground.structure,
+        ),
+        state=state,
+    )
 
 
 def _read_levels(
@@ -323,29 +359,39 @@ def _assignment(cells: dict[str, str], axes: tuple[str, ...]) -> tuple[tuple[str
 
 
 def _level_source(level: Level) -> dict:
-    source = {"row_id": level.id, "row": level.raw}
-    if level.electronic:
-        source["quantum_assignment"] = dict(level.electronic) | {"v": level.v, "J": str(level.j)}
-        if level.source_type is not None:
-            source["energy_source_type"] = level.source_type
+    quantum = dict(level.electronic) | {"v": level.v, "J": str(level.j)}
+    if level.parity:
+        quantum["e/f"] = level.parity
+    source = {"row_id": level.id, "row": level.raw, "quantum_assignment": quantum}
+    if level.source_type is not None:
+        source["energy_source_type"] = level.source_type
     return source
 
 
-def _record(ground: StateCandidate, level: Level, declaration: dict) -> dict:
-    label = f"v={level.v}, J={level.j}"
-    if level.parity:
-        label += f", {level.parity}"
-    if level.electronic:
-        assignments = dict(level.electronic)
-        label = f"{assignments['ElecState']}, {label}, {assignments['+/-']}"
-        label += "".join(f", {key}={value}" for key, value in level.electronic if ":" in key)
+def _quantum_assignment(level: Level) -> DiatomicQuantumAssignment:
+    assignments = dict(level.electronic)
+    return DiatomicQuantumAssignment(
+        level.v,
+        level.j,
+        assignments.get("ElecState"),
+        level.parity or None,
+        assignments.get("+/-"),
+        tuple((name, Fraction(value)) for name, value in level.electronic if ":" in name),
+    )
+
+
+def _record(ground: StateCandidate, level: Level, reference: Level, declaration: dict) -> dict:
+    assignment = _quantum_assignment(level)
+    # This is a level identity, independent of the reference used for a gap.
+    # The transition's changing axes are determined from both endpoints later.
+    kind = "rovibronic"
     record = {
         "species": state_id(
             ground.composition,
             ground.charge,
-            "electronic" if level.electronic else ("vibrational" if level.v else "rotational"),
-            label,
-            resolution="resolved",
+            kind,
+            assignment.label,
+            scope="level",
             structure=ground.structure,
         ),
         "phase": "gas",
@@ -355,12 +401,13 @@ def _record(ground: StateCandidate, level: Level, declaration: dict) -> dict:
         "related_state": ground.id,
         "J": str(level.j),
         "status": "imported",
+        "candidate_scope": "nominate",
         "source_declaration": declaration | _level_source(level),
     }
     if level.electronic:
         record.update(
             definition="level_energy_above_ground",
-            term=assignments["ElecState"],
+            term=assignment.electronic_term,
             review_scope=["excitation_energy_eV"],
             candidate_scope="reference_only",
         )

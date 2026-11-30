@@ -1,23 +1,19 @@
-schema_version: 1
-phase: gas
-id: C2H2
-composition:
-  C: 2
-  H: 2
 charge: 0
 classes:
 - neutral
 - molecule
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  C: 2
+  H: 2
+id: C2H2
 metadata:
   notes:
   - Process feedstock identity; reaction acquisition remains explicit.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +30,9 @@ records:
         unit: A
         value: 2.0165
       status: imported
+      tier: imported
       unit: A
       value: 2.0165
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -49,9 +45,27 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1629
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.1629
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -67,9 +81,9 @@ records:
         unit: eV
         value: 2.36637
       status: imported
+      tier: imported
       unit: eV
       value: 2.36637
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -85,9 +99,9 @@ records:
         unit: J/mol/K
         value: 200.9
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 200.9
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -97,9 +111,9 @@ records:
       source: registry:C2H2
       source_declaration: registry:C2H2
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     polarizability_A3:
       method: unknown
       provenance:
@@ -115,27 +129,9 @@ records:
         unit: A3
         value: 3.487
       status: imported
+      tier: imported
       unit: A3
       value: 3.487
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.1629
-      status: imported
-      unit: eV
-      value: 0.1629
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -148,11 +144,12 @@ records:
         unit: K
         value: 231.8
       status: imported
+      tier: imported
       unit: K
       value: 231.8
-      evidence_tier: imported
   provenance:
     source_id: registry:C2H2
+  record_id: local-state:568fa246415d72a19598
   review_scope:
   - excitation_energy_eV
   source:
@@ -162,10 +159,6 @@ records:
     kind: ground
     label: X
   species: H2C2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -215,5 +208,15 @@ records:
     t_max: 3500.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:568fa246415d72a19598
+    tier: imported
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

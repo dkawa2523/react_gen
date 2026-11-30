@@ -6,9 +6,8 @@ import re
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from acquire.results import Acquired, canonical, source_issue
+from acquire.results import Acquired, canonical
 from reactgen import yamlio
 from reactgen.chemistry import declared_state_target, parse_state_id, state_id
 from reactgen.data_requests import DataRequest
@@ -56,12 +55,7 @@ def requests(items: list) -> tuple[list[GroundRequest], list[tuple[str, str]]]:
         if problem := ground_problem(state.id):
             excluded.append((written, problem))
             continue
-        query = (
-            entry.get("query")
-            or entry.get("source_species")
-            or state.structure
-            or written.partition("@")[0]
-        )
+        query = entry.get("query") or state.structure or written.partition("@")[0]
         if not isinstance(query, str) or not query.strip():
             raise ValueError("acquisition query must be nonempty text")
         supported.append(GroundRequest(state, query, entry))
@@ -216,7 +210,9 @@ def records_for(
             request.target.charge,
             request.target.state.kind,
             request.target.state.label,
-            resolution=request.target.state.resolution,
+            scope=request.target.state.scope,
+            lifetime_class=request.target.state.lifetime_class,
+            identity_scope=request.target.identity_scope,
             phase=request.target.phase,
             structure=structure,
         )
@@ -255,7 +251,7 @@ def _request_declaration(mapped: dict, original: dict, request: GroundRequest) -
 
 
 def listed(document) -> list:
-    """The states of an analysis result, or an explicit species list."""
+    """Extract physical state inputs; prior results confer no scientific qualification."""
 
     if isinstance(document, dict):
         document = document.get("states")
@@ -302,8 +298,6 @@ def ground_inputs(
             "not_supported" if "this source provides" in reason else "identity_unresolved",
             reason,
         )
-    if "symbols" in inputs and "species" in inputs:
-        raise ValueError("provide atomic symbols or species, not both")
     return requested
 
 
@@ -333,29 +327,10 @@ def atomic_symbols(items: list[dict]) -> list[str]:
     return list(dict.fromkeys(symbols))
 
 
-def ground_lookup(module: Any, requested: list[GroundRequest]) -> dict[str, Any]:
-    compositions: dict[str, dict[str, int]] = {}
-    for request in requested:
-        if (
-            request.query in compositions
-            and compositions[request.query] != request.target.composition
-        ):
-            raise ValueError("the same source query is assigned to different compositions")
-        compositions[request.query] = request.target.composition
-    return {item.species: item for item in module.fetch(list(compositions), compositions)}
-
-
 def atomic_inputs(
     adapter: str, inputs: dict, requests: tuple[DataRequest, ...]
 ) -> tuple[list[str], Acquired]:
-    supplied = inputs.get("symbols")
-    if supplied is not None and (
-        not isinstance(supplied, list) or any(not isinstance(s, str) or not s for s in supplied)
-    ):
-        raise ValueError("atomic symbols must be a list of nonempty strings")
-    entries = (
-        [{"id": symbol} for symbol in supplied] if supplied is not None else items(inputs, requests)
-    )
+    entries = items(inputs, requests)
     data = Acquired(targets=[str(item["id"]) for item in entries])
     applicable = []
     for item in entries:
@@ -365,24 +340,3 @@ def atomic_inputs(
             applicable.append(item)
     symbols = atomic_symbols(applicable)
     return symbols, data
-
-
-def acquire_ground(
-    inputs: dict,
-    wanted: tuple[DataRequest, ...],
-    module: Any,
-    *,
-    citation: str,
-    provider: str,
-    source_type: str,
-) -> Acquired:
-    data = Acquired(source={"provider": provider, "source_type": source_type, "citation": citation})
-    requested = ground_inputs(inputs, wanted, data)
-    by_query = ground_lookup(module, requested)
-    for request in requested:
-        found = [by_query[request.query]]
-        for item in found:
-            if item.error:
-                data.failures[request.target.id, None] = source_issue(item)
-        data.add(records_for(request, module.records(found, citation)), request.target.id)
-    return data

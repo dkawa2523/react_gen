@@ -8,6 +8,7 @@ from dataclasses import replace
 import pytest
 
 from reactgen.case import Case, Conditions
+from reactgen.data_requests import DataRequest, bound_request
 from reactgen.evidence import ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import DataUse, data_use
@@ -175,6 +176,105 @@ def test_source_policies_own_both_mapping_levels_and_preserve_copy_and_document_
     case = Case("policy copy", ("Ar",), data_selection=selection)
     assert deepcopy(case).document() == case.document()
     assert Case.from_document(case.document()) == case
+
+
+def test_complete_request_selection_is_exact_and_falls_back_without_wildcards():
+    generic = QuantitySelection(record="generic")
+    targeted = QuantitySelection(record="targeted")
+    selected = QuantitySelection(record="exact")
+    request = DataRequest(
+        "Ar@upper",
+        "excitation_energy_eV",
+        related_state="Ar@ground",
+        definition="level_energy_above_ground",
+        reference={"temperature_K": 0},
+    )
+    selection = DataSelection(
+        quantities={request.quantity: generic},
+        targets={request.target: {request.quantity: targeted}},
+        requests=((request, selected),),
+    )
+    assert selection.for_request(request) == selected
+    for changed in (
+        replace(request, target="Ne@upper"),
+        replace(request, related_state="Ar@lower"),
+        replace(request, definition=None),
+        replace(request, reference={"temperature_K": 1}),
+    ):
+        assert selection.for_request(changed) == (
+            generic if changed.target != request.target else targeted
+        )
+    leaf = selection.for_leaf(replace(request, definition=None))
+    assert leaf.for_quantity(request.quantity, request.target) == targeted
+    assert selection.requests == ((request, selected),)
+    assert DataSelection.from_document(selection.document()) == selection
+
+
+def test_complete_policies_bind_case_conditions_and_reject_only_real_collisions():
+    request = DataRequest("Ar@ground", "enthalpy_formation_eV")
+    first, second = QuantitySelection(record="first"), QuantitySelection(record="second")
+    selection = DataSelection(requests=((request, first),))
+    case = Case(
+        "bound policy",
+        ("Ar",),
+        conditions=Conditions(gas_temperature_K=300),
+        data_selection=selection,
+    )
+    bound = bound_request(request, case.conditions)
+    assert case.data_selection.for_request(bound) == first
+    assert (
+        case.data_selection.for_request(replace(bound, conditions={"gas_temperature_K": 600}))
+        is None
+    )
+    assert Case.from_document(case.document()) == case
+    with pytest.raises(ValueError, match="conflicting.*complete request"):
+        DataSelection(requests=((request, first), (request, second)))
+    with pytest.raises(ValueError, match="conflicting.*complete request"):
+        Case(
+            "collision after binding",
+            ("Ar",),
+            conditions=case.conditions,
+            data_selection=DataSelection(requests=((request, first), (bound, second))),
+        )
+    assert len(DataSelection(requests=((request, first), (request, first))).requests) == 1
+
+
+def test_numeric_owner_uses_exact_request_point_then_generic_fallback():
+    exact = DataRequest(REACTION.id, "rate_coefficient", conditions={"gas_temperature_K": 350})
+    selection = DataSelection(
+        quantities={exact.quantity: QuantitySelection(record="fallback")},
+        requests=((exact, QuantitySelection(record="at-point")),),
+    )
+    offers = (_dataset("at-point"), _dataset("fallback", value=2e-15))
+    assert _use(*offers, selection=selection).dataset_id == "at-point"
+    assert (
+        _use(*offers, selection=selection, conditions=Conditions(gas_temperature_K=600)).dataset_id
+        == "fallback"
+    )
+
+
+def test_conflicting_complete_target_aliases_are_rejected_after_identity_binding():
+    from reactgen.case import Limits, Screening
+    from reactgen.evidence import EvidenceCatalog
+    from reactgen.pipeline import analyze
+
+    selection = DataSelection(
+        requests=(
+            (DataRequest("Ar", "mass_amu"), QuantitySelection(record="first")),
+            (DataRequest("Ar@ground", "mass_amu"), QuantitySelection(record="second")),
+        )
+    )
+    with pytest.raises(ValueError, match="conflicting.*complete request"):
+        analyze(
+            Case(
+                "alias collision",
+                ("Ar",),
+                data_selection=selection,
+                screening=Screening(layers=()),
+                limits=Limits(max_depth=1, max_atoms=1),
+            ),
+            EvidenceCatalog(),
+        )
 
 
 def test_method_provider_collection_priorities_are_lexicographic() -> None:
@@ -431,12 +531,8 @@ def test_native_selection_ranks_only_the_specified_axes() -> None:
         ("Ar@ground", "rate_coefficient", "unsupported quantities for this target"),
     ],
 )
-def test_shared_evaluation_and_analysis_reject_the_same_misdirected_selection(
-    target: str, quantity: str, message: str
-) -> None:
-    from reactgen.assessment import evaluate
+def test_analysis_rejects_misdirected_selection(target: str, quantity: str, message: str) -> None:
     from reactgen.evidence import EvidenceCatalog
-    from reactgen.generate import candidates
     from reactgen.pipeline import analyze
 
     request = DataSelection(targets={target: {quantity: QuantitySelection()}})
@@ -444,5 +540,3 @@ def test_shared_evaluation_and_analysis_reject_the_same_misdirected_selection(
     catalog = EvidenceCatalog()
     with pytest.raises(ValueError, match=message):
         analyze(case, catalog)
-    with pytest.raises(ValueError, match=message):
-        evaluate(candidates(case.gases, case.limits), catalog, case.conditions, request)

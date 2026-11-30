@@ -1,18 +1,14 @@
-schema_version: 1
-id: SiH2+
-composition:
-  Si: 1
-  H: 2
 charge: 1
-phase: gas
 classes:
 - positive_ion
 - molecule
-state:
-  kind: ground
+composition:
+  H: 2
+  Si: 1
+id: SiH2+
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Threshold photoelectron spectrum identifies the cation ground
     state.
   members: []
@@ -24,6 +20,7 @@ records:
     provider: RSC
     source_id: registry:SiH2+
     url: https://doi.org/10.1039/D5CP00558B
+  record_id: local-state:45c6ced3125de4548a04
   review_scope:
   - state_existence
   source:
@@ -46,10 +43,16 @@ records:
     status: reviewed
     term: X+ 2A1
   species: SiH2+@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X+ 2A1
-  record_id: local-state:45c6ced3125de4548a04
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

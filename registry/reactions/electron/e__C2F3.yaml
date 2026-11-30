@@ -1,20 +1,5 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: C2F3
 channels:
-- id: e_C2F3_dissociation_CF2_CF
-  type: dissociation
-  products:
-  - species: e
-    n: 1
-  - species: CF2
-    n: 1
-  - species: CF
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -28,18 +13,107 @@ channels:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
         Table 1.
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          record_id: R3
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014), Table 1.
+        status: literature_supported
+        unit: eV
+        value: 3.06
       status: literature_supported
+      tier: curated
       unit: eV
       value: 3.06
-      evidence_tier: curated
+  id: e_C2F3_dissociation_CF2_CF
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: CF2
+  - n: 1
+    species: CF
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
     citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
       Table 1.
-    url: https://doi.org/10.1007/s11090-013-9513-1
     record_id: R3
-metadata:
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: literature_supported
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          record_id: R3
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014), Table 1.
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014), Table 1.
+            record_id: R3
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          status: literature_supported
+          unit: eV
+          value: 3.06
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 3.06
+    id: e_C2F3_dissociation_CF2_CF
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: CF2
+    - n: 1
+      species: CF
+    provenance: &id001
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014), Table 1.
+      record_id: R3
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: literature_supported
+    type: dissociation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: C2F3
+    n: 1.0
+metadata:
   notes:
   - Source-table reaction retained independently of numerical solver readiness.
+pair:
+  family: electron
+  projectile: e
+  target: C2F3

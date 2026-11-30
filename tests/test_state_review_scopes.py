@@ -8,18 +8,14 @@ from dataclasses import replace
 
 import pytest
 
-from reactgen.assessment import (
-    _preferred_state,
-    assess_state,
-    assess_state_thermochemistry,
-    evaluate,
-)
-from reactgen.case import Conditions
-from reactgen.chemistry import candidate_state
+from reactgen.assessment import _preferred_state, assess_state_thermochemistry, evaluate
+from reactgen.case import Case, Conditions, Screening
+from reactgen.chemistry import candidate_state, parse_state_id
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
-from reactgen.quantities import assess
+from reactgen.pipeline import analyze
+from reactgen.quantities import resolve
 from reactgen.records import (
     Property,
     StateRecord,
@@ -29,6 +25,59 @@ from reactgen.records import (
     normalized_thermo,
     state_record_payload,
 )
+from reactgen.state_support import assess_state_support
+
+
+def test_unknown_phase_does_not_become_an_identified_atomic_state() -> None:
+    state = candidate_state({"Ar": 1}, 0, phase="unknown")
+    evaluation = evaluate(
+        CandidateSet(states={state.id: state}), EvidenceCatalog(), Conditions(), layers=("state",)
+    )
+    identity = evaluation.state_assessments[state.id]["identity"]
+    assert identity.verdict == "unknown"
+    assert {(item.responsibility, item.quantity) for item in identity.requirements} == {
+        ("identity", "phase")
+    }
+
+
+def test_formula_mass_does_not_identify_a_molecular_isomer() -> None:
+    state = candidate_state({"C": 2, "H": 6, "O": 1}, 0)
+    record = StateRecord(
+        "composition mass",
+        state,
+        properties={"mass_amu": Property(46, "amu", tier="reviewed", review_scope=("mass_amu",))},
+    )
+    analysis = analyze(
+        Case("isomer identity", ("C2H6O",), screening=Screening(layers=("state",), families=())),
+        EvidenceCatalog(state_records=(record,)),
+    )
+    assert analysis.evaluation.state_evidence[state.id].match == "exact"
+    identity = analysis.evaluation.state_assessments[state.id]["identity"]
+    assert identity.verdict == "unknown"
+    assert any(item.quantity == "structure_identity" for item in identity.requirements)
+    assert analysis.query(DataRequest(state.id, "mass_amu")).document()["value"] == 46
+
+
+@pytest.mark.parametrize("target", ["CO@ground", "CO@v=0,J=1", "Ar@3P1"])
+def test_declared_fixed_domain_identity_is_independent_of_numerical_records(target: str) -> None:
+    state = parse_state_id(target)
+    assert state is not None
+    mass = StateRecord(
+        "independent mass",
+        state,
+        properties={"mass_amu": Property(40, "amu", tier="reviewed", review_scope=("mass_amu",))},
+    )
+    before = assess_state_support(
+        state, {state.id: state}, {state.id: EvidenceCatalog().state(state)}
+    )
+    after = assess_state_support(
+        state,
+        {state.id: state},
+        {state.id: EvidenceCatalog(state_records=(mass,)).state(state)},
+    )
+    assert before["identity"].verdict == "pass"
+    assert before["identity"] == after["identity"]
+    assert before["state"].verdict == after["state"].verdict == "unknown"
 
 
 @pytest.mark.parametrize(
@@ -52,9 +101,9 @@ def test_existence_review_is_scoped_to_its_assertion(scopes, verdict) -> None:
         review_scope=scopes,
     )
     candidates = CandidateSet(states={state.id: state})
-    judgment = assess_state(
-        state, EvidenceCatalog(state_records=(record,)).state(state), candidates
-    )
+    judgment = assess_state_support(
+        state, candidates.states, {state.id: EvidenceCatalog(state_records=(record,)).state(state)}
+    )["state"]
     assert judgment.verdict == verdict
     assert judgment.proposition == "state_existence_support"
 
@@ -73,14 +122,15 @@ def test_an_out_of_scope_existence_assertion_neither_wins_nor_creates_a_conflict
         supported,
         id="another claim",
         tier="curated",
-        existence="unbound",
+        existence="hypothetical",
         review_scope=("rate_coefficient",),
     )
     for records in ((supported, unrelated), (unrelated, supported)):
         evidence = EvidenceCatalog(state_records=records).state(state)
         assert evidence.match == "exact"
         assert (
-            assess_state(state, evidence, CandidateSet(states={state.id: state})).verdict == "pass"
+            assess_state_support(state, {state.id: state}, {state.id: evidence})["state"].verdict
+            == "pass"
         )
         assert len(evidence.records) == 2
 
@@ -99,7 +149,7 @@ def test_anion_binding_can_use_affinity_without_promoting_an_out_of_scope_existe
     unrelated = StateRecord(
         "unqualified existence",
         anion,
-        existence="unbound",
+        existence="hypothetical",
         existence_source="another claim",
         tier="reviewed",
         review_scope=("rate_coefficient",),
@@ -107,9 +157,11 @@ def test_anion_binding_can_use_affinity_without_promoting_an_out_of_scope_existe
     catalog = EvidenceCatalog(state_records=(unrelated, affinity))
     states = CandidateSet(states={state.id: state for state in (neutral, anion)})
     evidence = {state.id: catalog.state(state) for state in (neutral, anion)}
-    judgment = assess_state(anion, evidence[anion.id], states, evidence)
-    assert judgment.verdict == "pass"
-    assert judgment.proposition == "ground_anion_electron_binding"
+    claims = assess_state_support(anion, states.states, {**evidence, anion.id: evidence[anion.id]})
+    assert claims["state"].verdict == "unknown"
+    assert claims["state"].proposition == "state_existence_support"
+    assert claims["electron_binding"].verdict == "pass"
+    assert claims["electron_binding"].proposition == "ground_anion_electron_binding"
 
 
 @pytest.mark.parametrize("quantity", ["ionization_energy_eV", "electron_affinity_eV"])
@@ -235,13 +287,13 @@ def thermal_values(reaction: ReactionCandidate, records: tuple[StateRecord, ...]
     conditions = Conditions(gas_temperature_K=300)
     evaluation = evaluate(candidates, catalog, conditions)
     values = {
-        quantity: assess(
+        quantity: resolve(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=evaluation,
             catalog=catalog,
             conditions=conditions,
-        )
+        ).document()
         for quantity in ("delta_g_eV", "equilibrium_constant_number_density")
     }
     return availability, values
@@ -289,7 +341,7 @@ def test_rejected_nasa_does_not_qualify_or_mask_an_independent_model(status) -> 
 
 
 def test_explicit_energy_property_has_its_own_review_despite_parent_existence_scope() -> None:
-    state = candidate_state({"F": 1}, 0, "electronic", label="level", resolution="resolved")
+    state = candidate_state({"F": 1}, 0, "electronic", label="level", scope="level")
     record = StateRecord(
         "independent quantity",
         state,

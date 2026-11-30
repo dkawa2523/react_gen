@@ -1,20 +1,5 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: SF5
 channels:
-- id: e_SF5_dissociation_SF4_F
-  type: dissociation
-  products:
-  - species: e
-    n: 1
-  - species: SF4
-    n: 1
-  - species: F
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -28,28 +13,104 @@ channels:
       - threshold_eV
       source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
         (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R6
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 5.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 5.0
-      evidence_tier: curated
+  id: e_SF5_dissociation_SF4_F
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: SF4
+  - n: 1
+    species: F
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R6
-- id: e_SF5_dissociative_ionization_SF4p_F
-  type: dissociative_ionization
-  products:
-  - species: e
-    n: 2
-  - species: SF4+
-    n: 1
-  - species: F
-    n: 1
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
-  energy_properties:
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R6
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            record_id: R6
+            source_id: doi:10.1116/1.4853675
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          review_scope:
+          - threshold_eV
+          source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 5.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 5.0
+    id: e_SF5_dissociation_SF4_F
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: SF4
+    - n: 1
+      species: F
+    provenance: &id001
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R6
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: dissociation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF5
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -63,95 +124,316 @@ channels:
       - threshold_eV
       source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
         (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R20
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 15.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 15.0
-      evidence_tier: curated
+  id: e_SF5_dissociative_ionization_SF4p_F
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: SF4+
+  - n: 1
+    species: F
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R20
-- id: e_SF5_ionization
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: SF5+
-    n: 1
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
-  energy_properties:
+  type: dissociative_ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R20
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            record_id: R20
+            source_id: doi:10.1116/1.4853675
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          review_scope:
+          - threshold_eV
+          source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 15.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 15.0
+    id: e_SF5_dissociative_ionization_SF4p_F
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: SF4+
+    - n: 1
+      species: F
+    provenance: &id002
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R20
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: dissociative_ionization
+    source: *id002
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF5
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 9.6
       status: literature_supported
+      tier: curated
       unit: eV
       value: 9.6
-      evidence_tier: curated
+  id: e_SF5_ionization
   notes:
   - 'SF5 ionization reference: Ali, Irikura, and Kim, IJMS 201 (2000); NIST SF5 ionization
     energy.'
-- id: e_SF5_dissociative_attachment_Fm_SF4
-  type: dissociative_attachment
   products:
-  - species: F-
-    n: 1
-  - species: SF4
-    n: 1
+  - n: 2
+    species: e
+  - n: 1
+    species: SF5+
   status: literature_supported
-  data:
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 9.6
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 9.6
+    id: e_SF5_ionization
+    notes:
+    - 'SF5 ionization reference: Ali, Irikura, and Kim, IJMS 201 (2000); NIST SF5
+      ionization energy.'
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: SF5+
+    status: literature_supported
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF5
+    n: 1.0
+- data:
     datasets:
-    - id: ds_e_SF5_dissociative_attachment_rate_300K
-      kind: rate_coefficient
+    - form: constant
+      id: ds_e_SF5_dissociative_attachment_rate_300K
       independent_variable: electron_temperature
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      kind: rate_coefficient
       parameters:
         value: 3.0e-15
-        source_value: 3.0e-09
-        source_unit: cm3/s
-        relative_uncertainty: 0.4
+      review_scope:
+      - rate_coefficient
+      source:
+        citation: N. S. Shuman et al., Journal of Chemical Physics 133, 234304 (2010).
+        source_id: doi:10.1063/1.3520150
+        source_type: literature
+        url: https://doi.org/10.1063/1.3520150
+      source_declaration:
+        dependent_variable: rate_coefficient
+        derivation: secondary-reaction kinetic analysis
+        notes:
+        - Product-resolved dissociative attachment derived from the measured secondary
+          kinetics.
+        - Use only for thermal electrons near 300 K; this point rate does not replace
+          an energy-dependent cross section.
+        parameters:
+          source_unit: cm3/s
+          source_value: 3.0e-09
+          value: 3.0e-15
+      status: literature_supported
+      uncertainty:
+        relative: 0.4
+      unit: m3/s
       validity:
-        minimum: 300.0
         maximum: 300.0
+        minimum: 300.0
         unit: K
         unresolved_conditions:
           electron_regime: thermal
-      source:
-        source_type: literature
-        source_id: doi:10.1063/1.3520150
-        citation: N. S. Shuman et al., Journal of Chemical Physics 133, 234304 (2010).
-        url: https://doi.org/10.1063/1.3520150
-      status: literature_supported
-      notes:
-      - Product-resolved dissociative attachment derived from the measured secondary
-        kinetics.
-      - Use only for thermal electrons near 300 K; this point rate does not replace
-        an energy-dependent cross section.
-      form: constant
-      review_scope:
-      - rate_coefficient
-      source_declaration:
-        derivation: secondary-reaction kinetic analysis
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
   energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-metadata:
+  id: e_SF5_dissociative_attachment_Fm_SF4
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  products:
+  - n: 1
+    species: F-
+  - n: 1
+    species: SF4
   status: literature_supported
+  type: dissociative_attachment
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_e_SF5_dissociative_attachment_rate_300K
+        independent_variable: electron_temperature
+        kind: rate_coefficient
+        parameters:
+          value: 3.0e-15
+        review_scope:
+        - rate_coefficient
+        source:
+          citation: N. S. Shuman et al., Journal of Chemical Physics 133, 234304 (2010).
+          source_id: doi:10.1063/1.3520150
+          source_type: literature
+          url: https://doi.org/10.1063/1.3520150
+        source_declaration:
+          dependent_variable: rate_coefficient
+          derivation: secondary-reaction kinetic analysis
+          notes:
+          - Product-resolved dissociative attachment derived from the measured secondary
+            kinetics.
+          - Use only for thermal electrons near 300 K; this point rate does not replace
+            an energy-dependent cross section.
+          parameters:
+            source_unit: cm3/s
+            source_value: 3.0e-09
+            value: 3.0e-15
+        status: literature_supported
+        uncertainty:
+          relative: 0.4
+        unit: m3/s
+        validity:
+          maximum: 300.0
+          minimum: 300.0
+          unit: K
+          unresolved_conditions:
+            electron_regime: thermal
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_SF5_dissociative_attachment_Fm_SF4
+    notes:
+    - 'Classification corrected from attachment: electron capture produces dissociation
+      fragments; parent-anion binding is not this channel''s condition.'
+    products:
+    - n: 1
+      species: F-
+    - n: 1
+      species: SF4
+    status: literature_supported
+    type: dissociative_attachment
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF5
+    n: 1.0
+metadata:
   notes:
   - Enables ionization and measured thermal attachment after SF5 is produced from
     SF6.
+pair:
+  family: electron
+  projectile: e
+  target: SF5

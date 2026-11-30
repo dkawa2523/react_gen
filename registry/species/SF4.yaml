@@ -1,22 +1,18 @@
-schema_version: 1
-phase: gas
-id: SF4
-composition:
-  S: 1
-  F: 4
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  F: 4
+  S: 1
+id: SF4
 metadata:
   notes:
   - Registered as a direct neutral SF6 dissociation product.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -33,9 +29,27 @@ records:
         unit: D
         value: 0.63
       status: imported
+      tier: imported
       unit: D
       value: 0.63
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.0767
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.0767
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -48,9 +62,9 @@ records:
         unit: eV
         value: 1.5
       status: imported
+      tier: imported
       unit: eV
       value: 1.5
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -66,9 +80,9 @@ records:
         unit: eV
         value: -7.910011
       status: imported
+      tier: imported
       unit: eV
       value: -7.910011
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -84,9 +98,9 @@ records:
         unit: J/mol/K
         value: 299.6
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 299.6
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -96,9 +110,9 @@ records:
       source: registry:SF4
       source_declaration: registry:SF4
       status: curated
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -111,9 +125,9 @@ records:
         unit: eV
         value: 12.0
       status: imported
+      tier: imported
       unit: eV
       value: 12.0
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -126,29 +140,12 @@ records:
         unit: amu
         value: 108.059
       status: imported
+      tier: imported
       unit: amu
       value: 108.059
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.0767
-      status: imported
-      unit: eV
-      value: 0.0767
-      evidence_tier: imported
   provenance:
     source_id: registry:SF4
+  record_id: local-state:cf24cff29d79fd07ffd1
   review_scope:
   - excitation_energy_eV
   source:
@@ -158,10 +155,6 @@ records:
     kind: ground
     label: X
   species: SF4@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: curated
   thermo:
     high:
@@ -270,5 +263,15 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: reviewed
-  record_id: local-state:cf24cff29d79fd07ffd1
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

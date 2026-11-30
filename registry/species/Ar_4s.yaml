@@ -1,17 +1,12 @@
-schema_version: 1
-id: Ar_4s
-composition:
-  Ar: 1
 charge: 0
 classes:
 - neutral
 - atom
 - excited
 - mixed_lifetime
-state:
-  kind: excited
-  label: 4s
-  resolution: lumped
+composition:
+  Ar: 1
+id: Ar_4s
 metadata:
   notes:
   - The four 3p5 4s levels (1s5 11.548, 1s4 11.624, 1s3 11.723, 1s2 11.828 eV in NIST
@@ -26,7 +21,6 @@ metadata:
 phase: gas
 records:
 - configuration: 3p5 4s
-  evidence_tier: curated
   existence: unknown
   members:
   - Ar_1s5
@@ -54,8 +48,8 @@ records:
         unit: A
         value: null
       status: imported
+      tier: imported
       unit: A
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -68,9 +62,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -86,8 +80,8 @@ records:
         unit: eV
         value: null
       status: imported
+      tier: imported
       unit: eV
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -97,9 +91,9 @@ records:
       source: registry:Ar_4s
       source_declaration: registry:Ar_4s
       status: literature_supported
+      tier: curated
       unit: eV
       value: 11.6
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -112,9 +106,9 @@ records:
         unit: eV
         value: 4.16
       status: imported
+      tier: imported
       unit: eV
       value: 4.16
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -127,9 +121,9 @@ records:
         unit: amu
         value: 39.948
       status: imported
+      tier: imported
       unit: amu
       value: 39.948
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -148,8 +142,8 @@ records:
         unit: A3
         value: null
       status: imported
+      tier: imported
       unit: A3
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -168,10 +162,11 @@ records:
         unit: K
         value: null
       status: imported
+      tier: imported
       unit: K
-      evidence_tier: imported
   provenance:
     source_id: registry:Ar_4s
+  record_id: local-state:51ab8f42c4d6d5c9b6d7
   review_scope:
   - excitation_energy_eV
   source:
@@ -187,10 +182,16 @@ records:
     - Ar_1s3
     - Ar_1s2
     resolution: lumped
-  species: Ar@4s;kind=electronic;resolution=lumped
+  species: Ar@4s;scope=group
+  status: literature_supported
+  tier: curated
   state:
     kind: electronic
+    scope: group
     label: 4s
-    resolution: lumped
-  status: literature_supported
-  record_id: local-state:51ab8f42c4d6d5c9b6d7
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: group
+  label: 4s
+  lifetime_class: unspecified

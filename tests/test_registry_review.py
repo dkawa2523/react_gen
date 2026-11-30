@@ -4,14 +4,15 @@ from math import log
 from pathlib import Path
 
 import pytest
+from quantity_helpers import consistency_claim
 
-from reactgen.assessment import assess_reaction_evidence, assess_state
+from reactgen.assessment import assess_reaction_evidence
 from reactgen.case import Conditions
-from reactgen.evidence import EvidenceCatalog, registry_reaction_candidate, registry_state_candidate
+from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet
 from reactgen.numeric import data_use
-from reactgen.process import assess_consistency
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_reaction_candidate, registry_state_candidate
+from reactgen.state_support import assess_state_support
 from reactgen.thermo import enthalpy_RT, entropy_R
 
 ROOT = Path(__file__).resolve().parents[1] / "registry"
@@ -24,7 +25,7 @@ def registry() -> Registry:
 
 @pytest.fixture(scope="module")
 def catalog() -> EvidenceCatalog:
-    return EvidenceCatalog.load(ROOT)
+    return EvidenceCatalog.load_paths((ROOT,))
 
 
 @pytest.mark.parametrize(
@@ -44,7 +45,7 @@ def test_son_association_rows_keep_their_original_numbers_and_unspecified_stabil
     registry: Registry, projectile: str, target: str, source_rate: float
 ) -> None:
     # Son et al. 2014, p. 242 and Table 1: heavy-particle rates adopted at 700 K.
-    record = registry.channels[("neutral_neutral", projectile, target)][0]
+    record = registry.channels[("neutral", projectile, target)][0]
     assert record.type == "association"
     assert record.stabilization == "unspecified"
     dataset = next(
@@ -52,25 +53,28 @@ def test_son_association_rows_keep_their_original_numbers_and_unspecified_stabil
         for dataset in record.datasets
         if dataset.source.get("source_id") == "doi:10.1007/s11090-013-9513-1"
     )
-    assert dataset.parameters["source_value"] == pytest.approx(source_rate, rel=1e-12, abs=0)
+    original = dataset.source_declaration["parameters"]
+    assert original["source_value"] == pytest.approx(source_rate, rel=1e-12, abs=0)
+    assert original["source_unit"] == "cm3/s"
+    assert dataset.parameters["value"] == pytest.approx(source_rate * 1e-6, rel=1e-12, abs=0)
 
 
 def test_pooling_equation_does_not_establish_a_lumped_rate(
     registry: Registry, catalog: EvidenceCatalog
 ) -> None:
-    record = registry.channels[("neutral_neutral", "Ar_4s", "Ar_4s")][0]
+    record = registry.channels[("neutral", "Ar_4s", "Ar_4s")][0]
     reaction = registry_reaction_candidate(record, registry.species)
     assert reaction is not None
     states = {state.id: state for state in map(registry_state_candidate, registry.species.values())}
     assert reaction.process == "penning_ionization"
-    assert assess_consistency(reaction, CandidateSet(states=states)).verdict == "pass"
-    assert record.delta_e_eV is None
+    assert consistency_claim(reaction, CandidateSet(states=states)).verdict == "pass"
+    assert "delta_e_eV" not in record.energy_properties
     evidence = catalog.reaction(reaction)
     assert assess_reaction_evidence(reaction, evidence).verdict == "unknown"
     assert data_use(reaction, evidence, Conditions()).value is None
     lumped = registry_state_candidate(registry.species["Ar_4s"])
     assert (
-        assess_state(lumped, catalog.state(lumped), CandidateSet(states=states)).verdict
+        assess_state_support(lumped, states, {lumped.id: catalog.state(lumped)})["state"].verdict
         == "unknown"
     )
 
@@ -89,7 +93,11 @@ def test_ground_level_and_ionization_have_separate_nist_support(
     candidate = registry_state_candidate(registry.species[species_id])
     evidence = catalog.state(candidate)
     assert (
-        assess_state(candidate, evidence, CandidateSet(states={candidate.id: candidate})).verdict
+        assess_state_support(
+            candidate,
+            {candidate.id: candidate},
+            {candidate.id: evidence},
+        )["state"].verdict
         == "pass"
     )
     record = evidence.preferred

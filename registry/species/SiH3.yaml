@@ -1,31 +1,37 @@
-schema_version: 1
-id: SiH3
-composition:
-  Si: 1
-  H: 3
 charge: 0
-phase: gas
-molecular_identity:
-  smiles: '[SiH3]'
-  source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 13765-44-1*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=191
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
+composition:
+  H: 3
+  Si: 1
+id: SiH3
+molecular_identity:
+  smiles: '[SiH3]'
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 13765-44-1*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=191
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Mass-selected REMPI resolves the gas-phase silyl radical.
   members: []
   method: measured
+  molecular_identity:
+    smiles: '[SiH3]'
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 13765-44-1*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=191
   phase: gas
   properties:
     electron_affinity_eV:
@@ -44,11 +50,11 @@ records:
         scope: H3 isotopologue, adiabatic laser photoelectron value for the neutral
           and anion ground states.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.014
       unit: eV
       value: 1.406
-      evidence_tier: reviewed
     ionization_energy_eV:
       definition: adiabatic
       method: measured
@@ -68,17 +74,18 @@ records:
           upper: 0.005
         scope: H3 isotopologue, ground to ground. Rydberg-series extrapolation.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.005
       unit: eV
       value: 8.135
-      evidence_tier: reviewed
   provenance:
     citation: R. D. Johnson III, B. P. Tsai and J. W. Hudgens, J. Chem. Phys. 91,
       3340–3359 (1989)
     provider: AIP
     source_id: registry:SiH3
     url: https://doi.org/10.1063/1.456909
+  record_id: local-state:b2c6fce6db14d1286fa9
   review_scope:
   - state_existence
   source:
@@ -102,13 +109,17 @@ records:
     status: reviewed
     term: X 2A1
   species: SiH3@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X 2A1
-  record_id: local-state:b2c6fce6db14d1286fa9
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: '[SiH3]'
     source:
@@ -119,10 +130,6 @@ records:
       record_id: 13765-44-1*0
       release: '1.228'
       url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=191
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -158,9 +165,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=191
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 205.15
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -223,18 +230,15 @@ records:
     status: imported
     tier: imported
   species: SiH3@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-  molecular_identity:
-    smiles: '[SiH3]'
-    source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 13765-44-1*0
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=191
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

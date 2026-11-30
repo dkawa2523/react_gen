@@ -1,21 +1,16 @@
-schema_version: 1
-phase: gas
-id: SOF3
-composition:
-  S: 1
-  O: 1
-  F: 3
 charge: 0
 classes:
 - neutral
 - radical
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  F: 3
+  O: 1
+  S: 1
+id: SOF3
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -29,11 +24,12 @@ records:
       source: registry:SOF3
       source_declaration: registry:SOF3
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
   provenance:
     source_id: registry:SOF3
+  record_id: local-state:73b0a4d7211c3e668826
   review_scope:
   - excitation_energy_eV
   source:
@@ -43,9 +39,17 @@ records:
     kind: ground
     label: X
   species: SOF3@ground
+  status: literature_supported
+  tier: curated
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: literature_supported
-  record_id: local-state:73b0a4d7211c3e668826
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified
+metadata:
+  source_state_label: X

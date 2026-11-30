@@ -59,7 +59,7 @@ def _snapshot(path: Path, source: dict, record: dict | None = None) -> Path:
     return _write(
         path,
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "rate_coefficient",
             "source": source,
             "records": [_record() if record is None else record],
@@ -91,6 +91,10 @@ def test_top_level_native_record_id_is_not_a_canonical_dataset_id() -> None:
     )
     assert nested.id == top_level.id
     assert top_level.id != "1"
+    assert nested.provenance.record_id == top_level.provenance.record_id == "1"
+    assert top_level.source_declaration["record_id"] == "1"
+    with pytest.raises(ValueError, match="record_id contradicts source.record_id"):
+        normalized_dataset(_record() | {"record_id": "different"}, default_source=SOURCE)
     assert scientific_record_id({"record_id": "state-native-id"}) == "state-native-id"
 
 
@@ -166,17 +170,22 @@ def test_native_identity_survives_snapshot_ingest_adoption_and_repeat_reads(tmp_
         {
             "pair": {"family": "neutral", "projectile": "Ar", "target": "Ar"},
             "channels": [
-                {"id": "elastic", "type": "elastic", "products": [{"species": "Ar", "n": 2}]}
+                {
+                    "reactants": [{"species": "Ar"}, {"species": "Ar"}],
+                    "id": "elastic",
+                    "type": "elastic",
+                    "products": [{"species": "Ar", "n": 2}],
+                }
             ],
         },
     )
     case = Case("argon", ("Ar",), conditions=Conditions(gas_temperature_K=350))
-    export.write(tmp_path / "bundle", analyze(case, EvidenceCatalog.load(root)))
+    export.write(tmp_path / "bundle", analyze(case, EvidenceCatalog.load_paths((root,))))
     snapshot = _snapshot(tmp_path / "source.yaml", SOURCE)
     direct = EvidenceCatalog.load_paths((snapshot,)).reaction(REACTION).datasets[0]
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(snapshot, tmp_path / "bundle", overlay).accepted == 1
-    via_ingest = next(iter(EvidenceCatalog.load(None, overlay).overlay_datasets.values()))[0]
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(snapshot, tmp_path / "bundle", overlay.parent).accepted == 1
+    via_ingest = next(iter(EvidenceCatalog.load_paths((overlay,)).overlay_datasets.values()))[0]
     assert via_ingest == direct
     assert adopt.adopt(overlay, root).values == 2
     adopted = Registry.load(root).channels[("neutral", "Ar", "Ar")][0].datasets[0]

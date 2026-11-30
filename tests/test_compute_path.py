@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from quantity_helpers import record_for_use
 
 from reactgen import yamlio
 from reactgen.case import RequestedReaction
@@ -43,6 +45,76 @@ def _input() -> dict:
     }
 
 
+def _mapped_input(variation):
+    document = _input()
+    if variation == "isotope_exchange":
+        hydrogen = "H@ground;structure=smiles:[1H]"
+        h2 = "H2@ground;structure=smiles:[1H][1H]"
+        deuterium = "H@ground;structure=smiles:[2H]"
+        hd = "H2@ground;structure=smiles:[1H][2H]"
+        atom, molecule = document["states"]["H"], document["states"]["H2"]
+        document["states"] = {
+            hydrogen: atom | {"mass_numbers": [1]},
+            h2: molecule | {"mass_numbers": [1, 1]},
+            deuterium: atom | {"mass_numbers": [2]},
+            hd: molecule | {"mass_numbers": [1, 2]},
+        }
+        document["saddle"]["mass_numbers"] = [1, 1, 2]
+        document["reaction"] = {
+            "reactants": [{"state": h2, "atoms": [1, 2]}, {"state": deuterium, "atoms": [3]}],
+            "products": [{"state": hd, "atoms": [2, 3]}, {"state": hydrogen, "atoms": [1]}],
+        }
+    return document
+
+
+def _check_path_snapshot(output, variation, renamed_calculation_snapshot):
+    if variation != "isotope_exchange":
+        assert not (output / "snapshot.yaml").exists()
+        return
+    catalog = EvidenceCatalog.load_paths((output / "snapshot.yaml",))
+    expected = frozenset({"electronic_barrier_eV", "zero_point_corrected_barrier_eV"})
+    assert len(catalog.reaction_records) == 2
+    assert all(
+        record_for_use(catalog, record).checked_quantities == expected
+        for record in catalog.reaction_records
+    )
+    renamed = EvidenceCatalog.load_paths((renamed_calculation_snapshot(output / "snapshot.yaml"),))
+    assert all(
+        record_for_use(renamed, record).checked_quantities == expected
+        for record in renamed.reaction_records
+    )
+
+
+def _irc_original(saddle, direction, variation):
+    start, energy = saddle.geometry_bohr, saddle.energy_hartree
+    first = ((0.0, 0.0, -1.8), (0.0, 0.0, -0.1), (0.0, 0.0, 1.8))
+    left = ((10.0, 2.0, 0.0), (11.4, 2.0, 0.0), (16.0, 2.0, 0.0))
+    right = ((5.0, 3.0, 0.0), (10.0, 3.0, 0.0), (11.4, 3.0, 0.0))
+    step, endpoint = 1, left
+    if direction == "backward":
+        step, endpoint = -1, left if variation == "same_endpoint" else right
+        if variation != "same_departure":
+            first = ((0.0, 0.0, -1.8), (0.0, 0.0, 0.1), (0.0, 0.0, 1.8))
+        if variation == "different_start_geometry":
+            start = ((0.0, 0.0, -1.81), (0.0, 0.0, 0.0), (0.0, 0.0, 1.8))
+        if variation == "different_start_energy":
+            energy += 0.01
+        if variation == "no_departure":
+            first = start
+    return {
+        "success": True,
+        "extras": {
+            "irc_rxn_path": [
+                {"step_number": 0, "energy": energy, "x": start},
+                {"step_number": step, "x": first},
+                {"step_number": step * 2, "x": endpoint},
+                {"step_number": step * 3, "x": left},
+            ]
+        },
+        "final_geometry": endpoint,
+    }
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
@@ -63,6 +135,7 @@ def test_barrier_rejects_invalid_mapped_surface(monkeypatch, change, message):
     ("variation", "failure_stage"),
     [
         ("valid", None),
+        ("isotope_exchange", None),
         ("same_endpoint", "endpoint_assignment"),
         ("different_start_geometry", "irc-backward"),
         ("different_start_energy", "irc-backward"),
@@ -73,7 +146,7 @@ def test_barrier_rejects_invalid_mapped_surface(monkeypatch, change, message):
     ],
 )
 def test_barrier_needs_opposed_paths_from_the_saddle_with_matching_endpoints(
-    tmp_path, monkeypatch, variation, failure_stage
+    tmp_path, monkeypatch, variation, failure_stage, renamed_calculation_snapshot
 ):
     monkeypatch.setattr(states, "match_geometry", lambda *_a, **_kw: None)
     monkeypatch.setattr(path, "match_geometry", lambda *_a, **_kw: None)
@@ -85,7 +158,7 @@ def test_barrier_needs_opposed_paths_from_the_saddle_with_matching_endpoints(
         -1.58,
         (-2000.0, 850.0, 850.0, 1900.0),
         ((0.0, 0.0, -1.8), (0.0, 0.0, 0.0), (0.0, 0.0, 1.8)),
-        (1.0, 1.0, 1.0),
+        {"isotope_exchange": (1.0, 1.0, 2.0)}.get(variation, (1.0, 1.0, 1.0)),
         1.0 if variation == "contaminated_saddle" else 0.75,
     )
     chem = SimpleNamespace(
@@ -102,51 +175,35 @@ def test_barrier_needs_opposed_paths_from_the_saddle_with_matching_endpoints(
     def make_backend(*_args, **_kwargs):
         def stationary_point(*_args, **_kwargs):
             (tmp_path / "report" / "raw" / "reactgen-saddle.1.hess").write_text("test")
+            (tmp_path / "report" / "raw" / "saddle.out").write_text("native saddle log")
             return saddle
+
+        def minimum(geometry, log):
+            log.write_text("native endpoint log")
+            point = {1: atom, 2: diatom}[len(geometry.atoms)]
+            return replace(
+                point, masses_amu=tuple(2.0 if mass == 2 else 1.0 for mass in geometry.mass_numbers)
+            )
 
         return SimpleNamespace(
             engine=SimpleNamespace(__version__="test"),
-            minimum=lambda geo, _log: atom if len(geo.atoms) == 1 else diatom,
+            minimum=minimum,
             calculation=lambda *_args, **_kwargs: nullcontext(),
             stationary_point=stationary_point,
         )
 
     def trace(_backend, _saddle, _hessian, _raw, direction, _points):
-        start = saddle.geometry_bohr
-        energy = saddle.energy_hartree
-        first = ((0.0, 0.0, -1.8), (0.0, 0.0, -0.1), (0.0, 0.0, 1.8))
-        left = ((10.0, 2.0, 0.0), (11.4, 2.0, 0.0), (16.0, 2.0, 0.0))
-        right = ((5.0, 3.0, 0.0), (10.0, 3.0, 0.0), (11.4, 3.0, 0.0))
-        step, endpoint = 1, left
-        if direction == "backward":
-            step, endpoint = -1, left if variation == "same_endpoint" else right
-            if variation != "same_departure":
-                first = ((0.0, 0.0, -1.8), (0.0, 0.0, 0.1), (0.0, 0.0, 1.8))
-            if variation == "different_start_geometry":
-                start = ((0.0, 0.0, -1.81), (0.0, 0.0, 0.0), (0.0, 0.0, 1.8))
-            if variation == "different_start_energy":
-                energy += 0.01
-            if variation == "no_departure":
-                first = start
-        return path.accepted_irc_branch(
-            {
-                "extras": {
-                    "irc_rxn_path": [
-                        {"step_number": 0, "energy": energy, "x": start},
-                        {"step_number": step, "x": first},
-                        {"step_number": step * 2, "x": endpoint},
-                        {"step_number": step * 3, "x": left},
-                    ]
-                },
-                "final_geometry": endpoint,
-            },
-            3,
-        )
+        original = _irc_original(saddle, direction, variation)
+        stage = _raw / f"irc-{direction}"
+        stage.mkdir()
+        (stage / "optking.json").write_text(json.dumps(original))
+        return path.accepted_irc_branch(original, 3)
 
     monkeypatch.setattr(path, "Psi4", make_backend)
     monkeypatch.setattr(path, "_trace", trace)
     input_path = tmp_path / "job.yaml"
-    input_path.write_text(yamlio.dump(_input()), encoding="utf-8")
+    document = _mapped_input(variation)
+    input_path.write_text(yamlio.dump(document), encoding="utf-8")
     output = tmp_path / "report"
     exit_code = path.run_job(input_path, output, threads=2, memory="1 GiB")
     result = json.loads((output / "barrier.json").read_text(encoding="utf-8"))
@@ -154,7 +211,7 @@ def test_barrier_needs_opposed_paths_from_the_saddle_with_matching_endpoints(
     assert "raw/job.yaml" in result["raw_sha256"]
     # The mapped H permutation shares its material equation with elastic H + H2;
     # neither that path nor an unsuccessful job supplies an equation-level value.
-    assert not (output / "snapshot.yaml").exists()
+    _check_path_snapshot(output, variation, renamed_calculation_snapshot)
     spin_failure = variation.startswith("contaminated_")
     assert ("spin-purity" in result.get("reason", "")) == spin_failure
     forward = result.get("irc_endpoint_checks", {}).get("forward", {})
@@ -253,7 +310,7 @@ def test_reaction_quantity_publication_binds_only_the_declared_direction(tmp_pat
         target=target,
     )
     catalog = EvidenceCatalog.load_paths((report.parent / "snapshot.yaml",))
-    forward, reverse = catalog.reaction_records
+    forward, reverse = (record_for_use(catalog, record) for record in catalog.reaction_records)
     assert (forward.process, forward.stabilization) == (target.process, target.stabilization)
     assert reverse.process != target.process
     assert reverse.stabilization is None

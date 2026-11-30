@@ -1,23 +1,10 @@
-schema_version: 1
-phase: gas
-id: O2
-molecular_identity:
-  smiles: O=O
-  source:
-    provider: NIST
-    collection: SRD 69
-    record_id: C7782447
-    citation: NIST Chemistry WebBook, SRD 69, Oxygen (molecular structure)
-    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447
-composition:
-  O: 2
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
-  label: X3Sigma_g-
+composition:
+  O: 2
+id: O2
 metadata:
   notes:
   - Ground-state O2 record shared by every gas mixture.
@@ -26,13 +13,30 @@ metadata:
   - NASA7 review checks the neutral gas-phase thermal O2 fit against the versioned
     Cantera file, not the underlying experimental accuracy. It does not review individual
     scalar properties or state-specific O2(a/b) fits.
+  source_state_label: X3Sigma_g-
+molecular_identity:
+  smiles: O=O
+  source:
+    citation: NIST Chemistry WebBook, SRD 69, Oxygen (molecular structure)
+    collection: SRD 69
+    provider: NIST
+    record_id: C7782447
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: NIST Chemistry WebBook SRD 69, Huber and Herzberg diatomic compilation,
     observed X3Sigma_g- electronic ground state of O2; https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Units=SI&Mask=1000#Diatomic
   members: []
   method: unknown
+  molecular_identity:
+    smiles: O=O
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Oxygen (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782447
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447
   phase: gas
   properties:
     collision_radius_A:
@@ -51,9 +55,9 @@ records:
         unit: A
         value: 1.73
       status: imported
+      tier: estimated
       unit: A
       value: 1.73
-      evidence_tier: estimated
     dipole_moment_D:
       method: unknown
       provenance:
@@ -66,9 +70,27 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1853
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.1853
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -81,9 +103,9 @@ records:
         unit: eV
         value: 0.448
       status: imported
+      tier: imported
       unit: eV
       value: 0.448
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -99,9 +121,9 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -117,9 +139,9 @@ records:
         unit: J/mol/K
         value: 205.2
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 205.2
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -139,11 +161,11 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: reviewed
       uncertainty:
         absolute: 0.0
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       definition: adiabatic
       method: evaluated
@@ -164,11 +186,11 @@ records:
         scope: Nominal ground-state O2 X3Sigma_g- to O2+ X2Pi_g, both v=0, using the
           evaluated adiabatic value.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.0002
       unit: eV
       value: 12.0697
-      evidence_tier: reviewed
     mass_amu:
       method: unknown
       provenance:
@@ -181,9 +203,9 @@ records:
         unit: amu
         value: 31.9988
       status: imported
+      tier: imported
       unit: amu
       value: 31.9988
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -197,27 +219,9 @@ records:
         unit: A3
         value: 1.562
       status: imported
+      tier: curated
       unit: A3
       value: 1.562
-      evidence_tier: curated
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.1853
-      status: imported
-      unit: eV
-      value: 0.1853
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -230,11 +234,12 @@ records:
         unit: K
         value: 119.66
       status: imported
+      tier: imported
       unit: K
       value: 119.66
-      evidence_tier: imported
   provenance:
     source_id: registry:O2
+  record_id: local-state:6969febe1f714d686a20
   review_scope:
   - state_existence
   - excitation_energy_eV
@@ -250,10 +255,6 @@ records:
     status: reviewed
     term: X3Sigma_g-
   species: O2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X3Sigma_g-
   thermo:
@@ -312,20 +313,26 @@ records:
     t_max: 3500.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:6969febe1f714d686a20
+    tier: reviewed
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: O=O
     source:
-      citation: NIST Chemistry WebBook, SRD 69, Oxygen (molecular structure)
-      collection: SRD 69
-      provider: NIST
-      record_id: C7782447
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        O2, TPIS89
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: O2
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -398,9 +405,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 2.0137122484396422e-10
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       O2, TPIS89
@@ -469,18 +476,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: O2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-  molecular_identity:
-    smiles: O=O
-    source:
-      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
-        O2, TPIS89
-      collection: NASA_TM_4513_gas
-      provider: NASA
-      record_id: O2
-      release: Cantera-3.2.0
-      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

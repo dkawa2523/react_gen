@@ -1,20 +1,15 @@
-schema_version: 1
-phase: gas
-id: SO
-composition:
-  S: 1
-  O: 1
 charge: 0
 classes:
 - neutral
 - radical
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  O: 1
+  S: 1
+id: SO
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -31,9 +26,27 @@ records:
         unit: D
         value: 1.55
       status: imported
+      tier: imported
       unit: D
       value: 1.55
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1336
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.1336
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -49,9 +62,9 @@ records:
         unit: eV
         value: 0.065295
       status: imported
+      tier: imported
       unit: eV
       value: 0.065295
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -67,9 +80,9 @@ records:
         unit: J/mol/K
         value: 222.0
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 222.0
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -79,29 +92,12 @@ records:
       source: registry:SO
       source_declaration: registry:SO
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.1336
-      status: imported
-      unit: eV
-      value: 0.1336
-      evidence_tier: imported
   provenance:
     source_id: registry:SO
+  record_id: local-state:832bd9d60515e925c8df
   review_scope:
   - excitation_energy_eV
   source:
@@ -111,10 +107,6 @@ records:
     kind: ground
     label: X
   species: SO@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -223,5 +215,17 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: reviewed
-  record_id: local-state:832bd9d60515e925c8df
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified
+metadata:
+  source_state_label: X

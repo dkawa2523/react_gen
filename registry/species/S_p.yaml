@@ -1,18 +1,13 @@
-schema_version: 1
-phase: gas
-id: S+
-composition:
-  S: 1
 charge: 1
 classes:
 - positive_ion
 - atomic_ion
-state:
-  kind: ground
-  label: X
+composition:
+  S: 1
+id: S+
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -26,11 +21,12 @@ records:
       source: registry:S+
       source_declaration: registry:S+
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
   provenance:
     source_id: registry:S+
+  record_id: local-state:ff0b201774c7b8b3c484
   review_scope:
   - excitation_energy_eV
   source:
@@ -40,10 +36,6 @@ records:
     kind: ground
     label: X
   species: S+@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -93,5 +85,17 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 298.15
-    evidence_tier: imported
-  record_id: local-state:ff0b201774c7b8b3c484
+    tier: imported
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified
+metadata:
+  source_state_label: X

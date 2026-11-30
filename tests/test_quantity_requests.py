@@ -3,27 +3,39 @@
 from dataclasses import replace
 
 import pytest
+from quantity_helpers import quantity_payload
 
-from reactgen import export
+from reactgen import export, needs, yamlio
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state
-from reactgen.data_requests import DataRequest, normalize_request
+from reactgen.data_requests import (
+    TOTAL_INTERNAL_STATE_DIFFERENCE,
+    DataRequest,
+    condition_fields,
+    normalize_request,
+)
 from reactgen.dnt import dnt_inputs
 from reactgen.evidence import EvidenceCatalog
+from reactgen.numeric import INTERNAL_ENERGY_TRANSFER
 from reactgen.pipeline import analyze
-from reactgen.quantities import CALCULATED_QUANTITIES, assess, condition_fields
+from reactgen.quantities import CALCULATED_QUANTITIES, resolve
 from reactgen.records import (
     FormationReference,
+    MolecularIdentity,
     Property,
     ReactionObservable,
     ReactionPathReference,
     ReactionRecord,
     SourceRef,
     StateRecord,
+    Thermo,
     calculation_record_reference,
     normalized_dataset,
 )
 from reactgen.selection import DataSelection, QuantitySelection
+from reactgen.structure import bind_structure
+from reactgen_workflow import work
+from reactgen_workflow.config import Config
 
 
 @pytest.mark.parametrize(
@@ -107,14 +119,7 @@ def _query(case, records, request):
         reaction_records=tuple(record for record in records if isinstance(record, ReactionRecord)),
     )
     result = analyze(case, catalog)
-    return assess(
-        request,
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=case.conditions,
-        selection=case.data_selection,
-    )
+    return result.query(request).document()
 
 
 def _reaction_quantity_record(request, quantity, identifier, value, provider, **options):
@@ -373,6 +378,375 @@ def test_state_query_rejects_unreviewed_or_wrong_charge_partner():
     assert _query(case, (record,), replace(request, definition="vertical"))["status"] != "available"
 
 
+def _affinity_record(base, acid, quantity, value=8.0, *, identifier="affinity", **options):
+    prop = Property(
+        value,
+        "eV",
+        tier=options.pop("tier", "reviewed"),
+        review_scope=(quantity,),
+        related_state=acid.id,
+        formation_reference=options.pop(
+            "reference", FormationReference(298.15, standard_pressure_Pa=100000)
+        ),
+        **options,
+    )
+    return StateRecord(base.id, base, record_id=identifier, properties={quantity: prop})
+
+
+@pytest.mark.parametrize("quantity", ["proton_affinity_eV", "gas_basicity_eV"])
+def test_affinity_pair_keeps_missing_review_conflict_and_selection_scoped(quantity):
+    base = candidate_state({"N": 1, "H": 3}, 0)
+    acid = candidate_state({"N": 1, "H": 4}, 1)
+    case = Case("affinity", ("NH3",), screening=Screening(layers=(), families=()))
+    request = DataRequest(base.id, quantity, related_state=acid.id)
+    first = _affinity_record(base, acid, quantity)
+    missing = _query(case, (), request)
+    imported = replace(
+        first, properties={quantity: replace(first.properties[quantity], tier="imported")}
+    )
+    unreviewed = _query(case, (imported,), request)
+    for result, responsibility in ((missing, "source_information"), (unreviewed, "source_review")):
+        assert result["status"] == "unavailable"
+        assert {item["responsibility"] for item in result["requirements"]} == {responsibility}
+        assert all(
+            DataRequest(**item["data_request"]) == request for item in result["requirements"]
+        )
+    assert _query(case, (first,), request)["value"] == 8
+    other = _affinity_record(base, acid, quantity, 9, identifier="other")
+    assert _query(case, (first, other), request)["status"] == "conflict"
+    selected = replace(
+        case,
+        data_selection=DataSelection(
+            targets={base.id: {quantity: QuantitySelection(record="other")}}
+        ),
+    )
+    result = _query(selected, (first, other), request)
+    assert (result["status"], result["value"]) == ("available", 9)
+    assert result["selected_record_refs"] == [calculation_record_reference(other)]
+
+
+@pytest.mark.parametrize("quantity", ["proton_affinity_eV", "gas_basicity_eV"])
+def test_affinity_pair_references_follow_the_consumed_quantity(quantity):
+    base = candidate_state({"N": 1, "H": 3}, 0)
+    acid = candidate_state({"N": 1, "H": 4}, 1)
+    case = Case("reference", ("NH3",), screening=Screening(layers=(), families=()))
+    request = DataRequest(base.id, quantity, related_state=acid.id)
+    first = _affinity_record(base, acid, quantity)
+    auxiliary = _affinity_record(
+        base, acid, quantity, identifier="auxiliary", reference=FormationReference(298.15)
+    )
+    result = _query(case, (first, auxiliary), request)
+    assert (result["status"], result["value"]) == ("available", 8)
+    alone = _query(case, (auxiliary,), request)
+    assert alone["status"] == ("available" if quantity == "proton_affinity_eV" else "unavailable")
+    hot = _affinity_record(
+        base,
+        acid,
+        quantity,
+        9,
+        identifier="hot",
+        reference=FormationReference(350, standard_pressure_Pa=200000),
+    )
+    assert _query(case, (first, hot), request)["status"] == "conflict"
+    explicit = replace(
+        request,
+        reference={"temperature_K": 298.15}
+        | ({"standard_pressure_Pa": 100000} if quantity == "gas_basicity_eV" else {}),
+    )
+    operating_hot = replace(case, conditions=Conditions(gas_temperature_K=350))
+    assert _query(operating_hot, (first, hot), explicit)["value"] == 8
+    if quantity == "proton_affinity_eV":
+        with_pressure = replace(
+            case, conditions=Conditions(thermochemistry_standard_pressure_Pa=100000)
+        )
+        assert _query(with_pressure, (auxiliary,), explicit)["value"] == 8
+        assert "thermochemistry_standard_pressure_Pa" not in _query(
+            with_pressure, (first,), request
+        )["request"].get("conditions", {})
+    wrong_point = replace(request, reference={"temperature_K": 400})
+    missing = _query(case, (first, hot), wrong_point)
+    assert missing["status"] == "unavailable"
+    assert all(
+        DataRequest(**item["data_request"]) == wrong_point for item in missing["requirements"]
+    )
+
+
+@pytest.mark.parametrize("quantity", ["proton_affinity_eV", "gas_basicity_eV"])
+def test_affinity_pair_scope_is_independent_of_record_presence(quantity):
+    base = candidate_state({"N": 1, "H": 3}, 0)
+    acid = candidate_state({"N": 1, "H": 4}, 1)
+    case = Case("scope", ("NH3",), screening=Screening(layers=(), families=()))
+    valid = _affinity_record(base, acid, quantity)
+    for wrong in (
+        candidate_state(acid.composition, 0),
+        candidate_state({"N": 1, "H": 5}, 1),
+        replace(acid, id=acid.id + ";phase=liquid", phase="liquid"),
+    ):
+        request = DataRequest(base.id, quantity, related_state=wrong.id)
+        assert _query(case, (), request)["status"] == "not_applicable"
+        assert _query(case, (valid,), request)["status"] == "not_applicable"
+    unknown = replace(acid, id=acid.id + ";phase=unknown", phase="unknown")
+    assert (
+        _query(case, (), DataRequest(base.id, quantity, related_state=unknown.id))["status"]
+        == "identity_unresolved"
+    )
+
+
+@pytest.mark.parametrize("quantity", ["proton_affinity_eV", "gas_basicity_eV"])
+def test_affinity_pair_does_not_use_another_structure_or_isotope(quantity):
+    pytest.importorskip("rdkit.Chem")
+    base = bind_structure(candidate_state({"C": 2, "H": 6, "O": 1}, 0), "CCO")
+    acid = bind_structure(candidate_state({"C": 2, "H": 7, "O": 1}, 1), "CC[OH2+]")
+    other_acid = bind_structure(candidate_state(acid.composition, 1), "C[OH+]C")
+    case = Case(
+        "structures",
+        ("C2H6O",),
+        structures={"C2H6O": "CCO"},
+        screening=Screening(layers=(), families=()),
+    )
+    request = DataRequest(base.id, quantity, related_state=acid.id)
+    unrelated = _affinity_record(base, other_acid, quantity)
+    missing = _query(case, (), request)
+    with_other = _query(case, (unrelated,), request)
+    assert missing["status"] == with_other["status"] == "unavailable"
+    assert {
+        (item["responsibility"], DataRequest(**item["data_request"]).key)
+        for item in missing["requirements"]
+    } == {
+        (item["responsibility"], DataRequest(**item["data_request"]).key)
+        for item in with_other["requirements"]
+    }
+    matching = _affinity_record(base, acid, quantity, identifier="matching")
+    assert _query(case, (unrelated, matching), request)["value"] == 8
+    alias = candidate_state(acid.composition, 1, structure="smiles:[OH2+]CC")
+    alias_record = replace(
+        matching,
+        properties={quantity: replace(matching.properties[quantity], related_state=alias.id)},
+    )
+    assert _query(case, (alias_record,), request)["value"] == 8
+    assert (
+        _query(case, (unrelated, matching), replace(request, related_state=None))["status"]
+        == "conflict"
+    )
+    labelled_base = bind_structure(candidate_state({"N": 1, "H": 3}, 0), "[15NH3]")
+    labelled_acid = bind_structure(candidate_state({"N": 1, "H": 4}, 1), "[15NH4+]")
+    wrong_isotope = bind_structure(candidate_state(labelled_acid.composition, 1), "[14NH4+]")
+    labelled_case = Case(
+        "isotope",
+        ("NH3",),
+        structures={"NH3": "[15NH3]"},
+        screening=Screening(layers=(), families=()),
+    )
+    record = _affinity_record(labelled_base, labelled_acid, quantity)
+    assert (
+        _query(
+            labelled_case,
+            (record,),
+            DataRequest(labelled_base.id, quantity, related_state=labelled_acid.id),
+        )["status"]
+        == "available"
+    )
+    assert (
+        _query(
+            labelled_case,
+            (),
+            DataRequest(labelled_base.id, quantity, related_state=wrong_isotope.id),
+        )["status"]
+        == "not_applicable"
+    )
+    hydrogen_labelled = bind_structure(
+        candidate_state(labelled_acid.composition, 1), "[15NH3+]([2H])"
+    )
+    isotope_record = _affinity_record(labelled_base, hydrogen_labelled, quantity)
+    nominal_request = DataRequest(labelled_base.id, quantity, related_state=labelled_acid.id)
+    assert _query(labelled_case, (isotope_record,), nominal_request)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("quantity", ["proton_affinity_eV", "gas_basicity_eV"])
+def test_affinity_pair_alias_roundtrip_keeps_saved_identity_without_graph_engine(
+    tmp_path, monkeypatch, quantity
+):
+    pytest.importorskip("rdkit.Chem")
+    from reactgen import structure
+
+    base = bind_structure(candidate_state({"C": 2, "H": 6, "O": 1}, 0), "CCO")
+    acid = bind_structure(candidate_state({"C": 2, "H": 7, "O": 1}, 1), "CC[OH2+]")
+    alias = candidate_state(acid.composition, 1, structure="smiles:[OH2+]CC")
+    records = tuple(
+        _affinity_record(base, endpoint, quantity, identifier=name)
+        for name, endpoint in (("canonical", acid), ("alias", alias))
+    )
+    case = Case(
+        "alias",
+        ("C2H6O",),
+        structures={"C2H6O": "CCO"},
+        screening=Screening(layers=(), families=()),
+    )
+    analysis = analyze(case, EvidenceCatalog(records))
+    result = analysis.query(DataRequest(base.id, quantity, related_state=acid.id)).document()
+    assert (result["status"], result["value"]) == ("available", 8)
+    export.write(tmp_path, analysis)
+
+    def unavailable():
+        raise structure.StructureUnavailable("graph engine is not installed")
+
+    monkeypatch.setattr(structure, "_chem", unavailable)
+    saved = export.read(tmp_path, verify_views=True)
+    assert saved["quantity_results"][DataRequest(**result["request"]).key] == result
+
+
+@pytest.mark.parametrize("quantity", ["proton_affinity_eV", "gas_basicity_eV"])
+def test_affinity_query_preserves_independent_nominal_acid_identity(
+    tmp_path, monkeypatch, quantity
+):
+    pytest.importorskip("rdkit.Chem")
+    from reactgen import structure
+
+    base = bind_structure(candidate_state({"N": 1, "H": 3}, 0), "N")
+    nominal = candidate_state({"N": 1, "H": 4}, 1)
+    acid = bind_structure(nominal, "[NH4+]")
+    identity = StateRecord(
+        "acid identity",
+        nominal,
+        origin="registry",
+        candidate_scope="nominate",
+        existence="confirmed",
+        existence_source="state-resolved assignment",
+        tier="reviewed",
+        review_scope=("state_existence",),
+        molecular_identity=MolecularIdentity(
+            "[NH4+]",
+            SourceRef(citation="molecular identity", url="https://example.invalid/identity"),
+        ),
+    )
+    affinity = _affinity_record(base, nominal, quantity)
+    case = Case(
+        "nominal acid",
+        ("NH3",),
+        structures={"NH3": "N"},
+        screening=Screening(layers=(), families=()),
+    )
+    request = DataRequest(base.id, quantity, related_state=acid.id)
+    for stopped in (
+        replace(identity, tier="imported"),
+        replace(identity, candidate_scope="reference_only"),
+    ):
+        analysis = analyze(case, EvidenceCatalog((affinity, stopped)))
+        assert analysis.query(request).status == "unavailable"
+    analysis = analyze(case, EvidenceCatalog((affinity, identity)))
+    mass = analysis.query(DataRequest(base.id, "mass_amu")).document()
+    assert calculation_record_reference(identity) not in mass["record_refs"]
+    before = export.document(analysis)
+    assert not any(
+        record.get("id") == identity.id for record in before.get("scientific_records", {}).values()
+    )
+    state_ids = set(analysis.candidates.states)
+    outcome = analysis.query(request).document()
+    assert (outcome["status"], outcome["value"]) == ("available", 8)
+    assert set(analysis.candidates.states) == state_ids
+    assert calculation_record_reference(identity) in outcome["record_refs"]
+    assert outcome["selected_record_refs"] == [calculation_record_reference(affinity)]
+    export.write(tmp_path, analysis)
+
+    def unavailable():
+        raise structure.StructureUnavailable("graph engine is not installed")
+
+    monkeypatch.setattr(structure, "_chem", unavailable)
+    saved = export.read(tmp_path, verify_views=True)
+    assert saved["quantity_results"][DataRequest(**outcome["request"]).key] == outcome
+    assert {row["id"] for row in saved["states"]} == state_ids
+
+
+@pytest.mark.parametrize(
+    ("output", "quantity", "expected"),
+    [
+        ("proton_transfer_delta_h_eV", "proton_affinity_eV", -4),
+        ("proton_transfer_delta_g_eV", "gas_basicity_eV", -3),
+    ],
+)
+def test_affinity_dependencies_remain_queryable_and_needed_until_qualified(
+    tmp_path, output, quantity, expected
+):
+    channel = RequestedReaction("H3+ + NH3 -> H2 + NH4+", "net_group_transfer")
+    case = Case(
+        "transfer",
+        ("H2", "NH3"),
+        supplies=("H3+",),
+        reactions=(channel,),
+        screening=Screening(layers=(), families=("ion",), processes=("net_group_transfer",)),
+        limits=Limits(max_atoms=5, max_depth=1),
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yamlio.dump(
+            {
+                "case": case.document(),
+                "requirements": {
+                    "targets": {"transfer": {"target": channel.candidate.id, "quantity": output}}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    config = Config.load(config_path)
+    records = tuple(
+        _affinity_record(base, acid, quantity, value, identifier=base.id)
+        for base, acid, value in (
+            (
+                candidate_state({"H": 2}, 0),
+                candidate_state({"H": 3}, 1),
+                4 if quantity == "proton_affinity_eV" else 3,
+            ),
+            (
+                candidate_state({"N": 1, "H": 3}, 0),
+                candidate_state({"N": 1, "H": 4}, 1),
+                8 if quantity == "proton_affinity_eV" else 6,
+            ),
+        )
+    )
+    requested = DataRequest(channel.candidate.id, output)
+    dependencies = None
+    for supplied in (
+        (),
+        tuple(
+            replace(
+                record, properties={quantity: replace(record.properties[quantity], tier="imported")}
+            )
+            for record in records
+        ),
+        records[:1],
+    ):
+        pending = work.evaluate(config, EvidenceCatalog(supplied))
+        result = pending.analysis.query(requested).document()
+        assert result["status"] == "unavailable"
+        needed = {request.key for request in work.needed(pending, always=False)}
+        current = [DataRequest(**item["data_request"]) for item in result["requirements"]]
+        assert all(pending.analysis.bind_request(request).key in needed for request in current)
+        if not supplied:
+            dependencies = current
+        elif supplied == records[:1]:
+            for request in current:
+                assert request.reference["temperature_K"] == 298.15
+                if quantity == "gas_basicity_eV":
+                    assert request.reference["standard_pressure_Pa"] == 100000
+    analysis = analyze(case, EvidenceCatalog(records))
+    parent = analysis.query(requested).document()
+    assert (parent["status"], parent["value"]) == ("available", expected)
+    assert dependencies is not None
+    children = [analysis.query(request).document() for request in dependencies]
+    assert all(item["status"] == "available" for item in children)
+    export.write(tmp_path / "saved", analysis)
+    saved = export.read(tmp_path / "saved", verify_views=True)
+    assert all(
+        saved["quantity_results"][DataRequest(**item["request"]).key] == item for item in children
+    )
+    assert not [
+        item
+        for item in needs.build(saved, detail=True)["work_details"]
+        if item["quantity"] == quantity
+    ]
+
+
 def test_state_query_uses_effective_case_reference_before_source_preference():
     state = candidate_state({"Ar": 1}, 0)
     record = StateRecord(
@@ -436,25 +810,92 @@ def test_requested_coefficient_is_independent_of_optional_proposition_stages():
     )
     catalog = EvidenceCatalog(overlay_datasets={request.candidate.id: (dataset,)})
     result = analyze(case, catalog)
-    outcome = assess(
+    outcome = resolve(
         quantity,
         candidates=result.candidates,
         evaluation=result.evaluation,
         catalog=catalog,
         conditions=case.conditions,
-    )
+    ).document()
     assert outcome["status"] == "available"
     assert outcome["value"] == 1e-15
-    assert result.quantity_results is result.evaluation.quantity_results
+    assert result.quantity_results == result.evaluation.quantity_results
     assert result.quantity_results[DataRequest(**outcome["request"]).key].document() == outcome
     assert set(result.evaluation.reaction_assessments[request.candidate.id]) == {
         "conservation",
         "consistency",
     }
-    assert (
-        _query(case, (), replace(quantity, quantity="unsupported_quantity"))["status"]
-        == "not_supported"
+    with pytest.raises(ValueError, match="unsupported quantity"):
+        _query(case, (), replace(quantity, quantity="unsupported_quantity"))
+
+
+def test_reference_and_total_internal_differences_are_distinct_complete_requests():
+    channel = RequestedReaction("e + H2 -> e + 2 H", "dissociation")
+    source = ReactionRecord(
+        "zero-kelvin reference difference",
+        channel.candidate.equation_key,
+        channel.candidate.family,
+        channel.process,
+        channel.states,
+        channel_scope="energy_relation",
+        energy_properties={
+            "delta_e_eV": Property(
+                2.0,
+                "eV",
+                tier="reviewed",
+                definition="products_minus_reactants",
+                formation_reference=FormationReference(0),
+                review_scope=("delta_e_eV",),
+            )
+        },
     )
+    case = _reaction_quantity_case(channel, "state_energy_difference_eV")
+    result = analyze(case, EvidenceCatalog(reaction_records=(source,)))
+    reference = DataRequest(channel.candidate.id, "state_energy_difference_eV")
+    total = replace(reference, definition=TOTAL_INTERNAL_STATE_DIFFERENCE)
+    assert total.key != reference.key
+    assert DataRequest(**total.document()) == total
+    assert result.query(reference).document()["value"] == 2.0
+    internal = result.query(total).document()
+    assert internal["status"] not in {"available", "not_supported"}
+    assert internal["request"]["definition"] == TOTAL_INTERNAL_STATE_DIFFERENCE
+    assert {reference.key, total.key} <= result.quantity_results.keys()
+    wrong_quantity = result.query(
+        DataRequest(channel.candidate.id, "delta_g_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE)
+    ).document()
+    assert wrong_quantity["status"] == "not_supported"
+    assert wrong_quantity["label"] == "model_unsupported"
+
+
+def test_derived_transfer_depends_on_total_internal_difference_and_plain_event_rate():
+    channel = RequestedReaction("N2@v1=1 + Ar -> N2 + Ar", "v_t_relaxation")
+    case = Case(
+        "energy-transfer input definitions",
+        ("N2", "Ar"),
+        reactions=(channel,),
+        supplies=("N2@v1=1",),
+        screening=Screening(families=("neutral",), processes=("v_t_relaxation",), layers=()),
+        limits=Limits(max_depth=1, max_atoms=2),
+    )
+    result = analyze(case, EvidenceCatalog())
+    reference = result.query(DataRequest(channel.candidate.id, "state_energy_difference_eV"))
+    transfer = result.query(
+        DataRequest(
+            channel.candidate.id,
+            "energy_transfer_coefficient",
+            definition=INTERNAL_ENERGY_TRANSFER,
+        )
+    )
+    dependencies = {request.quantity: request for request in transfer.dependencies}
+    endpoint = dependencies["state_energy_difference_eV"]
+    assert endpoint.definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+    assert endpoint.key != reference.request.key
+    assert dependencies["rate_coefficient"].definition is None
+    assert result.quantity_results[endpoint.key].request == endpoint
+    for requirement in transfer.document()["requirements"]:
+        required = requirement.get("data_request")
+        if required and required["quantity"] == "state_energy_difference_eV":
+            assert DataRequest(**required).definition == TOTAL_INTERNAL_STATE_DIFFERENCE
 
 
 @pytest.mark.parametrize(
@@ -543,9 +984,9 @@ def test_coefficient_definition_preserves_scientific_outcome_and_native_assessme
         "conditions": case.conditions,
     }
     request = DataRequest(reaction.candidate.id, "rate_coefficient")
-    baseline = assess(request, **common)
-    projection = result.evaluation.data_use[reaction.candidate.id]
-    explicit = assess(replace(request, definition=definition), **common)
+    baseline = resolve(request, **common).document()
+    projection = quantity_payload(result.evaluation, reaction.candidate.id, "rate_coefficient")
+    explicit = resolve(replace(request, definition=definition), **common).document()
     assert explicit["status"] == status
     assert {item["responsibility"] for item in explicit["requirements"]} == responsibilities
     assert explicit == baseline | {
@@ -555,18 +996,23 @@ def test_coefficient_definition_preserves_scientific_outcome_and_native_assessme
     assert {item["dataset_id"] for item in explicit["datasets"]} == {
         dataset.id for dataset in offered
     }
-    assert result.evaluation.data_use[reaction.candidate.id] is projection
+    assert (
+        quantity_payload(result.evaluation, reaction.candidate.id, "rate_coefficient") is projection
+    )
     assert catalog.overlay_datasets == original_sources
     if scenario == "available":
         assert explicit["value"] == 1e-15
         assert {item["status"] for item in explicit["datasets"]} == {"valid", "unreviewed"}
-        unmatched = assess(replace(request, definition="elastic"), **common)
+        unmatched = resolve(replace(request, definition="elastic"), **common).document()
         assert unmatched["status"] == "unavailable"
         assert unmatched["datasets"] == []
         assert {item["responsibility"] for item in unmatched["requirements"]} == {
             "source_information"
         }
-        assert result.evaluation.data_use[reaction.candidate.id] is projection
+        assert (
+            quantity_payload(result.evaluation, reaction.candidate.id, "rate_coefficient")
+            is projection
+        )
 
 
 def test_native_transport_curve_query_is_independent_of_coefficient_conversion():
@@ -601,21 +1047,23 @@ def test_native_transport_curve_query_is_independent_of_coefficient_conversion()
         "catalog": catalog,
         "conditions": case.conditions,
     }
-    native = assess(
+    native = resolve(
         DataRequest(reaction.candidate.id, "cross_section", definition="momentum_transfer"),
         **common,
-    )
+    ).document()
     assert native["status"] == "available"
     assert native["record_refs"] == ["transport"]
-    coefficient = assess(DataRequest(reaction.candidate.id, "rate_coefficient"), **common)
+    coefficient = resolve(
+        DataRequest(reaction.candidate.id, "rate_coefficient"), **common
+    ).document()
     assert coefficient["status"] == "unavailable"
     assert {work["quantity"] for work in coefficient["requirements"]} == {
         "reaction_collision_cross_section"
     }
     assert (
-        assess(DataRequest(reaction.candidate.id, "cross_section", definition="elastic"), **common)[
-            "status"
-        ]
+        resolve(
+            DataRequest(reaction.candidate.id, "cross_section", definition="elastic"), **common
+        ).document()["status"]
         != "available"
     )
 
@@ -649,6 +1097,112 @@ def test_request_distinguishes_a_pending_reaction_from_an_invalid_target():
         _query(case, (), DataRequest("not-a-target", "rate_coefficient"))
 
 
+@pytest.mark.parametrize(
+    ("target", "quantity"),
+    [
+        ("Ar@ground", "rate_coefficient"),
+        ("Ar@ground", "state_energy_difference_eV"),
+        ("Ar@ground", "threshold_eV"),
+        ("rxn_000000000000", "mass_amu"),
+        ("rxn_000000000000", "excitation_energy_eV"),
+    ],
+)
+def test_wrong_quantity_target_is_invalid_before_missing_record_or_reaction(target, quantity):
+    case = Case("request boundary", ("Ar",), screening=Screening(layers=(), families=()))
+    with pytest.raises(ValueError, match="does not apply to a (state|reaction) target"):
+        _query(case, (), DataRequest(target, quantity))
+
+
+def test_binding_refutation_does_not_remove_independent_automatic_properties():
+    parent = candidate_state({"Ar": 1}, 0)
+    state = candidate_state({"Ar": 1}, -1)
+    affinity = StateRecord(
+        "synthetic electron nonbinding assertion",
+        parent,
+        properties={
+            "electron_affinity_eV": Property(
+                -0.2,
+                "eV",
+                definition="atomic",
+                related_state=state.id,
+                tier="reviewed",
+                review_scope=("electron_affinity_eV",),
+            )
+        },
+    )
+    record = StateRecord(
+        "independent mass of represented endpoint",
+        state,
+        properties={
+            "mass_amu": Property(
+                40.0,
+                "amu",
+                tier="reviewed",
+                review_scope=("mass_amu",),
+            )
+        },
+    )
+    catalog = EvidenceCatalog(state_records=(affinity, record))
+    request = DataRequest(state.id, "mass_amu")
+    saved = []
+    for layers in (("state",), ()):
+        result = analyze(
+            Case(
+                "independent property",
+                ("Ar",),
+                supplies=(state.id,),
+                screening=Screening(layers=layers, families=()),
+            ),
+            catalog,
+        )
+        assert request.key in result.quantity_results
+        assert result.quantity_results[request.key].status == "available"
+        assert result.quantity_results[request.key].document()["value"] == 40.0
+        if layers:
+            assert (
+                result.evaluation.state_assessments[state.id]["electron_binding"].verdict == "fail"
+            )
+        saved.append(export.document(result)["quantity_results"])
+    assert saved[0] == saved[1]
+
+
+@pytest.mark.parametrize("scope", ["term", "group"])
+def test_declared_thermal_model_lookup_does_not_assume_ground_population(scope):
+    state = candidate_state({"N": 2}, 0, "electronic", label="A", scope=scope)
+    model = Thermo(
+        (3.5, 0, 0, 0, 0, 0, 0),
+        (3.5, 0, 0, 0, 0, 0, 0),
+        200,
+        1000,
+        6000,
+        phase="gas",
+        standard_pressure_Pa=100000,
+        tier="reviewed",
+        review_scope=("thermochemical_model",),
+    )
+    record = StateRecord("declared population model", state, thermo=model)
+    case = Case("source model", ("N2",), screening=Screening(layers=(), families=()))
+    outcome = _query(case, (record,), DataRequest(state.id, "thermochemical_model"))
+    assert outcome["status"] == "available"
+    assert outcome["model"]["low"] == list(model.low)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"scope": "hypothesis"},
+        {"kind": "unspecified", "scope": "hypothesis", "identity_scope": "composition"},
+        {"phase": "unknown"},
+    ],
+)
+def test_thermal_model_query_requires_an_identified_target_before_missing_record(options):
+    state = candidate_state({"N": 2}, 0, **options)
+    case = Case("model identity", ("N2",), screening=Screening(layers=(), families=()))
+    outcome = _query(case, (), DataRequest(state.id, "thermochemical_model"))
+    assert outcome["status"] == "identity_unresolved"
+    assert {item["responsibility"] for item in outcome["requirements"]} == {"identity"}
+
+
 def test_native_negative_affinity_is_not_confused_with_a_bound_endpoint():
     state = candidate_state({"Ar": 1}, 0)
     record = StateRecord(
@@ -678,13 +1232,14 @@ def test_native_negative_affinity_is_not_confused_with_a_bound_endpoint():
 
 def test_request_normalization_and_missing_record_keep_their_responsibilities():
     request = normalize_request(
-        DataRequest(
-            "rxn_000000000000", "delta_g_standard_eV", conditions={"gas_temperature_K": "350"}
-        )
+        DataRequest("rxn_000000000000", "delta_g_eV", conditions={"gas_temperature_K": "350"})
     )
     assert request.quantity == "delta_g_eV"
     assert request.conditions == {"gas_temperature_K": 350.0}
-    assert condition_fields("delta_g_standard_eV") == condition_fields("delta_g_eV")
+    assert condition_fields("delta_g_eV") == {
+        "gas_temperature_K",
+        "thermochemistry_standard_pressure_Pa",
+    }
     assert "state_energy_difference_eV" in CALCULATED_QUANTITIES
     case = Case(
         "missing",

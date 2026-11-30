@@ -14,10 +14,11 @@ from typing import TypeVar, cast
 from reactgen.chemistry import (
     parse_state_id,
 )
-from reactgen.data_requests import DataRequest
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
 from reactgen.energy import (
     EnergyInput,
-    charge_pair_requires_name,
+    charge_pair_name_requirement,
+    ground_reference_state,
     ordinary_charge_partner,
 )
 from reactgen.evidence import (
@@ -38,29 +39,32 @@ from reactgen.records import (
     SelectableRecord,
     StateRecord,
     Thermo,
+    calculation_originals_unavailable,
     calculation_record_reference,
+    channel_energy_offer,
     collision_point_value,
     energy_declarations_agree,
     excitation_endpoint_issue,
     property_energy_bounds,
     property_has_point_qualifier,
-    property_usable_for,
-    qualified_channel_energy,
-    qualified_reaction_observable,
+    property_use_policy_allows,
+    reaction_observable_offer,
     records_for_selection,
     selectable_state_record_id,
     zero_kelvin_reference_compatible,
 )
 from reactgen.selection import (
     QuantitySelection,
+    ranked_candidates,
 )
 from reactgen.structure import (
     endpoint_structure_matches,
-    physical_state_id,
     physical_state_key,
+    state_reference_id,
 )
 from reactgen.thermo import (
     formation_state_reference,
+    proton_conjugate,
     standard_thermal_point_RT,
     valid_thermo,
 )
@@ -91,6 +95,15 @@ def energy_reference_key(quantity: str, prop: Property, charge: int) -> object:
     """
     if quantity in {"ionization_energy_eV", "electron_affinity_eV", "excitation_energy_eV"}:
         return ("zero_kelvin_endpoint",)
+    if quantity in {"proton_affinity_eV", "gas_basicity_eV"}:
+        reference = prop.formation_reference
+        return (
+            state_reference_id(prop.related_state) if prop.related_state is not None else None,
+            reference.temperature_K if reference is not None else None,
+            reference.standard_pressure_Pa
+            if reference is not None and quantity == "gas_basicity_eV"
+            else None,
+        )
     return formation_state_reference(prop.formation_reference, charge)
 
 
@@ -137,12 +150,13 @@ def affinity_qualifier(prop: Property) -> str | None:
     return None if word in {"", "unstable", "transient"} else prop.qualifier
 
 
-def qualified_thermal_representation(record: StateRecord) -> Thermo | None:
-    """Source/model shape and target phase, without a temperature-use decision."""
+def thermal_representation_offer(record: StateRecord) -> Thermo | None:
+    """Offer a reviewed model shape and phase; a qualified view owns original checks."""
     thermo = record.thermo
     return (
         thermo
         if thermo is not None
+        and not calculation_originals_unavailable(record, thermo)
         and thermo.reviewed_for("thermochemical_model")
         and valid_thermo(thermo)
         and thermo.phase == record.candidate.phase
@@ -156,7 +170,7 @@ def energy_requirements(
     name: str,
     *,
     related_state: str | None = None,
-    reference: dict | None = None,
+    reference: Mapping | None = None,
 ) -> tuple[Requirement, ...]:
     """Return work and its explicit data dependency for the consumed quantity.
 
@@ -255,10 +269,10 @@ def unbound_energy_requirements(
     reviewed = [
         (record, prop)
         for record, prop in eligible
-        if property_usable_for(record, name, allow_checked_calculation=checked_use(policy))
+        if property_use_policy_allows(record, name, allow_checked_calculation=checked_use(policy))
     ]
     if not reviewed:
-        return (
+        return calculation_requirements((record for record, _ in eligible), name, policy) or (
             Requirement(
                 "source_review",
                 state_id,
@@ -266,7 +280,7 @@ def unbound_energy_requirements(
                 "review this energy quantity independently of state existence or another quantity",
             ),
         )
-    context = energy_context_requirement(state_id, reviewed, name)
+    context = energy_context_requirement(state_id, reviewed, name, evidence.charge_pairs)
     if context:
         return context
     choices = property_choices(evidence, name)
@@ -291,9 +305,11 @@ def energy_context_requirement(
     state_id: str,
     declarations: list[tuple[StateRecord, Property]],
     name: str,
+    correspondences: Mapping[str, Mapping] | None = None,
 ) -> tuple[Requirement, ...]:
     issues = {
-        state_energy_incompatibility(prop, name, record.candidate) for record, prop in declarations
+        state_energy_incompatibility(prop, name, record.candidate, correspondences)
+        for record, prop in declarations
     }
     if None in issues:
         return ()
@@ -542,17 +558,29 @@ def preferred_property_key(offer: tuple[StateRecord, Property]) -> tuple:
 def usable_property_records(
     evidence: StateEvidence, name: str
 ) -> list[tuple[StateRecord, Property]]:
+    policy = state_quantity_policy(evidence, name)
+    return [
+        (record, prop)
+        for record, prop in _compatible_property_records(evidence, name)
+        if property_use_policy_allows(
+            record,
+            name,
+            allow_checked_calculation=checked_use(policy),
+        )
+    ]
+
+
+def _compatible_property_records(
+    evidence: StateEvidence, name: str
+) -> list[tuple[StateRecord, Property]]:
+    """Establish the declaration's target/model scope before selecting its use."""
     return [
         (record, prop)
         for record in evidence.records
         if record.status not in {"rejected", "conflicting"}
         and (prop := record.properties.get(name)) is not None
-        and property_usable_for(
-            record,
-            name,
-            allow_checked_calculation=checked_use(state_quantity_policy(evidence, name)),
-        )
-        and state_energy_incompatibility(prop, name, record.candidate) is None
+        and state_energy_incompatibility(prop, name, record.candidate, evidence.charge_pairs)
+        is None
     ]
 
 
@@ -566,7 +594,7 @@ def paired_property_evidence(
     require_named: bool = False,
 ) -> StateEvidence:
     """Keep declarations that can refer to this pair before source selection."""
-    representative = physical_state_id(target)
+    representative = state_reference_id(target)
     records = []
     for record in evidence.records:
         prop = record.properties.get(quantity)
@@ -574,11 +602,26 @@ def paired_property_evidence(
             if require_named:
                 continue
         else:
-            related = molecular_reference_id(record, source, prop.related_state, aliases=aliases)
-            if related is None or physical_state_id(related) != representative:
+            related = molecular_reference_id(
+                record,
+                source,
+                prop.related_state,
+                aliases=aliases,
+                source_bindings=evidence.source_bindings,
+            )
+            if related is None or state_reference_id(related) != representative:
                 continue
         records.append(record)
-    return replace(evidence, records=tuple(records))
+    # ``source`` locates the original declaration. A proved ground-role view
+    # can retain it under another active point's request; keep that coordinate.
+    requested_source = evidence.target or source
+    request = DataRequest(requested_source, quantity, related_state=target)
+    return replace(
+        evidence,
+        records=tuple(records),
+        target=requested_source,
+        selection=evidence.selection.for_leaf(request) if evidence.selection else None,
+    )
 
 
 def property_choices(evidence: StateEvidence, name: str) -> list[Property]:
@@ -643,7 +686,7 @@ def select_property_offers(
 def state_quantity_policy(evidence: StateEvidence, quantity: str) -> QuantitySelection | None:
     target = evidence.target or (evidence.records[0].candidate.id if evidence.records else None)
     return (
-        evidence.selection.for_quantity(quantity, target)
+        evidence.selection.for_record_quantity(quantity, target)
         if evidence.selection is not None
         else None
     )
@@ -653,8 +696,99 @@ def checked_use(policy: QuantitySelection | None) -> bool:
     return policy is not None and policy.use == "checked_calculation"
 
 
+def calculation_requirements(
+    records: Iterable[StateRecord | ReactionRecord],
+    quantity: str,
+    policy: QuantitySelection | None,
+) -> tuple[Requirement, ...]:
+    """Report dependent original defects and the requested model-acceptance work.
+
+    A known contradiction is relevant even to a reviewed calculated value.
+    Unimplemented acceptance models alone do not overturn independent review.
+    """
+    scoped = tuple(records)
+    if policy is not None and policy.record is not None:
+        scoped = records_for_selection(scoped, policy.record)
+    issues = []
+    for record in scoped:
+        properties = (
+            record.properties if isinstance(record, StateRecord) else record.energy_properties
+        )
+        prop = (
+            record.thermo
+            if quantity == "thermochemical_model" and isinstance(record, StateRecord)
+            else properties.get(quantity)
+        )
+        if prop is None or (policy is not None and not policy.allows(*quantity_source_axes(prop))):
+            continue
+        issue = record.calculation_issues.get(quantity)
+        if (
+            issue is not None
+            and issue.responsibility == "external_models"
+            and not checked_use(policy)
+        ):
+            issue = None
+        if calculation_originals_unavailable(record, prop):
+            issue = Requirement(
+                "source_information",
+                calculation_record_reference(record),
+                quantity,
+                f"repair the calculation originals: {record.calculation_asset_error}",
+            )
+        if issue is not None:
+            issues.append(issue)
+    return tuple(dict.fromkeys(issues))
+
+
 def quantity_source_axes(value: Property | Thermo) -> tuple[str, str | None, str | None]:
     return value.method, value.provenance.provider, value.provenance.collection
+
+
+def calculation_source_inputs(
+    inputs: Iterable[Mapping], dependency_inputs: Mapping[str, Iterable[Mapping]]
+) -> tuple[Mapping, ...]:
+    """Follow consumed complete requests to their scalar scientific sources."""
+    pending = list(inputs)
+    visited: set[str] = set()
+    sources = []
+    while pending:
+        term = pending.pop()
+        if "record_ref" in term:
+            sources.append(term)
+        if (key := term.get("request_key")) is not None and key not in visited:
+            if key not in dependency_inputs:
+                raise ValueError("calculation input has no canonical dependency result")
+            visited.add(key)
+            pending.extend(dependency_inputs[key])
+    return tuple(sources)
+
+
+def calculation_source_axes(
+    inputs: Iterable[Mapping], records: Mapping[str, StateRecord | ReactionRecord]
+) -> tuple[tuple[str, str | None, str | None], ...]:
+    """Read contributing scalar provenance from its typed scientific record.
+
+    The calculation owns these consumed source references; this does not
+    qualify a source or reinterpret a native report or a display trace.
+    """
+    axes = []
+    for term in inputs:
+        if "record_ref" not in term:
+            continue
+        record = records.get(term["record_ref"])
+        if record is None:
+            raise ValueError("calculation input has no scientific source record")
+        properties = (
+            record.properties if isinstance(record, StateRecord) else record.energy_properties
+        )
+        quantity = term.get("quantity")
+        if not isinstance(quantity, str):
+            raise ValueError("calculation input has no scalar quantity name")
+        prop = properties.get(quantity)
+        if prop is None:
+            raise ValueError("calculation input does not identify its scalar source quantity")
+        axes.append(quantity_source_axes(prop))
+    return tuple(axes)
 
 
 def reaction_quantity_offers(
@@ -666,24 +800,37 @@ def reaction_quantity_offers(
 ) -> list[tuple[ReactionRecord, Property]]:
     """Qualify the exact channel or path quantity before selecting its source."""
     policy = (
-        evidence.selection.for_quantity(quantity, evidence.target) if evidence.selection else None
+        evidence.selection.for_record_quantity(
+            quantity,
+            evidence.target,
+            request=DataRequest(
+                evidence.target, "state_energy_difference_eV", definition=definition
+            )
+            if quantity == "delta_e_eV" and evidence.target
+            else None,
+        )
+        if evidence.selection
+        else None
     )
     channel = quantity in {"threshold_eV", "delta_e_eV"}
     records = evidence.exact_records if channel else evidence.observable_records
     offers: list[tuple[ReactionRecord, Property]] = []
     for record in records:
         prop = (
-            qualified_channel_energy(
-                record, quantity, allow_checked_calculation=checked_use(policy)
-            )
+            channel_energy_offer(record, quantity, allow_checked_calculation=checked_use(policy))
             if channel
-            else qualified_reaction_observable(
+            else reaction_observable_offer(
                 record, quantity, allow_checked_calculation=checked_use(policy)
             )
         )
         if (
             prop is not None
             and definition in {None, prop.definition}
+            and not (
+                definition is None
+                and quantity == "delta_e_eV"
+                and prop.definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+            )
             and property_energy_bounds(prop) is not None
         ):
             offers.append((record, prop))
@@ -726,17 +873,14 @@ def requested_quantity_records(
                 f"data_selection {quantity}: record {policy.record!r} contradicts only restrictions"
             )
         return [(record, value) for record, value in eligible if record in offered]
-    allowed = [
-        (record, value) for record, value in eligible if policy.allows(*quantity_source_axes(value))
-    ]
-    if policy.mode == "only" or not allowed:
-        return allowed
-    best = min(policy.rank(*quantity_source_axes(value)) for _, value in allowed)
-    return [
-        (record, value)
-        for record, value in allowed
-        if policy.rank(*quantity_source_axes(value)) == best
-    ]
+    return ranked_candidates(
+        (
+            (offer, policy.rank(*quantity_source_axes(offer[1])))
+            for offer in eligible
+            if policy.allows(*quantity_source_axes(offer[1]))
+        ),
+        prefer=policy.mode == "prefer",
+    )
 
 
 def competing_reaction_records(
@@ -778,7 +922,12 @@ def group_formation_offers(
     return groups
 
 
-def state_energy_incompatibility(prop: Property, name: str, state: StateCandidate) -> str | None:
+def state_energy_incompatibility(
+    prop: Property,
+    name: str,
+    state: StateCandidate,
+    correspondences: Mapping[str, Mapping] | None = None,
+) -> str | None:
     """Identify why this declaration cannot supply the consumed energy quantity.
 
     NIST distinguishes vertical and adiabatic IE/EA. Only the applicable
@@ -790,11 +939,15 @@ def state_energy_incompatibility(prop: Property, name: str, state: StateCandidat
     """
     if name == "enthalpy_formation_eV":
         return None if property_has_point_qualifier(prop) else "qualifier"
+    if name in {"proton_affinity_eV", "gas_basicity_eV"}:
+        return _proton_affinity_incompatibility(prop, state)
     if name not in {"ionization_energy_eV", "electron_affinity_eV", "excitation_energy_eV"}:
         return None
-    if not related_energy_target_matches(prop, name, state):
+    if not related_energy_target_matches(prop, name, state, correspondences):
         return "relation"
-    if name != "excitation_energy_eV" and (state.phase != "gas" or state.state.kind != "ground"):
+    if name != "excitation_energy_eV" and not _ground_charge_model_applies(
+        prop, name, state, correspondences
+    ):
         return "model"
     qualifier = (prop.qualifier or "").strip().lower()
     supported = {"", "unbound", "unstable", "transient"} if name == "electron_affinity_eV" else {""}
@@ -804,6 +957,43 @@ def state_energy_incompatibility(prop: Property, name: str, state: StateCandidat
         return excitation_endpoint_issue(prop, state)
     if not zero_kelvin_reference_compatible(prop):
         return "formation_reference.temperature_K"
+    return _ground_charge_energy_incompatibility(prop, name, state)
+
+
+def _ground_charge_model_applies(
+    prop: Property,
+    name: str,
+    state: StateCandidate,
+    correspondences: Mapping[str, Mapping] | None,
+) -> bool:
+    """Consume only this exact pair's retained ground-model application.
+
+    The context's charge-pair builder accepts ground-model views only. A raw
+    nonground source can receive that view only after an explicit same-point
+    ground declaration is proved; archive validation reconstructs that scope.
+    Another pair, an unresolved graph, or a bare R-only source proves no role.
+    """
+    if state.phase != "gas":
+        return False
+    if state.state.kind == "ground":
+        return True
+    if (
+        correspondences is None
+        or prop.related_state is None
+        or state.state.scope not in {"level", "term"}
+    ):
+        return False
+    request = DataRequest(state.id, name, related_state=prop.related_state)
+    pair = correspondences.get(request.key, {})
+    return pair.get("request") == request.document() and pair.get("correspondence") in {
+        "ordinary",
+        "named",
+    }
+
+
+def _ground_charge_energy_incompatibility(
+    prop: Property, name: str, state: StateCandidate
+) -> str | None:
     if name == "ionization_energy_eV" and prop.value is not None and prop.value <= 0:
         return "value"
     if name == "electron_affinity_eV" and prop.value is None and explicit_electron_nonbinding(prop):
@@ -813,14 +1003,26 @@ def state_energy_incompatibility(prop: Property, name: str, state: StateCandidat
     return None if compatible else "definition"
 
 
-def related_energy_target_matches(prop: Property, name: str, state: StateCandidate) -> bool:
+def _proton_affinity_incompatibility(prop: Property, state: StateCandidate) -> str | None:
+    related = parse_state_id(prop.related_state) if prop.related_state is not None else None
+    if related is None or proton_conjugate(state, related) is not True:
+        return "relation"
+    return None if property_has_point_qualifier(prop) else "qualifier"
+
+
+def related_energy_target_matches(
+    prop: Property,
+    name: str,
+    state: StateCandidate,
+    correspondences: Mapping[str, Mapping] | None = None,
+) -> bool:
     if prop.related_state is None:
         return True
     related = parse_state_id(prop.related_state)
     if related is None:
         return False
     if name in {"ionization_energy_eV", "electron_affinity_eV"}:
-        named = charge_pair_requires_name(state, related, name)
+        named = charge_pair_name_requirement(state, related, name, correspondences)
         return named is False or (named is True and prop.definition == "adiabatic")
     return (
         related.composition == state.composition
@@ -828,7 +1030,7 @@ def related_energy_target_matches(prop: Property, name: str, state: StateCandida
         and related.phase == state.phase
         and endpoint_structure_matches(physical_state_key(state), physical_state_key(related))
         and related.state.kind == "ground"
-        and related.state.resolution == "resolved"
+        and related.state.scope in {"level", "term"}
     )
 
 
@@ -872,6 +1074,7 @@ def thermo_declarations(evidence: StateEvidence) -> list[tuple[StateRecord, Ther
         for record in evidence.records
         if record.status not in {"rejected", "conflicting"}
         and record.thermo is not None
+        and not calculation_originals_unavailable(record, record.thermo)
         and record.thermo.reviewed_for("thermochemical_model")
     ]
     policy = state_quantity_policy(evidence, "thermochemical_model")
@@ -891,7 +1094,7 @@ def thermo_offers(evidence: StateEvidence) -> list[tuple[StateRecord, Thermo]]:
     applicable = [
         (record, thermo)
         for record, thermo in declarations
-        if qualified_thermal_representation(record) is not None
+        if thermal_representation_offer(record) is not None
     ]
     declarations = applicable or declarations
     if policy.mode == "only":
@@ -991,12 +1194,44 @@ def screening_property_inputs(
     states: Mapping[str, StateCandidate],
 ) -> list[EnergyInput]:
     target = parse_state_id(state_id) if quantity == "mass_amu" else None
-    policy = state_quantity_policy(evidence, quantity) if apply_selection else None
-    qualified = usable_property_records(evidence, quantity)
-    groups = screening_offer_groups(state_id, quantity, qualified, states, related_aliases)
+    requested_source = evidence.target or state_id
+    groups = screening_offer_groups(
+        state_id,
+        quantity,
+        _compatible_property_records(evidence, quantity),
+        states,
+        related_aliases,
+        evidence.source_bindings,
+    )
     selected: list[tuple[tuple, StateRecord, Property]] = []
     for scope, group in groups.items():
-        if quantity == "electron_affinity_eV" and not bound_affinity_scope(evidence, group, policy):
+        scoped = replace(
+            evidence, records=tuple(record for record, _ in group), target=requested_source
+        )
+        related = (
+            scope[0]
+            if quantity in {"ionization_energy_eV", "electron_affinity_eV", "excitation_energy_eV"}
+            else scope[3]
+            if quantity in {"proton_affinity_eV", "gas_basicity_eV"}
+            else None
+        )
+        if related is not None and scoped.selection is not None:
+            scoped = replace(
+                scoped,
+                selection=scoped.selection.for_leaf(
+                    DataRequest(requested_source, quantity, related_state=related)
+                ),
+            )
+        qualification_policy = state_quantity_policy(scoped, quantity)
+        group = [
+            (record, prop)
+            for record, prop in group
+            if property_use_policy_allows(
+                record, quantity, allow_checked_calculation=checked_use(qualification_policy)
+            )
+        ]
+        policy = qualification_policy if apply_selection else None
+        if quantity == "electron_affinity_eV" and not bound_affinity_scope(scoped, group, policy):
             continue
         points = [
             (record, prop)
@@ -1008,7 +1243,7 @@ def screening_property_inputs(
         if not points:
             continue
         offered = (
-            requested_quantity_records(evidence.records, quantity, policy, points)
+            requested_quantity_records(scoped.records, quantity, policy, points)
             if policy
             else points
         )
@@ -1033,7 +1268,7 @@ def screening_property_inputs(
         EnergyInput(
             selectable_state_record_id(record),
             calculation_record_reference(record),
-            state_id,
+            requested_source,
             quantity,
             cast(float, screening_value(prop, quantity, target or record.candidate)),
             cast(float, prop.value),
@@ -1041,9 +1276,13 @@ def screening_property_inputs(
             prop.definition,
             prop.formation_reference,
             scope[0]
-            if quantity in {"ionization_energy_eV", "electron_affinity_eV"}
+            if quantity in {"ionization_energy_eV", "electron_affinity_eV", "excitation_energy_eV"}
             else molecular_reference_id(
-                record, state_id, prop.related_state, aliases=related_aliases
+                record,
+                state_id,
+                prop.related_state,
+                aliases=related_aliases,
+                source_bindings=evidence.source_bindings,
             ),
             prop.method,
             prop.provenance.provider,
@@ -1065,6 +1304,7 @@ def screening_offer_groups(
     declarations: list[tuple[StateRecord, Property]],
     states: Mapping[str, StateCandidate],
     aliases: Mapping[str, str] | None,
+    source_bindings: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
 ) -> dict[tuple, list[tuple[StateRecord, Property]]]:
     charge_step = quantity in {"ionization_energy_eV", "electron_affinity_eV"}
     partner = (
@@ -1074,9 +1314,17 @@ def screening_offer_groups(
         and any(prop.related_state is None for _, prop in declarations)
         else None
     )
+    if (
+        quantity == "excitation_energy_eV"
+        and state_id in states
+        and any(prop.related_state is None for _, prop in declarations)
+    ):
+        partner = ground_reference_state(states[state_id], states, states[state_id].charge)
     groups: dict[tuple, list[tuple[StateRecord, Property]]] = {}
     for record, prop in declarations:
-        related = molecular_reference_id(record, state_id, prop.related_state, aliases=aliases)
+        related = molecular_reference_id(
+            record, state_id, prop.related_state, aliases=aliases, source_bindings=source_bindings
+        )
         ref = prop.formation_reference
         key: tuple
         if charge_step:
@@ -1084,12 +1332,17 @@ def screening_offer_groups(
             # describe the same 0 K charge step when their endpoints agree.
             endpoint = related or (partner.id if partner is not None else None)
             key = (
-                physical_state_id(endpoint) if endpoint is not None else None,
+                state_reference_id(endpoint, aliases=aliases) if endpoint is not None else None,
                 energy_reference_key(quantity, prop, record.candidate.charge),
             )
         elif quantity == "excitation_energy_eV":
-            # A qualified level has one ground reference for measured and modeled offsets.
-            key = (energy_reference_key(quantity, prop, record.candidate.charge),)
+            # Equal numbers with different named endpoints are different relations.
+            # Preserve each relation for the event's closed endpoint calculation.
+            endpoint = related or (partner.id if partner is not None else None)
+            key = (
+                state_reference_id(endpoint, aliases=aliases) if endpoint is not None else None,
+                energy_reference_key(quantity, prop, record.candidate.charge),
+            )
         else:
             key = (
                 ref.temperature_K if ref else None,

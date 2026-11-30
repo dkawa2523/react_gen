@@ -1,6 +1,7 @@
 """Public evidence access cannot invalidate a catalog's physical-target indexes."""
 
 from dataclasses import replace
+from hashlib import sha256
 
 from reactgen.chemistry import candidate_state
 from reactgen.evidence import EvidenceCatalog
@@ -81,3 +82,29 @@ def test_fingerprint_covers_manual_values_and_is_independent_of_input_order() ->
     assert (
         EvidenceCatalog((first, second)).fingerprint == EvidenceCatalog((second, first)).fingerprint
     )
+
+
+def test_file_observations_do_not_replace_scientific_input_identity(tmp_path) -> None:
+    species = tmp_path / "species"
+    species.mkdir()
+    argon = species / "Ar.yaml"
+    content = b"id: Ar\ncomposition: {Ar: 1}\nphase: gas\n"
+    argon.write_bytes(content)
+    original = EvidenceCatalog.load_paths((tmp_path,))
+    assert [item.document() for item in original.input_files] == [
+        {"path": str(argon), "sha256": sha256(content).hexdigest()}
+    ]
+
+    (tmp_path / "unrelated.txt").write_text("work note", encoding="utf-8")
+    assert EvidenceCatalog.load_paths((tmp_path,)).input_files == original.input_files
+    edited = b"# storage comment\n" + content
+    argon.write_bytes(edited)
+    reformatted = EvidenceCatalog.load_paths((tmp_path,))
+    assert reformatted.fingerprint == original.fingerprint
+    assert reformatted.input_files[0].sha256 == sha256(edited).hexdigest()
+
+    moved = species / "renamed.yaml"
+    argon.rename(moved)
+    relocated = EvidenceCatalog.load_paths((tmp_path,))
+    assert relocated.fingerprint == original.fingerprint
+    assert relocated.input_files[0].path == moved

@@ -1,23 +1,18 @@
-schema_version: 1
-id: S_1S
-composition:
-  S: 1
 charge: 0
 classes:
 - neutral
 - atom
 - metastable
-state:
-  kind: excited
-  label: 1S
+composition:
+  S: 1
+id: S_1S
 metadata:
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed, which is what lets it accumulate.'
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +29,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -49,9 +44,9 @@ records:
         unit: eV
         value: 5.62294
       status: imported
+      tier: imported
       unit: eV
       value: 5.62294
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -61,9 +56,9 @@ records:
       source: registry:S_1S
       source_declaration: registry:S_1S
       status: literature_supported
+      tier: curated
       unit: eV
       value: 2.749964
-      evidence_tier: curated
     mass_amu:
       method: unknown
       provenance:
@@ -76,9 +71,9 @@ records:
         unit: amu
         value: 32.06
       status: imported
+      tier: imported
       unit: amu
       value: 32.06
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -97,10 +92,11 @@ records:
         unit: A3
         value: null
       status: imported
+      tier: imported
       unit: A3
-      evidence_tier: imported
   provenance:
     source_id: registry:S_1S
+  record_id: local-state:0a3c2b79e9b7babd6eb3
   review_scope:
   - excitation_energy_eV
   source:
@@ -109,11 +105,7 @@ records:
     excitation_energy_eV: 2.749964
     kind: excited
     label: 1S
-  species: S@1s
-  state:
-    kind: resolved
-    label: 1s
-    resolution: resolved
+  species: S@1S
   status: literature_supported
   thermo:
     high:
@@ -163,5 +155,15 @@ records:
     t_max: 368.3
     t_mid: 368.3
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:0a3c2b79e9b7babd6eb3
+    tier: imported
+  tier: curated
+  state:
+    kind: electronic
+    scope: level
+    label: 1S
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 1S
+  lifetime_class: unspecified

@@ -1,0 +1,162 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Portable model inputs from a reactgen workflow
+type: object
+required: [format, source_run, conditions, representation, supply_state_ids, states, reactions, independent_reaction_targets, quantities]
+properties:
+  format: {const: reactgen-delivery/1}
+  source_run:
+    type: object
+    required: [status, result_sha256, output_publication, completion, coverage, exclusion_reasons, generation, selection_pending, unavailable_requests]
+    properties:
+      status: {enum: [complete, incomplete]}
+      output_publication: {enum: [complete, incomplete]}
+      result_sha256: {$ref: '#/$defs/hash'}
+      completion:
+        type: object
+        required: [requirements, selection, delivery, generation]
+        additionalProperties: {type: boolean}
+      coverage:
+        type: object
+        additionalProperties: {type: integer, minimum: 0}
+      exclusion_reasons:
+        type: object
+        additionalProperties: {type: integer, minimum: 1}
+      generation:
+        type: object
+        required: [complete]
+        properties: {complete: {type: boolean}, stop_reason: {$ref: '#/$defs/text'}}
+      selection_pending: {type: array}
+      unavailable_requests:
+        type: array
+        items:
+          type: object
+          required: [request, status]
+          properties:
+            request: {$ref: '#/$defs/request'}
+            status: {type: string, not: {const: available}}
+  conditions: {type: object}
+  representation:
+    type: object
+    required: [requested, status, issues, alternative_reaction_ids]
+    properties:
+      requested: {enum: [null, group, resolved]}
+      status: {enum: [unchanged, compatible, unresolved]}
+      issues: {type: array}
+      alternative_reaction_ids: {$ref: '#/$defs/ids'}
+  supply_state_ids: {$ref: '#/$defs/ids'}
+  states:
+    type: array
+    items:
+      type: object
+      required: [id, composition, charge, state, phase, identity_scope, assessments]
+      properties:
+        id: {$ref: '#/$defs/text'}
+        composition: {type: object}
+        charge: {type: integer}
+        state: {type: object, required: [kind, scope, label]}
+        phase: {$ref: '#/$defs/text'}
+        identity_scope: {enum: [state, composition]}
+        members: {$ref: '#/$defs/ids'}
+        complete_membership_record: {type: string, pattern: '^record-ref:[0-9a-f]{64}$'}
+        membership_source: {type: object, required: [source, declared_terms, record_id]}
+        assessments: {$ref: '#/$defs/assessments'}
+      dependentRequired:
+        complete_membership_record: [membership_source, members]
+        membership_source: [complete_membership_record]
+  reactions: {$ref: '#/$defs/reactions'}
+  independent_reaction_targets: {$ref: '#/$defs/reactions'}
+  quantities:
+    type: object
+    propertyNames: {pattern: '^quantity_[0-9a-f]{16}$'}
+    additionalProperties:
+      type: object
+      required: [request, status, selection_policy, selected_record_refs, sources]
+      properties:
+        request: {$ref: '#/$defs/request'}
+        status: {const: available}
+        selection_policy: {type: object}
+        selected_record_refs: {$ref: '#/$defs/ids'}
+        sources:
+          type: object
+          additionalProperties:
+            type: object
+            required: [source, declared_terms]
+            properties: {source: {type: object}, declared_terms: {type: object}}
+        value: {type: number}
+        unit: {$ref: '#/$defs/text'}
+        identified_target: {$ref: '#/$defs/text'}
+        smiles: {$ref: '#/$defs/text'}
+        curve:
+          type: object
+          required: [id, form, unit, independent_variable, observable, channel_scope]
+          properties:
+            id: {$ref: '#/$defs/text'}
+            form: {enum: [constant, table]}
+            unit: {$ref: '#/$defs/text'}
+            independent_variable: {$ref: '#/$defs/text'}
+            observable: {$ref: '#/$defs/text'}
+            channel_scope: {$ref: '#/$defs/text'}
+            axis_unit: {$ref: '#/$defs/text'}
+            parameters: {type: object, properties: {value: {type: number, minimum: 0}}}
+            asset:
+              type: object
+              required: [path, sha256]
+              properties: {path: {$ref: '#/$defs/text'}, sha256: {$ref: '#/$defs/hash'}}
+          if: {properties: {form: {const: table}}}
+          then: {required: [asset, axis_unit]}
+          else:
+            required: [parameters]
+            properties: {parameters: {required: [value]}}
+        model:
+          type: object
+          required: [low, high, t_min, t_mid, t_max]
+          properties:
+            low: {$ref: '#/$defs/nasa7'}
+            high: {$ref: '#/$defs/nasa7'}
+            t_min: {type: number}
+            t_mid: {type: number}
+            t_max: {type: number}
+      allOf:
+        - if: {properties: {request: {properties: {quantity: {const: cross_section}}}}}
+          then: {required: [curve]}
+        - if: {properties: {request: {properties: {quantity: {const: thermochemical_model}}}}}
+          then: {required: [model]}
+        - if: {properties: {request: {properties: {quantity: {const: structure_identity}}}}}
+          then: {required: [smiles, identified_target]}
+        - if: {properties: {request: {properties: {quantity: {not: {enum: [cross_section, thermochemical_model, structure_identity]}}}}}}
+          then: {required: [value, unit]}
+$defs:
+  text: {type: string, minLength: 1}
+  hash: {type: string, pattern: '^[0-9a-f]{64}$'}
+  ids: {type: array, uniqueItems: true, items: {$ref: '#/$defs/text'}}
+  nasa7: {type: array, minItems: 7, maxItems: 7, items: {type: number}}
+  request:
+    type: object
+    required: [target, quantity]
+    properties: {target: {$ref: '#/$defs/text'}, quantity: {$ref: '#/$defs/text'}}
+  assessments:
+    type: object
+    additionalProperties:
+      type: object
+      required: [proposition, verdict, scope]
+      properties: {verdict: {enum: [pass, fail, unknown, not_applicable]}}
+  terms:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      required: [species, n]
+      properties: {species: {$ref: '#/$defs/text'}, n: {type: number, exclusiveMinimum: 0}}
+  reactions:
+    type: array
+    items:
+      type: object
+      required: [id, equation, reactants, products, family, process, assessments]
+      properties:
+        id: {$ref: '#/$defs/text'}
+        equation: {$ref: '#/$defs/text'}
+        family: {$ref: '#/$defs/text'}
+        process: {$ref: '#/$defs/text'}
+        reactants: {$ref: '#/$defs/terms'}
+        products: {$ref: '#/$defs/terms'}
+        assessments: {$ref: '#/$defs/assessments'}

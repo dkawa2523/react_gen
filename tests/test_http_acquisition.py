@@ -567,7 +567,11 @@ def test_source_nuclides_cannot_be_lost_through_an_otherwise_valid_graph(
 
 
 def test_download_conversion_and_adoption_retain_retry_responses(tmp_path, clock, monkeypatch):
-    body = b"1:CE:Ar+:O2:Ar:O2+:::1:1e-11:0:0:10:41000:M:A:fixture\n"
+    body = (
+        b"phase: gas\nspecies:\n- name: Ar\n  composition: {Ar: 1}\n"
+        b"  thermo: {model: NASA7, temperature-ranges: [200, 1000], "
+        b"data: [[2.5, 0, 0, 0, 0, 0, 0]]}\n"
+    )
     calls = []
 
     def get(request, **kwargs):
@@ -587,7 +591,7 @@ def test_download_conversion_and_adoption_retain_retry_responses(tmp_path, clock
                     {
                         "source_id": "rates",
                         "file": "https://example.invalid/rates.txt",
-                        "format": "umist",
+                        "format": "yaml",
                     }
                 ]
             }
@@ -595,7 +599,10 @@ def test_download_conversion_and_adoption_retain_retry_responses(tmp_path, clock
         encoding="utf-8",
     )
     out = tmp_path / "provider"
-    result = operation.run("umist", {"catalog": catalog, "source_id": "rates"}, out)
+    downloaded = operation.run(
+        "fetch", {"catalog": catalog, "source_id": "rates"}, tmp_path / "download"
+    )
+    result = operation.run("nasa", {"file": downloaded.artifacts["file"], "species": ["Ar"]}, out)
     document = yamlio.load(result.artifacts["snapshot"].read_bytes())
     attempts = document["acquisition"]["http_attempts"]
     assert [attempt["status"] for attempt in attempts] == [503, 200]
@@ -609,13 +616,8 @@ def test_download_conversion_and_adoption_retain_retry_responses(tmp_path, clock
     registry.mkdir()
     assert adopt.adopt(result.artifacts["snapshot"], registry).values > 0
     out.rename(tmp_path / "moved-provider")
-    dataset = next(
-        dataset
-        for group in Registry.load(registry).channels.values()
-        for channel in group
-        for dataset in channel.datasets
-    )
-    saved = dataset.source_declaration["snapshot_source"]["acquisition"]["http_attempts"]
+    record = EvidenceCatalog.load_paths((registry,)).state_records[0]
+    saved = record.source_declaration["snapshot_source"]["acquisition"]["http_attempts"]
     assert [attempt["status"] for attempt in saved] == [503, 200]
     for attempt in saved:
         reference = attempt["acquisition"]

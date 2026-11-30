@@ -6,20 +6,21 @@ import bz2
 import hashlib
 import json
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 import yaml
 
-from acquire import collisiondb, download, exomol, nasa, targets, webbook
+from acquire import download, exomol, nasa, targets, webbook
 from acquire.cli import main
 from reactgen.assessment import assess_state_thermochemistry
-from reactgen.case import Case, Conditions, Limits, RequestedReaction
-from reactgen.chemistry import parse_state_id
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
+from reactgen.chemistry import parse_state_id, state_id
+from reactgen.data_requests import baseline_quantity_index
 from reactgen.evidence import EvidenceCatalog, snapshot_state
 from reactgen.export import read, write
 from reactgen.pipeline import analyze
-from reactgen.records import normalized_dataset, normalized_property, state_record_id
+from reactgen.reaction_selection import selected_reactions
+from reactgen.records import state_record_id
 
 
 def page(formula: str = "CO2", cas: str = "124-38-9") -> str:
@@ -61,8 +62,12 @@ def test_webbook_retains_alternative_values_and_definitions():
     assert all(
         record["source_declaration"]["native_quantity_record_id"] is None for record in records
     )
-    assert normalized_property(records[0]).tier == "imported"
-    assert normalized_property(records[2], quantity="ionization_energy_eV").definition == "vertical"
+    formation = snapshot_state(records[0], {})
+    vertical = snapshot_state(records[2], {})
+    assert formation is not None
+    assert vertical is not None
+    assert formation.properties["enthalpy_formation_eV"].tier == "imported"
+    assert vertical.properties["ionization_energy_eV"].definition == "vertical"
 
 
 def test_webbook_identity_is_not_a_formula_match_only():
@@ -124,7 +129,9 @@ def test_saved_webbook_conversion_keeps_original_bytes(tmp_path):
         assert record["status"] == "imported"
 
 
-def test_webbook_retry_failure_preserves_previous_snapshot_and_originals(tmp_path, monkeypatch):
+def test_webbook_partial_acquisition_uses_a_new_output_and_preserves_prior_results(
+    tmp_path, monkeypatch
+):
     species = tmp_path / "species.yaml"
     species.write_text("- id: CO2\n  query: 124-38-9\n", encoding="utf-8")
     raw = tmp_path / "source.html"
@@ -144,141 +151,21 @@ def test_webbook_retry_failure_preserves_previous_snapshot_and_originals(tmp_pat
         ]
     )
     monkeypatch.setattr(download, "fetch", lambda *_args, **_kwargs: next(responses))
-    assert main(["webbook", str(species), "--out", str(out)]) == 1
+    partial = tmp_path / "partial-acquisition"
+    assert main(["webbook", str(species), "--out", str(partial)]) == 1
     after = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
-    # A failed attempt is now retained separately; the prior scientific
-    # snapshot and all originals it references remain unchanged.
-    for path, content in before.items():
-        if path.as_posix() != "attempts.yaml":
-            assert after[path] == content
-    assert "503" in (out / "attempts.yaml").read_text(encoding="utf-8")
-
-
-def collision_file(tmp_path: Path, **changed) -> Path:
-    metadata = {
-        "qid": "D123",
-        "reaction": "e- + H 1s -> H n=2 + e-",
-        "data_type": "cross section",
-        "method": "theory",
-        "columns": [{"name": "E", "units": "keV"}, {"name": "sigma", "units": "cm2"}],
-        "refs": {"B1": {"doi": "10.3390/atoms12030020"}},
-        "threshold": 10.2,
-        "unc_perc": 5,
-        "recommended": True,
-    } | changed
-    path = tmp_path / "dataset.txt"
-    path.write_text(
-        json.dumps(metadata) + "\n-----\n0.02 1e-16:1e-17\n0.03 2e-16:1e-17:3e-17\n",
-        encoding="utf-8",
-    )
-    return path
-
-
-def test_collisiondb_converts_units_and_keeps_point_uncertainties(tmp_path):
-    item = collisiondb.parse(collision_file(tmp_path))
-    for actual, expected in zip(item.rows, [(20.0, 1e-20), (30.0, 2e-20)], strict=True):
-        assert actual == pytest.approx(expected)
-    record = collisiondb.record(item, tmp_path / "out")
-    dataset = normalized_dataset(record, default_kind="cross_section", base=tmp_path / "out")
-    assert dataset.status == "imported"
-    assert dataset.channel_scope == "unknown"
-    assert dataset.independent_variable is None
-    assert dataset.observable is None
-    assert dataset.uncertainty.relative == 0.05
-    assert record["source_declaration"]["metadata"]["recommended"] is True
-    assert record["source_declaration"]["point_uncertainties"][1]["absolute_m2"] == pytest.approx(
-        [1e-21, 3e-21]
-    )
-
-
-def test_collisiondb_explicit_mapping_does_not_erase_stateful_source(tmp_path):
-    item = collisiondb.parse(collision_file(tmp_path, frame="target", channel="several channels"))
-    record = collisiondb.record(
-        item,
-        tmp_path / "out",
-        reaction="e + H -> e + H*",
-        process_type="excitation",
-        independent_variable="electron_energy",
-        observable="reaction",
-        channel_scope="total_process",
-    )
-    assert record["reaction"] == "e + H -> e + H*"
-    assert record["source_declaration"]["metadata"]["reaction"] == item.metadata["reaction"]
-    assert record["validity"]["unresolved_conditions"] == {
-        "energy_frame": "target",
-        "composite_channels": "several channels",
-    }
-
-
-@pytest.mark.parametrize(
-    "changed",
-    [
-        {"data_type": "differential cross section"},
-        {"data_type": "rate coefficient"},
-        {"columns": [{"name": "E", "units": "eV/u"}, {"name": "sigma", "units": "cm2"}]},
-    ],
-)
-def test_collisiondb_other_observables_are_not_relabelled(tmp_path, changed):
-    with pytest.raises(ValueError, match="CollisionDB"):
-        collisiondb.parse(collision_file(tmp_path, **changed))
-
-
-def test_collisiondb_malformed_and_missing_points_are_errors(tmp_path):
-    path = collision_file(tmp_path)
-    original = path.read_text(encoding="utf-8")
-    for replacement in ("*", "nan", "-1", "1e-20:abc"):
-        path.write_text(original.replace("2e-16:1e-17:3e-17", replacement), encoding="utf-8")
-        with pytest.raises(ValueError, match="CollisionDB"):
-            collisiondb.parse(path)
-
-
-def test_collisiondb_invalid_metadata_does_not_write_assets(tmp_path):
-    item = collisiondb.parse(collision_file(tmp_path, threshold="10 eV"))
-    out = tmp_path / "out"
-    with pytest.raises(ValueError, match="threshold"):
-        collisiondb.record(item, out)
-    assert not out.exists()
-
-
-def test_heavy_particle_collision_requires_source_energy_frame(tmp_path):
-    path = collision_file(tmp_path, reaction="He+ + H 1s -> He + H+")
-    with pytest.raises(ValueError, match="requires its source energy frame"):
-        collisiondb.parse(path)
-    item = collisiondb.parse(
-        collision_file(tmp_path, reaction="He+ + H 1s -> He + H+", frame="com")
-    )
-    record = collisiondb.record(item, tmp_path / "out", independent_variable="ion_energy")
-    assert record["validity"]["unresolved_conditions"] == {"energy_frame": "com"}
-
-
-def test_collisiondb_fit_scope_and_origin_are_not_measurement_uncertainty(tmp_path):
-    item = collisiondb.parse(
-        collision_file(
-            tmp_path,
-            columns=[{"name": "E", "units": "eV"}, {"name": "sigma", "units": "cm2"}],
-            data_from_fit=True,
-            method="experimental",
-            fit={"Elo": 0.021, "fit_unc_perc": 1.3},
-            threshold="0.02",
-        )
-    )
-    record = collisiondb.record(item, tmp_path / "out")
-    assert record["method"] == "calculated"
-    assert record["validity"]["minimum"] == 0.021
-    assert record["energy_properties"]["threshold_eV"] == {
-        "value": 0.02,
-        "unit": "eV",
-        "status": "imported",
-    }
-    assert record["uncertainty"] == {"relative": 0.05}
-    assert record["source_declaration"]["metadata"]["fit"]["fit_unc_perc"] == 1.3
+    assert after == before
+    document = yaml.safe_load((partial / "snapshot.yaml").read_bytes())
+    assert document["records"]
+    assert "503" in (partial / "attempts.yaml").read_text(encoding="utf-8")
 
 
 def test_nasa_compilation_pressure_is_distinct_from_software_default():
     key = ((("Ar", 1),), 0)
     row = {
         "name": "Ar",
-        "origin": "nasa_gas.yaml",
+        "source_reference_pressure_Pa": 100000,
+        "source_phase": "gas",
         "composition": {"Ar": 1},
         "thermo": {
             "model": "NASA7",
@@ -290,10 +177,10 @@ def test_nasa_compilation_pressure_is_distinct_from_software_default():
     result = nasa._one(item, {key: [row]})
     assert result.standard_pressure_Pa == 100000
     assert result.source_declaration["declared_reference_pressure"] is None
-    assert result.source_declaration["cantera_omitted_reference_pressure_default_Pa"] == 101325
+    assert result.source_declaration["compilation_reference_pressure"] == 100000
     explicit = row | {"thermo": row["thermo"] | {"reference-pressure": "1 atm"}}
     assert nasa._one(item, {key: [explicit]}).standard_pressure_Pa == 101325
-    other = row | {"origin": "another.yaml"}
+    other = row | {"source_reference_pressure_Pa": None}
     assert nasa._one(item, {key: [other]}).standard_pressure_Pa is None
 
 
@@ -301,6 +188,7 @@ def test_nasa_canonical_structure_and_source_selector_identify_the_same_target()
     key = ((("C", 1), ("H", 4)), 0)
     row = {
         "name": "CH4",
+        "source_phase": "gas",
         "thermo": {
             "model": "NASA7",
             "temperature-ranges": [200, 1000],
@@ -312,7 +200,7 @@ def test_nasa_canonical_structure_and_source_selector_identify_the_same_target()
     record = nasa.records([result], "source")[0]
     assert record["structure"] == "CH4"
     assert snapshot_state(record, {}).candidate.structure == "CH4"
-    wrong = nasa._one({"id": "CH4@ground;structure=another", "source_species": "CH4"}, {key: [row]})
+    wrong = nasa._one({"id": "CH4@ground;structure=another", "query": "CH4"}, {key: [row]})
     assert not wrong.known
     assert "source structure" in wrong.error
 
@@ -321,6 +209,7 @@ def test_unique_nasa_entry_keeps_its_source_structure_for_formula_only_requests(
     key = ((("C", 1), ("H", 2), ("O", 1)), 0)
     row = {
         "name": "formaldehyde",
+        "source_phase": "gas",
         "thermo": {
             "model": "NASA7",
             "temperature-ranges": [200, 1000],
@@ -399,7 +288,16 @@ def test_exomol_selected_level_requires_review_and_keeps_exact_ground(diatomic_f
     payload = yaml.safe_load(snapshot.read_text(encoding="utf-8"))
     (row,) = payload["records"]
     declaration = row["source_declaration"]
-    assert row["related_state"] == ground
+    reference = parse_state_id(row["related_state"])
+    original = parse_state_id(ground)
+    assert reference.state.kind == "ground"
+    assert reference.state.label == "v=0, J=0"
+    assert reference.key[:2] == original.key[:2]
+    assert reference.phase == original.phase
+    assert reference.structure == original.structure
+    assert declaration["ground"]["state"] == reference.id
+    assert declaration["ground"]["requested_state"] == ground
+    assert declaration["ground"]["quantum_assignment"] == {"v": 0, "J": "0"}
     assert row["status"] == "imported"
     assert declaration["states_file"]["declared_rows"] == 4
     assert declaration["states_file"]["parsed_rows"] == 3
@@ -409,7 +307,7 @@ def test_exomol_selected_level_requires_review_and_keeps_exact_ground(diatomic_f
         ("H2",),
         Conditions(collision_energy_eV=0.03, collision_energy_frame="com"),
         limits=Limits(max_depth=1, max_atoms=2),
-        supplies=("e",),
+        supplies=("e", reference.id),
         structures={"H2": "[1H][1H]"},
     )
     catalog = EvidenceCatalog.load_paths((snapshot,))
@@ -417,18 +315,24 @@ def test_exomol_selected_level_requires_review_and_keeps_exact_ground(diatomic_f
     reaction = next(
         r
         for r in analysis.candidates.reactions.values()
-        if r.process == "excitation" and any(term.species == row["species"] for term in r.products)
+        if r.process == "excitation"
+        and any(term.species == reference.id for term in r.reactants)
+        and any(term.species == row["species"] for term in r.products)
     )
     assert analysis.evaluation.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
-    row.update(status="reviewed", evidence_tier="reviewed", review_scope=["excitation_energy_eV"])
+    row.update(status="reviewed", tier="reviewed", review_scope=["excitation_energy_eV"])
     snapshot.write_text(yaml.safe_dump(payload), encoding="utf-8")
     result = tmp_path / "result"
     write(result, analyze(case, EvidenceCatalog.load_paths((snapshot,))))
-    saved = next(r for r in read(result, verify_views=True)["reactions"] if r["id"] == reaction.id)
+    document = read(result, verify_views=True)
+    saved = next(r for r in document["reactions"] if r["id"] == reaction.id)
     assert saved["assessments"]["energy"]["verdict"] == "pass"
-    assert saved["thermochemical_calculations"]["state_energy_difference_eV"][
-        "value"
-    ] == pytest.approx(0.01239842)
+    quantities = baseline_quantity_index(
+        document["quantity_results"], document["input"]["conditions"]
+    )
+    assert quantities[reaction.id]["state_energy_difference_eV"]["value"] == pytest.approx(
+        0.01239842
+    )
 
 
 def test_exomol_refuses_wrong_isotope_or_reference(diatomic_files):
@@ -437,6 +341,28 @@ def test_exomol_refuses_wrong_isotope_or_reference(diatomic_files):
         exomol.records(definition, states, "H2@ground;structure=smiles:[2H][2H]", 1, [2])
     with pytest.raises(ValueError, match="specified ground row"):
         exomol.records(definition, states, ground, 3, [2])
+
+
+def test_exomol_checks_an_explicit_ground_assignment_without_overwriting_it(diatomic_files):
+    definition, states, ground = diatomic_files
+    _, bare_records = exomol.records(definition, states, ground, 1, [2])
+    reference = bare_records[0]["related_state"]
+    _, explicit_records = exomol.records(definition, states, reference, 1, [2])
+    assert explicit_records[0]["related_state"] == reference
+    assert explicit_records[0]["source_declaration"]["ground"]["requested_state"] == reference
+    original = parse_state_id(ground)
+    for label in ("v=1, J=0", "v=0, J=1", "unidentified reference"):
+        conflicting = state_id(
+            original.composition,
+            original.charge,
+            "ground",
+            label,
+            scope="level",
+            phase=original.phase,
+            structure=original.structure,
+        )
+        with pytest.raises(ValueError, match="ground quantum assignment"):
+            exomol.records(definition, states, conflicting, 1, [2])
 
 
 def test_exomol_open_shell_uses_full_electronic_assignment_and_reference(tmp_path):
@@ -516,6 +442,10 @@ def test_exomol_open_shell_uses_full_electronic_assignment_and_reference(tmp_pat
     assert high["uncertainty"] == {"absolute": 0.2, "unit": "cm^-1"}
     declared = high["source_declaration"]
     assert declared["ground"]["quantum_assignment"]["J"] == "1/2"
+    assert declared["ground"]["state"] == high["related_state"]
+    assert declared["ground"]["requested_state"] == ground
+    assert parse_state_id(high["related_state"]).state.kind == "ground"
+    assert "J=1/2" in parse_state_id(high["related_state"]).state.label
     assert declared["quantum_assignment"]["hunda:Omega"] == "1/2"
     assert "A(2Sigma+)" in parse_state_id(high["species"]).state.label
     assert high["candidate_scope"] == "reference_only"
@@ -526,6 +456,7 @@ def test_exomol_open_shell_uses_full_electronic_assignment_and_reference(tmp_pat
         Conditions(collision_energy_eV=5, collision_energy_frame="com"),
         limits=Limits(max_depth=1, max_atoms=2),
         supplies=("e",),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
         structures={"NO": "[14N]=[16O]"},
     )
     catalog = EvidenceCatalog.load_paths((source,))
@@ -536,20 +467,216 @@ def test_exomol_open_shell_uses_full_electronic_assignment_and_reference(tmp_pat
     case = replace(case, reactions=(request,))
     target = request.candidate.id
     pending = analyze(case, catalog).evaluation.reaction_assessments[target]
-    high.update(status="reviewed", evidence_tier="reviewed")
+    high.update(status="reviewed", tier="reviewed")
     source.write_text(yaml.safe_dump(payload), encoding="utf-8")
     result = tmp_path / "result"
     write(result, analyze(case, EvidenceCatalog.load_paths((source,))))
-    saved = next(
-        item for item in read(result, verify_views=True)["reactions"] if item["id"] == target
-    )
+    document = read(result, verify_views=True)
+    saved = next(item for item in document["reactions"] if item["id"] == target)
     assert pending["energy"].verdict == "unknown"
     assert saved["assessments"]["energy"]["verdict"] == "pass"
     assert saved["assessments"]["reaction_evidence"]["verdict"] == "unknown"
-    assert saved["thermochemical_calculations"]["state_energy_difference_eV"][
-        "value"
-    ] == pytest.approx(4.959368)
+    quantities = baseline_quantity_index(
+        document["quantity_results"], document["input"]["conditions"]
+    )
+    assert quantities[target]["state_energy_difference_eV"]["value"] == pytest.approx(4.959368)
 
     states.write_text(raw.rsplit("\n", 2)[0] + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="row count"):
         exomol.records(definition, states, ground, 1, [2])
+
+
+@pytest.fixture
+def diatomic_electronic_spectrum(tmp_path):
+    """A DOS table can contain pure rotation/vibration within its X electronic term."""
+    pytest.importorskip("rdkit.Chem")
+    definition = tmp_path / "12C-16O__demo.def.json"
+    states = tmp_path / "12C-16O__demo.states"
+    columns = (
+        "ID",
+        "E",
+        "gtot",
+        "J",
+        "+/-",
+        "e/f",
+        "ElecState",
+        "v",
+        "hunda:Lambda",
+        "hunda:Sigma",
+        "hunda:Omega",
+    )
+    definition.write_text(
+        json.dumps(
+            {
+                "isotopologue": {
+                    "iso_formula": "(12C)(16O)",
+                    "iso_slug": "12C-16O",
+                    "inchi": "InChI=1S/CO/c1-2",
+                },
+                "dataset": {
+                    "name": "demo",
+                    "version": 20250101,
+                    "states": {
+                        "number_of_states": 6,
+                        "quantum_case_label": "dos",
+                        "hyperfine_resolved_dataset": False,
+                        "states_file_fields": [{"name": name} for name in columns],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Illustrative energy points; the regression concerns the physical quantum
+    # axes and signed differences, not the accuracy of a measured CO spectrum.
+    states.write_text(
+        "1 0.0 1 0 + e X(1Sigma+) 0 0 0 0\n"
+        "2 2143.0 1 0 + e X(1Sigma+) 1 0 0 0\n"
+        "3 3.8 3 1 - e X(1Sigma+) 0 0 0 0\n"
+        "4 2146.8 3 1 - e X(1Sigma+) 1 0 0 0\n"
+        "5 4280.0 3 1 - e X(1Sigma+) 2 0 0 0\n"
+        "6 65000.0 3 1 - e A(1Pi) 0 1 0 1\n",
+        encoding="utf-8",
+    )
+    ground = "CO@ground;structure=smiles:[12C-]#[16O+]"
+    out = tmp_path / "spectrum"
+    assert (
+        main(
+            [
+                "exomol",
+                str(definition),
+                str(states),
+                "--ground",
+                ground,
+                "--ground-row",
+                "1",
+                "--rows",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    snapshot = out / "snapshot.yaml"
+    payload = yaml.safe_load(snapshot.read_bytes())
+    rows = {row["source_declaration"]["row_id"]: row for row in payload["records"]}
+    for row in rows.values():
+        row.update(status="reviewed", tier="reviewed")
+    snapshot.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    return rows, rows[2]["related_state"], EvidenceCatalog.load_paths((snapshot,))
+
+
+@pytest.mark.parametrize(
+    ("upper", "lower", "process", "verdict", "gap_cm"),
+    [
+        (2, 1, "v_t_relaxation", "pass", -2143.0),
+        (5, 4, "v_t_relaxation", "pass", 2146.8 - 4280.0),
+        (4, 2, "r_t_relaxation", "pass", 2143.0 - 2146.8),
+        (4, 1, "v_t_relaxation", "unknown", -2146.8),
+        (4, 1, "r_t_relaxation", "unknown", -2146.8),
+        (2, 3, "v_t_relaxation", "unknown", 3.8 - 2143.0),
+        (6, 1, "v_t_relaxation", "fail", -65000.0),
+        (6, 1, "r_t_relaxation", "fail", -65000.0),
+    ],
+)
+def test_exomol_relaxation_uses_transition_axes_through_saved_selection(
+    diatomic_electronic_spectrum, tmp_path, upper, lower, process, verdict, gap_cm
+):
+    rows, ground, catalog = diatomic_electronic_spectrum
+    initial = rows[upper]["species"]
+    final = ground if lower == 1 else rows[lower]["species"]
+    request = RequestedReaction(f"{initial} + Ar -> {final} + Ar", process)
+    case = Case(
+        "resolved diatomic relaxation",
+        ("CO", "Ar"),
+        Conditions(collision_energy_eV=0, collision_energy_frame="com"),
+        supplies=(initial,),
+        structures={"CO": "[12C-]#[16O+]"},
+        reactions=(request,),
+        screening=Screening(
+            families=("neutral",), processes=(process,), layers=("state", "energy")
+        ),
+        limits=Limits(max_depth=1, max_atoms=2),
+    )
+    analysis = analyze(case, catalog)
+    target = request.candidate.id
+    claims = analysis.evaluation.reaction_assessments[target]
+    assert claims["conservation"].verdict == "pass"
+    assert claims["consistency"].verdict == verdict
+    output = tmp_path / "result"
+    write(output, analysis)
+    saved = read(output, verify_views=True)
+    values = baseline_quantity_index(saved["quantity_results"], saved["input"]["conditions"])
+    assert values[target]["state_energy_difference_eV"]["value"] == pytest.approx(
+        gap_cm * 1.2398419843320026e-4, abs=1e-14
+    )
+    selected = selected_reactions(
+        saved,
+        process=process,
+        verdicts={"equation_consistency": "pass"},
+        available=("state_energy_difference_eV",),
+    )
+    assert (target in {reaction["id"] for reaction in selected}) == (verdict == "pass")
+    if verdict == "unknown":
+        assert any(
+            need.quantity == "relaxation_axis_correspondence"
+            for need in claims["consistency"].requirements
+        )
+
+
+def test_exomol_true_electronic_excitation_keeps_its_term_and_energy(
+    diatomic_electronic_spectrum,
+):
+    rows, ground, catalog = diatomic_electronic_spectrum
+    excited = rows[6]["species"]
+    assert parse_state_id(excited).state.kind == "rovibronic"
+    request = RequestedReaction(f"e + {ground} -> e + {excited}", "excitation")
+    case = Case(
+        "electronic excitation",
+        ("CO",),
+        supplies=("e",),
+        structures={"CO": "[12C-]#[16O+]"},
+        reactions=(request,),
+        screening=Screening(
+            families=("electron",), processes=("excitation",), layers=("state", "energy")
+        ),
+        conditions=Conditions(collision_energy_eV=10, collision_energy_frame="com"),
+        limits=Limits(max_depth=1, max_atoms=2),
+    )
+    analysis = analyze(case, catalog)
+    claims = analysis.evaluation.reaction_assessments[request.candidate.id]
+    assert claims["consistency"].verdict == "pass"
+    assert claims["energy"].verdict == "pass"
+
+
+@pytest.mark.parametrize("process", ["v_t_relaxation", "r_t_relaxation"])
+def test_exomol_known_reference_does_not_fill_a_different_bare_ground_endpoint(
+    diatomic_electronic_spectrum, tmp_path, process
+):
+    rows, reference, catalog = diatomic_electronic_spectrum
+    initial = rows[2]["species"]
+    bare = rows[2]["source_declaration"]["ground"]["requested_state"]
+    assert bare != reference
+    request = RequestedReaction(f"{initial} + Ar -> {bare} + Ar", process)
+    case = Case(
+        "unspecified ground quantum numbers",
+        ("CO", "Ar"),
+        supplies=(initial,),
+        reactions=(request,),
+        screening=Screening(families=("neutral",), processes=(process,), layers=()),
+        limits=Limits(max_depth=1, max_atoms=2),
+    )
+    output = tmp_path / "result"
+    write(output, analyze(case, catalog))
+    saved = read(output, verify_views=True)
+    reaction = next(row for row in saved["reactions"] if row["id"] == request.candidate.id)
+    claim = reaction["assessments"]["consistency"]
+    assert claim["verdict"] == "unknown"
+    assert any(
+        item["quantity"] == "relaxation_axis_correspondence" for item in claim["requirements"]
+    )

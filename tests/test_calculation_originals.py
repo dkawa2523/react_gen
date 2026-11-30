@@ -27,7 +27,7 @@ def test_calculation_original_survives_ingest_and_adoption(tmp_path):
     snapshot.write_text(
         yamlio.dump(
             {
-                "snapshot_version": 1,
+                "snapshot_version": 3,
                 "kind": "calculated",
                 "candidate_scope": "reference_only",
                 "records": [
@@ -47,16 +47,16 @@ def test_calculation_original_survives_ingest_and_adoption(tmp_path):
     incoming = EvidenceCatalog.load_paths((snapshot,)).state_records[0]
     case = Case("originals", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
     bundle = tmp_path / "initial"
-    export.write(bundle, analyze(case, EvidenceCatalog.load(registry)))
+    export.write(bundle, analyze(case, EvidenceCatalog.load_paths((registry,))))
     overlay = tmp_path / "staging" / "overlay.yaml"
-    assert ingest.ingest(snapshot, bundle, overlay).accepted == 1
+    assert ingest.ingest(snapshot, bundle, overlay.parent).accepted == 1
     work.rename(tmp_path / "moved")
     staged = EvidenceCatalog.load_paths((overlay,)).state_records[0]
     assert calculation_record_reference(staged) == calculation_record_reference(incoming)
     staged_asset = Path(staged.calculation_assets[0].path)
     assert staged_asset.read_bytes() == raw
     assert adopt.adopt(overlay, registry).values == 1
-    catalog = EvidenceCatalog.load(registry)
+    catalog = EvidenceCatalog.load_paths((registry,))
     loaded = next(record for record in catalog.state_records if record.calculation_assets)
     assert calculation_record_reference(loaded) == calculation_record_reference(staged)
     adopted_asset = Path(loaded.calculation_assets[0].path)
@@ -64,7 +64,8 @@ def test_calculation_original_survives_ingest_and_adoption(tmp_path):
     before = export.write(tmp_path / "analyzed", analyze(case, catalog))
     adopted_asset.unlink()
     assert export.read(tmp_path / "analyzed", verify_views=True) == before
-    changed = EvidenceCatalog.load(registry)
+    changed = EvidenceCatalog.load_paths((registry,))
+    assert changed.fingerprint != catalog.fingerprint
     damaged = next(record for record in changed.state_records if record.calculation_assets)
     assert damaged.calculation_asset_error is not None
     assert "cannot be read" in damaged.calculation_asset_error

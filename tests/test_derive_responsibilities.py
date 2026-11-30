@@ -2,16 +2,16 @@
 
 from contextlib import contextmanager
 from dataclasses import asdict, replace
-from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen import cli, derive, export, yamlio
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
-from reactgen.evidence import EvidenceCatalog, registry_state_candidate
-from reactgen.generate import candidates
+from reactgen.data_requests import DataRequest
+from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 from reactgen.presentation import registered_records
 from reactgen.records import (
@@ -24,7 +24,7 @@ from reactgen.records import (
     Uncertainty,
     normalized_property,
 )
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_state_candidate
 from reactgen.units import energy_eV
 
 
@@ -110,7 +110,7 @@ def child(prop, **kwargs):
         {"Ar": 1},
         0,
         frozenset(),
-        state=RegistryState(kind="electronic", resolution="resolved", label="4s"),
+        state=RegistryState(kind="electronic", scope="level", label="4s"),
         phase="gas",
         **kwargs,
     )
@@ -256,7 +256,7 @@ def test_resolved_offset_preserves_full_inputs_without_inventing_uncertainty(
     path = tmp_path / "derived.yaml"
     path.write_text(yamlio.dump(derive.overlay(registry)), encoding="utf-8")
     restored_records = (
-        EvidenceCatalog.load(None, path).state(registry_state_candidate(excited)).records
+        EvidenceCatalog.load_paths((path,)).state(registry_state_candidate(excited)).records
     )
     restored = next(
         record for record in restored_records if "enthalpy_formation_eV" in record.properties
@@ -350,6 +350,7 @@ def test_saved_derived_level_offset_does_not_change_endpoint_admission(tmp_path)
         ("independent", (carried, counterexample), "unknown"),
     ):
         result = analyze(case, EvidenceCatalog.load_paths((root, baseline, *extras)))
+        result.query(DataRequest(target, "state_energy_difference_eV"))
         path = tmp_path / name
         export.write(path, result)
         saved = export.read(path, verify_views=True)
@@ -358,7 +359,7 @@ def test_saved_derived_level_offset_does_not_change_endpoint_admission(tmp_path)
         assert (target in saved["pathways"]["conditioned"]["reaction_layers"]) == (
             verdict == "unknown"
         )
-        calculations = reaction["thermochemical_calculations"]
+        calculations = saved_quantities(saved, reaction["id"])
         delta = calculations["state_energy_difference_eV"]
         if verdict == "fail":
             assert delta["value"] == expected
@@ -378,7 +379,9 @@ def test_saved_derived_level_offset_does_not_change_endpoint_admission(tmp_path)
             ]
             signed = [term for term in offer["inputs"] if "coefficient" in term]
             assert sum(term["coefficient"] * term["value_eV"] for term in signed) == offer["value"]
-            sources = registered_records(saved, target, "delta_e_eV", detail=True)["records"]
+            sources = registered_records(saved, target, "state_energy_difference_eV", detail=True)[
+                "records"
+            ]
             assert any(
                 source.get("properties", {}).get(formation, {}).get("value") == rounded.value
                 and any(
@@ -461,7 +464,7 @@ def test_mass_arithmetic_has_no_source_selection_or_excitation_dependency():
 
 
 @pytest.mark.parametrize("failure", ["write", "replace"])
-def test_derive_same_file_retains_original_on_publish_failure(tmp_path, monkeypatch, failure):
+def test_derive_retains_previous_output_on_publish_failure(tmp_path, monkeypatch, failure):
     out = tmp_path / "overlay.yaml"
     before = b"properties: {}\n# existing source declarations\n"
     out.write_bytes(before)
@@ -489,78 +492,6 @@ def test_derive_same_file_retains_original_on_publish_failure(tmp_path, monkeypa
 
         monkeypatch.setattr(cli.os, "replace", interrupted)
     registry = Path(__file__).parent / "fixtures" / "mini"
-    assert (
-        cli.main(["derive", "--registry", str(registry), "--overlay", str(out), "--out", str(out)])
-        == 2
-    )
+    assert cli.main(["derive", "--registry", str(registry), "--out", str(out)]) == 2
     assert out.read_bytes() == before
     assert list(tmp_path.iterdir()) == [out]
-
-
-@pytest.mark.parametrize("asset_state", ["valid", "declared_mismatch", "changed", "missing"])
-def test_derive_to_another_directory_preserves_asset_identity_and_qualification(
-    tmp_path, asset_state
-):
-    source_base, output_base = tmp_path / "source", tmp_path / "output"
-    (source_base / "assets").mkdir(parents=True)
-    (output_base / "assets").mkdir(parents=True)
-    table = b"temperature_K,k_m3_s\n300,1e-15\n1000,1e-15\n"
-    asset = source_base / "assets" / "rate.csv"
-    if asset_state != "missing":
-        asset.write_bytes(table)
-    # A file with the old relative name at the destination must not be adopted.
-    (output_base / "assets" / "rate.csv").write_bytes(b"unrelated output-side bytes")
-    declared_asset = {"path": "assets/rate.csv"}
-    if asset_state in {"declared_mismatch", "changed"}:
-        declared_asset.update(
-            sha256="0" * 64 if asset_state == "changed" else sha256(table).hexdigest(),
-            declared_sha256="f" * 64 if asset_state == "declared_mismatch" else None,
-        )
-    reaction = next(
-        item
-        for item in candidates(("Ar",)).reactions.values()
-        if item.family == "electron" and item.process == "elastic"
-    )
-    record = {
-        "id": "preserved-rate",
-        "kind": "rate_coefficient",
-        "form": "table",
-        "status": "reviewed",
-        "unit": "m3/s",
-        "observable": "reaction_rate",
-        "independent_variable": "gas_temperature",
-        "parameter_units": {"x": "K"},
-        "asset": declared_asset,
-        "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 1000, "unit": "K"},
-    }
-    source_path, output_path = source_base / "overlay.yaml", output_base / "overlay.yaml"
-    source_path.write_text(yamlio.dump({"datasets": {reaction.id: [record]}}), encoding="utf-8")
-    before = EvidenceCatalog.load(None, overlay=source_path).overlay_datasets[reaction.id][0]
-    registry = Path(__file__).parent / "fixtures" / "mini"
-    assert (
-        cli.main(
-            [
-                "derive",
-                "--registry",
-                str(registry),
-                "--overlay",
-                str(source_path),
-                "--out",
-                str(output_path),
-            ]
-        )
-        == 0
-    )
-    after = EvidenceCatalog.load(None, overlay=output_path).overlay_datasets[reaction.id][0]
-    assert before.asset is not None
-    assert after.asset is not None
-    assert after.id == before.id
-    assert after.asset.sha256 == before.asset.sha256
-    assert after.asset.declared_sha256 == before.asset.declared_sha256
-    assert after.asset.integrity_ok == before.asset.integrity_ok
-    assert after.asset.integrity_ok == (asset_state == "valid")
-    assert (output_base / after.asset.reference).resolve() == asset.resolve()
-    assert after.source_declaration == before.source_declaration
-    assert source_path.read_text(encoding="utf-8") == yamlio.dump(
-        {"datasets": {reaction.id: [record]}}
-    )

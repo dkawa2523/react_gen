@@ -1,76 +1,232 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: O_1D
 channels:
-- id: e_O_1D_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: O_1D
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-- id: e_O_1D_ionization
-  type: ionization
+  id: e_O_1D_elastic
   products:
-  - species: e
-    n: 2
-  - species: O+
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: O_1D
   status: literature_supported
-  notes:
-  - Stepwise ionization from 1D; omitting it understates the electron source.
-  energy_properties:
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_O_1D_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O_1D
+    status: literature_supported
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O_1D
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 11.6511
       status: literature_supported
+      tier: curated
       unit: eV
       value: 11.6511
-      evidence_tier: curated
-- id: e_O_1D_superelastic
-  type: deexcitation
+  id: e_O_1D_ionization
+  notes:
+  - Stepwise ionization from 1D; omitting it understates the electron source.
   products:
-  - species: e
-    n: 1
-  - species: O
-    n: 1
+  - n: 2
+    species: e
+  - n: 1
+    species: O+
   status: literature_supported
-  energy_properties:
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 11.6511
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 11.6511
+    id: e_O_1D_ionization
+    notes:
+    - Stepwise ionization from 1D; omitting it understates the electron source.
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: O+
+    status: literature_supported
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O_1D
+    n: 1.0
+- energy_properties:
     delta_e_eV:
       method: unknown
       provenance: {}
       review_scope:
       - delta_e_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        status: literature_supported
+        unit: eV
+        value: -1.967
       status: literature_supported
+      tier: curated
       unit: eV
       value: -1.967
-      evidence_tier: curated
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-metadata:
+  id: e_O_1D_superelastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: O
   status: literature_supported
+  type: deexcitation
+  source_declaration:
+    energy_properties:
+      delta_e_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - delta_e_eV
+          status: literature_supported
+          unit: eV
+          value: -1.967
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: -1.967
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_O_1D_superelastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O
+    status: literature_supported
+    type: deexcitation
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O_1D
+    n: 1.0
+metadata:
   notes:
   - Electron chemistry of 1D. Thresholds are exact arithmetic on registered O values;
     every numerical curve remains an acquisition gap.
+pair:
+  family: electron
+  projectile: e
+  target: O_1D

@@ -1,39 +1,36 @@
-schema_version: 1
-id: NF2-
-phase: gas
-composition:
-  N: 1
-  F: 2
 charge: -1
 classes:
 - ion
 - anion
 - molecule
-state:
-  kind: ground
+composition:
+  F: 2
+  N: 1
+id: NF2-
+phase: gas
 records:
-- evidence_tier: imported
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
   properties: {}
   provenance:
     source_id: registry:NF2-
+  record_id: local-state:2346d4fd3fb984538264
   review_scope: []
   source:
     source_id: registry:NF2-
   source_declaration:
     kind: ground
   species: NF2-@ground
+  status: draft
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: draft
-  record_id: local-state:2346d4fd3fb984538264
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -78,9 +75,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1666
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: -70.9
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory.
@@ -140,8 +137,15 @@ records:
     status: imported
     tier: imported
   species: NF2-@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

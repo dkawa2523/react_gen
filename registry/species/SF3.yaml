@@ -1,23 +1,19 @@
-schema_version: 1
-phase: gas
-id: SF3
-composition:
-  S: 1
-  F: 3
 charge: 0
 classes:
 - neutral
 - radical
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  F: 3
+  S: 1
+id: SF3
 metadata:
   notes:
   - Registered only for the measured direct neutral SF6 dissociation branch.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -41,9 +37,9 @@ records:
         unit: eV
         value: 3.07
       status: imported
+      tier: reviewed
       unit: eV
       value: 3.07
-      evidence_tier: reviewed
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -53,9 +49,9 @@ records:
       source: registry:SF3
       source_declaration: registry:SF3
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -70,9 +66,9 @@ records:
         unit: eV
         value: 8.18
       status: imported
+      tier: curated
       unit: eV
       value: 8.18
-      evidence_tier: curated
     mass_amu:
       method: unknown
       provenance:
@@ -85,11 +81,12 @@ records:
         unit: amu
         value: 89.061
       status: imported
+      tier: imported
       unit: amu
       value: 89.061
-      evidence_tier: imported
   provenance:
     source_id: registry:SF3
+  record_id: local-state:8a4ada17965677c61beb
   review_scope:
   - excitation_energy_eV
   source:
@@ -99,10 +96,6 @@ records:
     kind: ground
     label: X
   species: SF3@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -211,5 +204,15 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: reviewed
-  record_id: local-state:8a4ada17965677c61beb
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

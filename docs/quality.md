@@ -1,48 +1,54 @@
 # 品質確認
 
-依存関係と対応Pythonは `pyproject.toml`、実行内容は `tools/quality.py` を正とします。既存の仮想環境を使用し、無ければREADMEに従って作成します。
-
-```powershell
-.\.venv\Scripts\python.exe tools/quality.py quality-pr
-```
-
-この入口はRuff format/check、mypy、pytest、import-linterを実行します。CIもPython 3.11で同じ入口を使います。
-
-開発中に通常の入出力だけを短時間で確認する入口もあります。
-
-```powershell
-.\.venv\Scripts\python.exe tools/quality.py quality-smoke
-```
-
-`quality-smoke`は一時ディレクトリでconfig実行と直接解析の一致、`needs`、CSV・ネットワークの再生成、保存結果の再読込みを通します。さらにローカルの審査済み係数を使い、全任意判定を省いた設定実行でも、要求した値・単位が正規`quantity_results`に残り、`delivery`の反応IDと納品ファイルが一致することを確認します。取得や外部計算は起動しません。
-`quality-nightly` はquality-prに加え、付属caseを現行の`analyze --input ... --evidence registry`で実行し、
-その実行で生成した正規結果とCSVを検証して `build/nightly` へ保存します。終了コード1は、エラー出力がなく、正規結果に探索未完了が記録され、CSVまで検証できた場合に受理します。
-
-CIの通常ジョブは基本依存で動かし、定期ジョブでは `[structure,thermo]` を導入して実構造と任意の物性取得経路を検査します。任意依存を使うテストは実行前に依存の有無を確認し、処理の例外や取得結果の不一致はテストの失敗として扱います。
-
-RDKitの実装を検証するときは、`from rdkit import Chem` が成功する環境で同じ品質チェックを実行します。Windowsの実行制御がネイティブDLLを拒否する場合、既存のWSL2上でもLinux版RDKitによる構造照合と保存・再読込みを確認できます。WSL2での検証結果はLinux版の動作範囲です。Windowsでの実行には、その環境のポリシーが許可する配布物が必要です。[RDKit公式の導入手順](https://www.rdkit.org/docs/Install.html)・[Windowsの実行制御イベント](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/operations/event-id-explanations)
-
-変更に応じた検証と差分レビューの進め方は[開発指針](../AGENTS.md#変更ごとの進め方)に置きます。
+開発中は、変更が触れる境界に合う入口を選びます。依存と対応Pythonは [pyproject.toml](../pyproject.toml)、実行内容は [tools/quality.py](../tools/quality.py) にあります。既存の仮想環境を使い、必要なら `python -m pip install -e ".[quality]"` で開発用依存を導入します。[開発指針](../AGENTS.md#変更ごとの進め方)
 
 ## 検証が守る範囲
 
-| 確認 | 守るもの |
-|---|---|
-| 科学判定・計算のテスト | 保存則、単位、既知の極限、出典・条件の不一致で結果がどう変わるかを確認する。任意判定を省いても必要量が同じ根拠で評価され、独立した質的主張と数値の不足が混ざらないことを確認する |
-| 入出力のテスト | 通常の入口から、完全要求・採用方針・値・原記録と単一の納品判断を保存、再読込み、表・図で辿れることを確認する。失敗時の保全、参照切れ、現行形式は境界ごとに代表例を残す |
-| 依存関係の契約 | 解析から表示・書込みへの依存、表示から解析・証拠読込みへの依存、通常処理から外部取得への依存を検出する。内部モジュールの順番は実際の責務に合わせて変えられる |
-| 利用時の診断 | 科学判定が返した理由と必要作業を保存し、`needs` と集計はその情報を投影する。ファイル形式・参照の検証は保存境界で扱う |
+| 入口 | 確認する範囲 |
+| --- | --- |
+| `quality-pr` | Ruff、mypy、pytest、依存方向の検査。保存則、単位、適用範囲、結果の再読込み、独立した命題・量の扱いを関連テストで確認 |
+| `quality-smoke` | 小さな弾性衝突とローカル係数で、直接解析・設定実行・照会・表・HTML・納品の一貫性を確認 |
+| `quality-nightly` | `quality-pr` と同梱の `cases/*/case.yaml` の実行。各正規結果、CSV、終了コードと探索の完了状態を照合 |
+| `quality-distribution` | コード配布物を用い、チェックアウト外の新しい環境から利用できることを確認 |
 
-異なる故障を検出する検査は分け、同じ検証節に同じ理由で失敗する入力や、内部メソッドの存在・説明文・候補件数だけを固定する検査は整理します。[判定と診断の責務](core_design.md#正規結果経路表示)・[公開結果の整合](output_reference.md#保存結果の整合)
+```powershell
+.\.venv\Scripts\python.exe tools/quality.py quality-smoke
+.\.venv\Scripts\python.exe tools/quality.py quality-pr
+```
 
-形式12の検証では、完全要求のkey・適用点・参照・採用記録と全引用記録の整合、候補外量の保存、要求の違う値の混同を確認します。納品は対象範囲のcoverage、必要量、人口表現、最終集合内のAND到達性から同じ完了を返します。群の供給を成分へ配分しないこと、群だけの後段を成分へ接続しないこと、候補のみ・独立量照会の完了を反応数で決めないことも対象です。
+`quality-smoke` の出力先は一時領域です。外部取得や量子化学エンジンを使わず、保存した値の対象・単位・条件と、公開入口の対応を検証します。文書のコマンドを確認するときも、対象に合う既存例を一時出力へ実行します。
 
-生成では、状態名の符号と明示核種を生成物まで保持し、新規枝がない境界を深さ打切りにしないことを確認します。外部計算の変更では、対象量を実エンジンで求め、原本・参照条件・独立した根拠と照合します。実施記録はその変更の作業説明へ置き、通常の品質入口へ重いエンジン実行を一律に追加しません。
+`quality-nightly` は `build/nightly` の出力を実行時に置き換えます。探索が上限で終わる例では、診断エラーがなく、終了コード1と検証可能な部分結果が揃えば受理します。候補件数は実行記録として確認し、科学判断は出典・適用条件・保存則で検証します。[結果の整合](output_reference.md#保存結果の整合)
+
+開発ツリーの `.github/workflows/quality.yml` では、LinuxのPRジョブがPython 3.11で `quality-pr` を実行します。WindowsジョブはPython 3.12でネイティブRDKitの読込み、子プロセスや原本・保存結果の境界、通常利用、配布物を確認します。`quality-nightly.yml` の定期ジョブはLinuxで構造・物性の任意依存を導入し、nightlyと配布物の検査を実行します。
+
+科学モデルの変更には、対象・単位・参照点を揃えた独立の根拠と反例を使います。外部計算を変更した場合は実エンジンの版、設定、対象、原出力、確認範囲を作業記録に示します。[気相計算の検証](computation_design.md#検証)
+
+## Windowsの依存DLLの確認
+
+任意依存を導入したあと、利用するPythonから必要なDLLと機能が読み込めるかを確認します。
+
+```powershell
+.\.venv\Scripts\python.exe -c "import rdkit; from rdkit import Chem; from rdkit.Chem import rdDistGeom, rdDetermineBonds; print(rdkit.__version__); print(Chem.MolToSmiles(Chem.MolFromSmiles('CCO')))"
+```
+
+DLLの読込みエラーが出る場合は、Pythonとパッケージの版・構成を確認します。OSによる拒否が疑われる場合は、同じ時刻のCode Integrityイベントと対象DLLを照合します。イベント3077は強制中のApp Control方針による拒否です。[Microsoftのイベント説明](https://learn.microsoft.com/en-us/windows/security/application-security/application-control/app-control-for-business/operations/event-id-explanations)
+
+```powershell
+Get-MpComputerStatus | Select-Object SmartAppControlState
+Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3077} -MaxEvents 20 | Select-Object TimeCreated, Message
+```
+
+Windows、WSL2、CIはそれぞれの環境で確認した結果として扱います。利用環境でのDLL許可と、必要な科学機能の動作を個別に確かめます。[RDKitの導入手順](https://www.rdkit.org/docs/Install.html)
 
 ## 配布物の確認
 
-確定したソースから、品質検査と時間を分けて新しい出力先へwheelとsdistを作ります。`python -m build --outdir PATH` ではsdistを作り、その展開内容からwheelをビルドします。`MANIFEST.in` がsdist、`pyproject.toml` がwheelの収録を定義します。
+[配布物に含める範囲と出典条件](source_license_policy.md#現行版の配布範囲)を確認し、確定したソースで次を実行します。`quality-distribution` には `tarfile.data_filter` を備えた更新済みPythonと `[quality]` が必要です。
 
-- sdistでRegistry本体・数表・帰属とnotice、文書、入力例、取得先台帳、fixture、検証工具を確認します。ローカルの作業出力と外部の取得原本は同梱対象外です。[出典・配布条件](source_license_policy.md)
-- wheelを新しい仮想環境へインストールし、`python -m pip check` を実行します。リポジトリ外から、sdistを展開した `registry` を絶対パスで指定して `rgen check --registry PATH` と `rgen analyze Ar --supply e --evidence PATH --out RESULT` を実行します。続けて `rgen needs RESULT`、CSVの再生成、HTMLの表示を確認します。
-- 確認したwheelとsdistのファイル名、SHA-256、ビルド元のコミットを記録します。
+```powershell
+.\.venv\Scripts\python.exe tools/quality.py quality-distribution
+```
+
+一時領域にsdistとwheelを作り、基本依存だけの新しい仮想環境へwheelを導入します。チェックアウト外で3つのCLIを起動し、取得先台帳を照会します。展開したsdistに含まれる弾性散乱の例で、設定実行、保存結果・CSVの検証、`needs`、HTML、受領用の端点差 `0 eV` の読込みまでを確認します。
+
+公開用の成果物を確定する場合は `python -m build --outdir PATH` で出力し、ビルド元とファイル名、SHA-256を記録します。収録の定義は [MANIFEST.in](../MANIFEST.in) と [pyproject.toml](../pyproject.toml) にあります。

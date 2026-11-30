@@ -25,3 +25,38 @@ jobs:
 
       - name: Run pull-request quality gate
         run: python tools/quality.py quality-pr
+
+  windows-boundaries:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install project with native structure support and quality tools
+        run: python -m pip install -e ".[quality,structure]"
+
+      - name: Require native RDKit features
+        run: >-
+          python -c "from rdkit import Chem;
+          from rdkit.Chem import rdDistGeom, rdDetermineBonds;
+          molecule = Chem.AddHs(Chem.MolFromSmiles('C[C@H](O)F'));
+          assert rdDistGeom.EmbedMolecule(molecule, randomSeed=42) == 0;
+          assert '@' in Chem.MolToSmiles(molecule)"
+
+      - name: Check native loading, process containment and saved public results
+        run: >-
+          python -m pytest -q -p no:cacheprovider
+          tests/test_compute_process.py tests/test_asset_integrity.py
+          tests/test_public_entrypoints.py tests/test_source_structure_inputs.py
+          tests/test_reaction_graphs.py tests/test_rdkit_dependency.py
+
+      - name: Run ordinary local usage
+        run: python tools/quality.py quality-smoke
+
+      - name: Check the installed wheel outside the checkout
+        run: python tools/quality.py quality-distribution

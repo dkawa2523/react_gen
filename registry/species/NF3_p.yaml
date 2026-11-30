@@ -1,19 +1,15 @@
-schema_version: 1
-id: NF3+
-phase: gas
-composition:
-  N: 1
-  F: 3
 charge: 1
 classes:
 - ion
 - cation
 - molecule
-state:
-  kind: ground
+composition:
+  F: 3
+  N: 1
+id: NF3+
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Experimental photoelectron band reassigned to the lowest cation
     state by Bentley et al. Its adiabatic origin is theory-constrained.
   members: []
@@ -27,6 +23,7 @@ records:
     provider: literature
     source_id: registry:NF3+
     url: https://doi.org/10.1021/acs.jpca.5c00613
+  record_id: local-state:cc6188925adfb8ce3253
   review_scope:
   - state_existence
   source:
@@ -53,15 +50,15 @@ records:
     status: reviewed
     term: X2A1
   species: NF3+@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X2A1
-  record_id: local-state:cc6188925adfb8ce3253
-- evidence_tier: imported
-  existence: unknown
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -103,9 +100,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1965
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 1093.83
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory.
@@ -162,8 +159,15 @@ records:
     status: imported
     tier: imported
   species: NF3+@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

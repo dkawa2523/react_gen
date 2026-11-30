@@ -1,0 +1,15 @@
+case:
+  gases: [H]
+  supplies: [e]
+  conditions: {electron_energy_eV: 40}
+  screening:
+    families: [electron]
+    processes: [ionization]
+    layers: []
+  limits: {max_atoms: 1, max_depth: 1}
+evidence: [../../registry]
+requirements:
+  reactions: [cross_section]
+output:
+  directory: work/h_ionization_result
+  views: [{kind: network}]

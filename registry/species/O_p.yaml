@@ -1,25 +1,21 @@
-schema_version: 1
-phase: gas
-id: O+
-composition:
-  O: 1
 charge: 1
 classes:
 - positive_ion
 - atomic_ion
-state:
-  kind: ground
-  label: 4S
+composition:
+  O: 1
+id: O+
 metadata:
   notes:
   - The ionization energy removes an electron from the O II ground level into the
     O III ground level. It is not the neutral O threshold or an excited-ion threshold.
     The formation enthalpy remains unreviewed.
+  source_state_label: 4S
+phase: gas
 records:
 - J: 3/2
   configuration: 1s2 2s2 2p3
   degeneracy: 4.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST ASD 5.12, O II ground level 4S odd J=3/2; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
   members: []
@@ -39,9 +35,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -54,9 +50,9 @@ records:
         unit: eV
         value: 16.200655
       status: imported
+      tier: imported
       unit: eV
       value: 16.200655
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -73,11 +69,11 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: reviewed
       uncertainty:
         absolute: 0.0
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -94,11 +90,11 @@ records:
         unit: eV
         value: 35.12112
       status: imported
+      tier: reviewed
       uncertainty:
         absolute: 6.0e-05
       unit: eV
       value: 35.12112
-      evidence_tier: reviewed
     mass_amu:
       method: unknown
       provenance:
@@ -111,12 +107,13 @@ records:
         unit: amu
         value: 15.9988514
       status: imported
+      tier: imported
       unit: amu
       value: 15.9988514
-      evidence_tier: imported
   provenance:
     citation: NIST ASD 5.12, O II level at 0 eV, J=3/2, g=4, L11267; https://physics.nist.gov/cgi-bin/ASD/energy1.pl?de=0&spectrum=O+II&units=1&format=3&output=0&page_size=15&multiplet_ordered=0&conf_out=on&term_out=on&level_out=on&unc_out=on&j_out=on&g_out=on&biblio=on&temp=&submit=Retrieve+Data
     source_id: registry:O+
+  record_id: local-state:b829d433cae409d26b3e
   review_scope:
   - state_existence
   - excitation_energy_eV
@@ -138,10 +135,6 @@ records:
     status: reviewed
     term: 4S
   species: O+@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: 4S
   thermo:
@@ -230,5 +223,15 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 298.15
-    evidence_tier: imported
-  record_id: local-state:b829d433cae409d26b3e
+    tier: imported
+  tier: reviewed
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

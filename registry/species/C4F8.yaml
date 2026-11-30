@@ -1,28 +1,42 @@
-schema_version: 1
-phase: gas
-id: C4F8
-composition:
-  C: 4
-  F: 8
 charge: 0
 classes:
 - neutral
 - molecule
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  C: 4
+  F: 8
+id: C4F8
 metadata:
   notes:
   - Feedstock identity does not select a cyclic or linear isomer; review before reaction
     import.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
   properties:
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.087
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.087
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -32,29 +46,12 @@ records:
       source: registry:C4F8
       source_declaration: registry:C4F8
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.087
-      status: imported
-      unit: eV
-      value: 0.087
-      evidence_tier: imported
   provenance:
     source_id: registry:C4F8
+  record_id: local-state:15fc2f1d4e89f5e8b6e8
   review_scope:
   - excitation_energy_eV
   source:
@@ -64,9 +61,15 @@ records:
     kind: ground
     label: X
   species: C4F8@ground
+  status: literature_supported
+  tier: curated
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: literature_supported
-  record_id: local-state:15fc2f1d4e89f5e8b6e8
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

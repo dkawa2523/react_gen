@@ -1,20 +1,5 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: SF
 channels:
-- id: e_SF_dissociation_S_F
-  type: dissociation
-  products:
-  - species: e
-    n: 1
-  - species: S
-    n: 1
-  - species: F
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -28,26 +13,104 @@ channels:
       - threshold_eV
       source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
         (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R10
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 7.9
       status: literature_supported
+      tier: curated
       unit: eV
       value: 7.9
-      evidence_tier: curated
+  id: e_SF_dissociation_S_F
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: S
+  - n: 1
+    species: F
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R10
-- id: e_SF_ionization_SFp
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: SF+
-    n: 1
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
-  energy_properties:
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R10
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            record_id: R10
+            source_id: doi:10.1116/1.4853675
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          review_scope:
+          - threshold_eV
+          source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 7.9
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 7.9
+    id: e_SF_dissociation_S_F
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: S
+    - n: 1
+      species: F
+    provenance: &id001
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R10
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: dissociation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -61,18 +124,103 @@ channels:
       - threshold_eV
       source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
         (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R25
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 10.3
       status: literature_supported
+      tier: curated
       unit: eV
       value: 10.3
-      evidence_tier: curated
+  id: e_SF_ionization_SFp
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: SF+
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R25
-metadata:
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R25
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            record_id: R25
+            source_id: doi:10.1116/1.4853675
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          review_scope:
+          - threshold_eV
+          source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 10.3
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 10.3
+    id: e_SF_ionization_SFp
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: SF+
+    provenance: &id002
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R25
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: ionization
+    source: *id002
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF
+    n: 1.0
+metadata:
   notes:
   - Source-table reaction retained independently of numerical solver readiness.
+pair:
+  family: electron
+  projectile: e
+  target: SF

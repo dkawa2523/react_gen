@@ -4,10 +4,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import quantity_payload
 
 from reactgen import export, ingest, yamlio
 from reactgen.assessment import assess_reaction_evidence, evaluate
-from reactgen.case import Case, Conditions
+from reactgen.case import Case, Conditions, Limits, Screening
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
@@ -50,7 +51,7 @@ def snapshot(path: Path, scopes: list[str] | None) -> Path:
     if scopes is not None:
         record["review_scope"] = scopes
     path.write_text(
-        yamlio.dump({"snapshot_version": 1, "kind": "rate_coefficient", "records": [record]}),
+        yamlio.dump({"snapshot_version": 3, "kind": "rate_coefficient", "records": [record]}),
         encoding="utf-8",
     )
     return path
@@ -88,7 +89,14 @@ def requested_energy_results(analysis, reaction, records):
 )
 def test_snapshot_review_qualifies_only_its_declared_claims(tmp_path: Path, scopes) -> None:
     source = snapshot(tmp_path / "snapshot.yaml", scopes)
-    case = Case("scope", ("Ar",), conditions=Conditions(gas_temperature_K=300))
+    case = Case(
+        "scope",
+        ("Ar",),
+        supplies=("e",),
+        conditions=Conditions(gas_temperature_K=300),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+    )
     analysis = analyze(case, EvidenceCatalog.load_paths((source,)))
     reaction = selected_reaction(analysis)
     assessments = analysis.evaluation.reaction_assessments[reaction.id]
@@ -99,7 +107,7 @@ def test_snapshot_review_qualifies_only_its_declared_claims(tmp_path: Path, scop
     assert assessments["reaction_evidence"].verdict == (
         "pass" if scopes and "channel_assertion" in scopes else "unknown"
     )
-    assert analysis.evaluation.data_use[reaction.id].status == (
+    assert quantity_payload(analysis.evaluation, reaction.id, "rate_coefficient").status == (
         "coefficient" if numerical else "unavailable"
     )
     assert (values["threshold_eV"].status == "available") == bool(
@@ -112,11 +120,18 @@ def test_snapshot_review_qualifies_only_its_declared_claims(tmp_path: Path, scop
 
 def test_numerical_snapshot_and_ingest_agree_without_recreating_channel_review(tmp_path) -> None:
     source = snapshot(tmp_path / "snapshot.yaml", ["rate_coefficient"])
-    case = Case("scope", ("Ar",), conditions=Conditions(gas_temperature_K=300))
+    case = Case(
+        "scope",
+        ("Ar",),
+        supplies=("e",),
+        conditions=Conditions(gas_temperature_K=300),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+    )
     direct = analyze(case, EvidenceCatalog.load_paths((source,)))
-    bundle, overlay = tmp_path / "bundle", tmp_path / "overlay.yaml"
+    bundle, overlay = tmp_path / "bundle", tmp_path / "matching" / "overlay.yaml"
     export.write(bundle, direct)
-    assert ingest.ingest(source, bundle, overlay).accepted == 1
+    assert ingest.ingest(source, bundle, overlay.parent).accepted == 1
     staged = analyze(case, EvidenceCatalog.load_paths((overlay,)))
     reaction = selected_reaction(direct)
     for analysis in (direct, staged):
@@ -127,7 +142,7 @@ def test_numerical_snapshot_and_ingest_agree_without_recreating_channel_review(t
         )
         assert values["threshold_eV"].status != "available"
         assert values["state_energy_difference_eV"].status != "available"
-        assert analysis.evaluation.data_use[reaction.id].value == 1e-15
+        assert quantity_payload(analysis.evaluation, reaction.id, "rate_coefficient").value == 1e-15
 
 
 @pytest.mark.parametrize("status", ["rejected", "conflicting"])
@@ -136,7 +151,14 @@ def test_rejected_or_conflicting_source_cannot_be_approved_by_a_reviewed_tier(tm
     document = yamlio.load(source.read_text(encoding="utf-8"))
     document["records"][0].update(status=status, tier="reviewed")
     source.write_text(yamlio.dump(document), encoding="utf-8")
-    case = Case("scope", ("Ar",), conditions=Conditions(gas_temperature_K=300))
+    case = Case(
+        "scope",
+        ("Ar",),
+        supplies=("e",),
+        conditions=Conditions(gas_temperature_K=300),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+    )
     analysis = analyze(case, EvidenceCatalog.load_paths((source,)))
     reaction = selected_reaction(analysis)
     assert (
@@ -147,7 +169,7 @@ def test_rejected_or_conflicting_source_cannot_be_approved_by_a_reviewed_tier(tm
         analysis, reaction, analysis.evaluation.reaction_evidence[reaction.id].records
     )
     assert values["threshold_eV"].status != "available"
-    use = analysis.evaluation.data_use[reaction.id]
+    use = quantity_payload(analysis.evaluation, reaction.id, "rate_coefficient")
     assert use.status == ("conflict" if status == "conflicting" else "unavailable")
     assert use.value is None
 

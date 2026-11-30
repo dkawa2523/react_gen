@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from reactgen.chemistry import candidate_state
+from reactgen.chemistry import candidate_state, parse_state_id
 from reactgen.energy import (
     EnergyInput,
     EnergyRelation,
@@ -91,4 +91,67 @@ def test_small_charge_term_survives_two_projections_before_cancellation():
     assert (
         next(item for item in difference.inputs if item["target"] == neutral.id)["coefficient"]
         == 1e-17
+    )
+
+
+def test_explicit_level_reference_is_independent_of_other_ground_candidates():
+    upper = parse_state_id("CO@v=1,J=0;kind=vibrational")
+    lower = parse_state_id("CO@v=0,J=0;kind=ground")
+    bare = parse_state_id("CO")
+    other = parse_state_id("CO@other;kind=ground")
+    offset = replace(_energy(upper.id, "excitation_energy_eV", 0.25), related_state=lower.id)
+    values = {(upper.id, "excitation_energy_eV"): (offset,)}
+    for references in ((lower,), (lower, bare), (other, bare, lower)):
+        states = {state.id: state for state in (upper, *references)}
+        (difference,) = reduced_differences(
+            {upper.id: -1, lower.id: 1}, states, values, EnergyRelations(())
+        )
+        assert difference.value == -0.25
+        assert difference.inputs[0]["related_state"] == lower.id
+
+
+@pytest.mark.parametrize(
+    "related",
+    [
+        "CO@v=0,J=1;kind=ground",
+        "CO+@v=0,J=0;kind=ground",
+        "CO@v=0,J=0;kind=ground;phase=solid",
+        "N2@v=0,J=0;kind=ground",
+    ],
+)
+def test_explicit_level_reference_cannot_be_replaced_by_an_available_ground(related):
+    upper = parse_state_id("CO@v=1,J=0;kind=vibrational")
+    lower = parse_state_id("CO@v=0,J=0;kind=ground")
+    named = parse_state_id(related)
+    states = {state.id: state for state in (upper, lower, named)}
+    offset = replace(_energy(upper.id, "excitation_energy_eV", 0.25), related_state=named.id)
+    assert not reduced_differences(
+        {upper.id: -1, lower.id: 1},
+        states,
+        {(upper.id, "excitation_energy_eV"): (offset,)},
+        EnergyRelations(()),
+    )
+
+
+@pytest.mark.parametrize(
+    ("formula", "structure", "other_structure"),
+    [
+        ("CO", "[12C-]#[16O+]", "[13C-]#[16O+]"),
+        ("C2H6O", "CCO", "COC"),
+    ],
+)
+def test_explicit_level_reference_preserves_isotopes_and_molecular_structure(
+    formula, structure, other_structure
+):
+    pytest.importorskip("rdkit.Chem")
+    upper = parse_state_id(f"{formula}@upper;kind=electronic;structure=smiles:{structure}")
+    lower = parse_state_id(f"{formula}@ground;structure=smiles:{structure}")
+    other = parse_state_id(f"{formula}@ground;structure=smiles:{other_structure}")
+    states = {state.id: state for state in (upper, lower, other)}
+    offset = replace(_energy(upper.id, "excitation_energy_eV", 0.25), related_state=other.id)
+    assert not reduced_differences(
+        {upper.id: -1, lower.id: 1},
+        states,
+        {(upper.id, "excitation_energy_eV"): (offset,)},
+        EnergyRelations(()),
     )

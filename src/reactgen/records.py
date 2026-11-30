@@ -11,24 +11,33 @@ import hashlib
 import json
 import math
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
+from dataclasses import InitVar, asdict, dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
+from reactgen import SNAPSHOT_VERSION
 from reactgen.balance import conservation, mass_declaration_matches
+from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, owned_value
 from reactgen.model import (
     ELECTRON,
     EquationKey,
+    Requirement,
     StateCandidate,
     Term,
     canonical_family,
     canonical_process,
     validate_stoichiometric_terms,
 )
-from reactgen.scientific_assets import ScientificAsset, calculation_assets
-from reactgen.structure import StructureUnavailable, structure_key
+from reactgen.scientific_assets import (
+    ScientificAsset,
+    calculation_assets,
+    document_references,
+    sha256_file,
+)
+from reactgen.stationary_models import level_component_model
 from reactgen.units import canonical_axis_unit, numerical_unit_basis, quantity_value
 from reactgen.units import energy_eV as energy_in_eV
 
@@ -124,10 +133,19 @@ class SourceRef:
         )
 
 
-def normalized_source(value: object, default: object = None) -> SourceRef:
+def normalized_source(
+    value: object, default: object = None, *, native_record_id: object = None
+) -> SourceRef:
     """Normalize a citation or source mapping; preserve unknown fields elsewhere."""
     combined = _source_mapping(default) | _source_mapping(value)
-    return SourceRef(**{item.name: combined.get(item.name) for item in fields(SourceRef)})
+    source = SourceRef(**{item.name: combined.get(item.name) for item in fields(SourceRef)})
+    if native_record_id is not None:
+        if not isinstance(native_record_id, str) or not native_record_id.strip():
+            raise ValueError("record_id must be nonempty text")
+        if source.record_id not in {None, native_record_id}:
+            raise ValueError("record_id contradicts source.record_id")
+        source = SourceRef(**(asdict(source) | {"record_id": native_record_id}))
+    return source
 
 
 def _source_mapping(value: object) -> dict[str, str]:
@@ -146,7 +164,9 @@ def _source_mapping(value: object) -> dict[str, str]:
     }
 
 
-def source_information(entry: dict, default_source: object = None) -> tuple[SourceRef, object]:
+def source_information(
+    entry: dict, default_source: object = None, *, native_record_id: object = None
+) -> tuple[SourceRef, object]:
     """Keep the author's declaration separate from its normalized identifiers."""
     source = entry.get("source")
     source_identifiers = source
@@ -158,6 +178,7 @@ def source_information(entry: dict, default_source: object = None) -> tuple[Sour
     provenance = normalized_source(
         entry.get("provenance"),
         _source_mapping(default_source) | _source_mapping(source_identifiers),
+        native_record_id=native_record_id,
     )
     if "source_declaration" in entry:
         declaration = deepcopy(entry["source_declaration"])
@@ -281,8 +302,8 @@ def scientific_dataset_content(dataset: NumericDataset | dict) -> dict:
         raise ValueError("scientific dataset must be a mapping")
     validity = content.get("validity")
     if isinstance(validity, dict) and validity.get("unresolved_conditions") == {}:
-        # Older canonical records omit this empty default. The original source
-        # declaration remains representation-sensitive and is never rewritten.
+        # No additional condition has the same scope as the absent optional
+        # field. The original source declaration is never rewritten.
         validity.pop("unresolved_conditions")
     asset = content.get("asset")
     if isinstance(asset, dict):
@@ -316,7 +337,12 @@ def scientific_datasets_equivalent(
     first, second = scientific_dataset_content(left), scientific_dataset_content(right)
     if first == second:
         return True
-    if first.get("kind") not in {"rate_coefficient", "cross_section", "sticking_coefficient"}:
+    if first.get("kind") not in {
+        "rate_coefficient",
+        "cross_section",
+        "sticking_coefficient",
+        "energy_transfer_coefficient",
+    }:
         return False
     if first.get("form") not in {"constant", "arrhenius"} or first.get("form") != second.get(
         "form"
@@ -595,7 +621,9 @@ def numerical_record_id(
         if not isinstance(stated, str) or not stated.strip():
             raise ValueError("dataset.id must be nonempty text")
         return stated
-    source, declaration = source_information(entry, default_source)
+    source, declaration = source_information(
+        entry, default_source, native_record_id=entry.get("record_id")
+    )
     return _source_record_identity(entry, source, declaration, "dataset")
 
 
@@ -613,7 +641,9 @@ def state_record_id(
     """
     if preserved_record_id and entry.get("record_id") is not None:
         return scientific_record_id(entry, "local-state")
-    source, declaration = source_information(entry, default_source)
+    source, declaration = source_information(
+        entry, default_source, native_record_id=entry.get("record_id")
+    )
     return _source_record_identity(entry, source, declaration, "state")
 
 
@@ -624,12 +654,8 @@ def _source_record_identity(
     kind: str,
 ) -> str:
     """Shared native namespace and anonymous scientific-content identity."""
-    native = entry.get("record_id")
-    if native is None:
-        native = source.record_id
+    native = source.record_id
     if native is not None:
-        if not isinstance(native, str) or not native.strip():
-            raise ValueError("record_id must be nonempty text")
         namespace = {
             "provider": source.provider,
             "collection": source.collection,
@@ -666,7 +692,7 @@ def scientific_record_key(entry: dict) -> tuple:
 
 
 def state_record_content(record: StateRecord | dict) -> dict:
-    """Normalize comparison defaults without replacing a stored declaration.
+    """Normalize declaration defaults without resolving physical graph aliases.
 
     Compare the normalized meaning of current records while retaining source
     context and unknown scientific fields. Explicit optional defaults are
@@ -675,6 +701,10 @@ def state_record_content(record: StateRecord | dict) -> dict:
     body = state_record_payload(record) if isinstance(record, StateRecord) else record
     source = normalized_source(body.get("provenance"), body.get("source"))
     content = deepcopy(body)
+    written = content.get("species")
+    state = parse_state_id(written) if isinstance(written, str) else None
+    if state is not None:
+        content["species"] = state.id
     content["provenance"] = asdict(source)
     properties = content.get("properties")
     if isinstance(properties, dict):
@@ -694,11 +724,13 @@ def state_record_content(record: StateRecord | dict) -> dict:
 
 
 def scientific_state_content(record: StateRecord | dict) -> dict:
-    """Compare state science while retaining every acquisition in stored records.
+    """Identify declared state science independently of native graph capabilities.
 
     The canonical ID is compared separately by ``scientific_record_key``.
-    Physical target, values, qualification and unknown scientific conditions
+    The stated target, values, qualification and unknown scientific conditions
     remain in this view; only standardized acquisition context is omitted.
+    Physically equivalent graph spellings retain distinct declaration content;
+    evidence matching verifies their equivalence only when it is needed.
     """
     body = state_record_content(record)
     source = normalized_source(body.get("provenance"), body.get("source"))
@@ -731,22 +763,31 @@ def snapshot_content(document: object) -> tuple[list[dict], dict, str]:
     if not isinstance(document, dict) or not isinstance(document.get("records"), list):
         raise ValueError("snapshot must contain a records list")
     version = document.get("snapshot_version")
-    if type(version) is not int or version != 1:
+    if type(version) is not int or version != SNAPSHOT_VERSION:
         raise ValueError(f"unsupported snapshot_version: {version!r}")
     if any(not isinstance(record, dict) for record in document["records"]):
         raise ValueError("snapshot records must be mappings")
+    if any("datasets" in record for record in document["records"]):
+        raise ValueError("snapshot numerical records must declare the quantity directly")
     source = document.get("source")
     if source is None:
         source = {}
     if not isinstance(source, dict):
         raise ValueError("snapshot.source must be a mapping")
-    scope = _required_candidate_scope(document.get("candidate_scope", "nominate"))
+    # A quantity or source declaration is reference information until its
+    # caller explicitly introduces it as a state/channel definition. Registry
+    # containers are explicit definitions and keep their separate defaults.
+    scope = (
+        _required_candidate_scope(document["candidate_scope"])
+        if "candidate_scope" in document
+        else None
+    )
     records = []
     for row in document["records"]:
-        declared = _required_candidate_scope(row.get("candidate_scope", scope))
+        declared = _required_candidate_scope(row.get("candidate_scope", scope or "reference_only"))
         if scope == "reference_only" and declared != scope:
             raise ValueError("a reference_only snapshot cannot nominate individual records")
-        records.append(row | {"candidate_scope": declared} if declared != "nominate" else row)
+        records.append(row | {"candidate_scope": declared} if scope is not None else row)
     kind = document.get("kind")
     if not isinstance(kind, str) or not kind.strip():
         raise ValueError("snapshot.kind must be nonempty text")
@@ -784,7 +825,7 @@ def _validate_state_values(
     degeneracy: float | None,
     existence_source: str | None,
 ) -> None:
-    if existence not in {"unknown", "hypothetical", "confirmed", "unbound", "transient"}:
+    if existence not in {"unknown", "hypothetical", "confirmed"}:
         raise ValueError(f"unknown existence assertion: {existence}")
     if existence_source is not None and (
         not isinstance(existence_source, str) or not existence_source.strip()
@@ -1056,7 +1097,8 @@ class Thermo:
 class RegistryState:
     kind: str = "ground"
     label: str = ""
-    resolution: str = "resolved"
+    scope: str | None = None
+    lifetime_class: str = "unspecified"
 
 
 @dataclass(frozen=True)
@@ -1085,9 +1127,12 @@ class Species:
     records: tuple[StateRecord, ...] = ()
     molecular_identity: MolecularIdentity | None = None
     candidate_scope: str = "nominate"
+    identity_scope: str = "state"
 
     def __post_init__(self) -> None:
         _required_candidate_scope(self.candidate_scope)
+        if self.identity_scope not in {"state", "composition"}:
+            raise ValueError("unsupported species identity scope")
 
 
 @dataclass(frozen=True)
@@ -1183,23 +1228,18 @@ def normalized_property(
     quantity: str | None = None,
 ) -> Property:
     """Preserve a value and the negative/qualified evidence around it."""
+    unsupported = entry.keys() - {item.name for item in fields(Property)}
+    if unsupported:
+        raise ValueError("unsupported property fields: " + ", ".join(sorted(unsupported)))
     if "provenance" in entry:
         default_source = None
-    parameters = {
-        name: entry[name]
-        for name in ("uncertainty_factor", "relative_uncertainty")
-        if name in entry
-    }
     provenance, declaration = source_information(entry, default_source)
     prop = Property(
         value=normalized_number(entry.get("value")),
         unit=_text(entry.get("unit")),
         source=entry.get("source") if isinstance(entry.get("source"), str) else provenance.label(),
-        qualifier=_text(
-            entry.get("qualifier")
-            or (entry.get("status") if entry.get("status") in {"unbound", "transient"} else None)
-        ),
-        uncertainty=_uncertainty(entry.get("uncertainty"), parameters, _text(entry.get("unit"))),
+        qualifier=_text(entry.get("qualifier")),
+        uncertainty=_uncertainty(entry.get("uncertainty"), _text(entry.get("unit"))),
         tier=_declared_tier(entry, default_tier),
         provenance=provenance,
         source_declaration=declaration,
@@ -1227,9 +1267,11 @@ def validate_property_definition(prop: Property, quantity: str | None) -> None:
         "ionization_energy_eV": {"atomic", "adiabatic", "vertical"},
         "electron_affinity_eV": {"atomic", "adiabatic", "vertical"},
         "threshold_eV": {"channel_threshold", "appearance_energy"},
-        "delta_e_eV": {"products_minus_reactants"},
+        "delta_e_eV": {"products_minus_reactants", TOTAL_INTERNAL_STATE_DIFFERENCE},
     }
     allowed = definitions.get(quantity or "")
+    if prop.definition == TOTAL_INTERNAL_STATE_DIFFERENCE and quantity not in {None, "delta_e_eV"}:
+        raise ValueError("total_internal_state_difference belongs to a reaction delta_e_eV")
     if prop.definition is not None and allowed is not None and prop.definition not in allowed:
         raise ValueError(f"{quantity}.definition must be one of {', '.join(sorted(allowed))}")
 
@@ -1243,6 +1285,9 @@ def normalized_thermo(
         return None
     if not isinstance(data, dict):
         raise ValueError("thermo must be a NASA7 mapping")
+    unsupported = data.keys() - {item.name for item in fields(Thermo)}
+    if unsupported:
+        raise ValueError("unsupported thermo fields: " + ", ".join(sorted(unsupported)))
     if "provenance" in data:
         default_source = None
     low, high = data.get("low"), data.get("high")
@@ -1286,25 +1331,10 @@ def normalized_thermo(
 
 
 def _declared_tier(entry: dict, default: str) -> str:
-    declared = str(
-        entry.get("evidence_tier") or entry.get("quality") or entry.get("tier") or ""
-    ).lower()
-    if declared in TIER_RANK:
-        return declared
-    if "estimate" in declared or "fit" in declared:
-        return "estimated"
-    if declared.startswith("curated"):
-        return "curated"
-    if declared in {"reviewed", "literature_supported", "evaluated"}:
-        return "reviewed"
-    if declared == "derived":
-        return "derived"
-    status = str(entry.get("status") or "")
-    return (
-        evidence_tier(status)
-        if status in TIER_RANK or status == "literature_supported"
-        else default
-    )
+    declared = entry.get("tier", default)
+    if declared not in TIER_RANK:
+        raise ValueError("tier must be one of " + ", ".join(sorted(TIER_RANK)))
+    return declared
 
 
 def evidence_tier(status: str) -> str:
@@ -1321,6 +1351,13 @@ def evidence_tier(status: str) -> str:
     return "imported"
 
 
+def _observe_asset(path: Path) -> tuple[Path, str] | None:
+    try:
+        return path, sha256_file(path)
+    except OSError:
+        return None
+
+
 @dataclass(frozen=True)
 class AssetReference:
     """Stored byte observation and author declaration, separate from location."""
@@ -1329,8 +1366,12 @@ class AssetReference:
     local_path: Path | None = field(default=None, compare=False, repr=False)
     sha256: str | None = None
     declared_sha256: str | None = None
+    observed: InitVar[tuple[Path, str] | None] = None
+    observe_path: InitVar[bool] = True
+    _observed_input: ClassVar[tuple[Path, str] | None] = None
+    _live_observation: ClassVar[bool] = False
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, observed: tuple[Path, str] | None, observe_path: bool) -> None:
         if not isinstance(self.reference, str) or not self.reference.strip():
             raise ValueError("asset reference must be nonempty text")
         if self.local_path is not None and not isinstance(self.local_path, Path):
@@ -1339,6 +1380,15 @@ class AssetReference:
             value = getattr(self, name)
             if value is not None and not isinstance(value, str):
                 raise ValueError(f"asset.{name} must be text")
+        if (
+            observe_path
+            and observed is None
+            and self.local_path is not None
+            and _is_sha256(self.sha256)
+        ):
+            observed = _observe_asset(self.local_path)
+        object.__setattr__(self, "_observed_input", observed)
+        object.__setattr__(self, "_live_observation", observe_path)
 
     @property
     def available(self) -> bool:
@@ -1347,6 +1397,13 @@ class AssetReference:
     @property
     def integrity_ok(self) -> bool:
         return self.read_bytes() is not None
+
+    @property
+    def observed_input(self) -> tuple[Path, str] | None:
+        observation = self._observed_input
+        return (
+            observation if observation is not None and observation[0] == self.local_path else None
+        )
 
     def read_bytes(self, check_declaration: bool = True) -> bytes | None:
         """Return exactly the bytes whose saved observation has been checked.
@@ -1357,6 +1414,10 @@ class AssetReference:
         """
         if self.local_path is None or not _is_sha256(self.sha256):
             return None
+        if self._live_observation:
+            observation = self.observed_input
+            if observation is None or observation[1] != self.sha256:
+                return None
         try:
             content = self.local_path.read_bytes()
         except OSError:
@@ -1427,14 +1488,14 @@ def asset_reference(
         root = allowed_root.resolve()
         if local != root and root not in local.parents:
             local = None
+    observation = _observe_asset(local) if local is not None else None
+    local, observed = observation if observation is not None else (None, None)
     checksum = (
         value.get("sha256")
         if isinstance(value, dict) and "declared_sha256" in value and "sha256" in value
-        else hashlib.sha256(local.read_bytes()).hexdigest()
-        if local
-        else None
+        else observed
     )
-    return AssetReference(reference, local, checksum, declared)
+    return AssetReference(reference, local, checksum, declared, observation)
 
 
 @dataclass(frozen=True)
@@ -1474,6 +1535,21 @@ class NumericDataset:
             raise ValueError("dataset.asset must be an AssetReference")
         if not isinstance(self.parameters, dict):
             raise ValueError("dataset.parameters must be a mapping")
+        if not isinstance(self.parameter_units, dict):
+            raise ValueError("dataset.parameter_units must be a mapping")
+        allowed = {
+            "constant": {"value"},
+            "arrhenius": {"A", "b", "Ea"},
+            "table": set(),
+            "reference_only": set(),
+        }.get(self.form)
+        if allowed is not None and (unsupported := self.parameters.keys() - allowed):
+            raise ValueError("unsupported dataset parameters: " + ", ".join(sorted(unsupported)))
+        unit_fields = {"x"} if self.form == "table" else allowed
+        if unit_fields is not None and (unsupported := self.parameter_units.keys() - unit_fields):
+            raise ValueError(
+                "unsupported parameter_units fields: " + ", ".join(sorted(unsupported))
+            )
         for name, value in self.parameters.items():
             _typed_number(value, f"dataset.parameters.{name}", optional=False)
         _typed_number(self.reaction_order, "dataset.reaction_order")
@@ -1576,22 +1652,6 @@ class RegistryReaction:
         if not isinstance(self.transformation, dict):
             raise ValueError("reaction.transformation must be a mapping")
 
-    @property
-    def threshold_eV(self) -> float | None:
-        return _reaction_energy_value(self.energy_properties, "threshold_eV")
-
-    @property
-    def delta_e_eV(self) -> float | None:
-        return _reaction_energy_value(self.energy_properties, "delta_e_eV")
-
-
-def _reaction_energy_value(properties: dict[str, Property], quantity: str) -> float | None:
-    """Convert a stored declaration for inspection; this does not qualify its use."""
-    prop = properties.get(quantity)
-    return (
-        energy_in_eV(prop.value, prop.unit) if prop is not None and prop.value is not None else None
-    )
-
 
 @dataclass(frozen=True)
 class Material:
@@ -1625,14 +1685,18 @@ class StateRecord:
     method: str = "unknown"
     review_scope: tuple[str, ...] = ()
     molecular_identity: MolecularIdentity | None = None
-    candidate_scope: str = "nominate"
+    candidate_scope: str = "reference_only"
     calculation_assets: tuple[ScientificAsset, ...] = ()
     calculation_asset_error: str | None = None
     endpoint_series: tuple[str, str, str] | None = field(default=None, compare=False, repr=False)
     checked_quantities: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    calculation_issues: Mapping[str, Requirement] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     calculation_reports: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "calculation_issues", owned_value(self.calculation_issues))
         _required_candidate_scope(self.candidate_scope)
         if self.molecular_identity is not None and self.origin != "registry":
             raise ValueError("molecular_identity belongs to a Registry state record")
@@ -1671,23 +1735,18 @@ class StateRecord:
 
 
 def _validate_structure_assertion(candidate: StateCandidate, source: SourceRef) -> None:
+    """Validate declaration shape; using its graph requires separate verification."""
     if (
         not (candidate.structure or "").startswith("smiles:")
         or candidate.phase == "unknown"
-        or candidate.state.kind == "composition"
-        or candidate.state.resolution != "resolved"
+        or candidate.identity_scope == "composition"
+        or candidate.state.scope not in {"level", "term"}
     ):
         raise ValueError(
             "structure_identity requires explicit SMILES for a specific state and phase"
         )
     if not (source.record_id or source.citation or source.url):
         raise ValueError("structure_identity requires an identifiable source")
-    try:
-        structure_key(candidate)
-    except StructureUnavailable:
-        # An offline reader may retain and inspect a record without graph support.
-        # Ingestion and nomination verify the graph where it is used.
-        return
 
 
 @dataclass(frozen=True)
@@ -1711,14 +1770,18 @@ class ReactionRecord:
     review_scope: tuple[str, ...] = ()
     transformation: dict = field(default_factory=dict)
     molecular_identities: dict[str, MolecularIdentity] = field(default_factory=dict)
-    candidate_scope: str = "nominate"
+    candidate_scope: str = "reference_only"
     calculation_assets: tuple[ScientificAsset, ...] = ()
     calculation_asset_error: str | None = None
     endpoint_series: tuple[str, str, str] | None = field(default=None, compare=False, repr=False)
     checked_quantities: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    calculation_issues: Mapping[str, Requirement] = field(
+        default_factory=dict, compare=False, repr=False
+    )
     calculation_reports: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "calculation_issues", owned_value(self.calculation_issues))
         _required_candidate_scope(self.candidate_scope)
         if self.molecular_identities and self.origin != "registry":
             raise ValueError("molecular_identities belong to a Registry reaction record")
@@ -1730,22 +1793,12 @@ class ReactionRecord:
             self._validate_observable_context()
         if not isinstance(self.transformation, dict):
             raise ValueError("reaction.transformation must be a mapping")
-        raw_family = self.family or ""
         object.__setattr__(
             self,
             "family",
-            canonical_family(raw_family) if self.family is not None else None,
+            canonical_family(self.family) if self.family is not None else None,
         )
-        object.__setattr__(
-            self,
-            "process",
-            canonical_process(
-                self.process,
-                family=raw_family,
-                third_body=self.equation_key[0],
-                surface=self.equation_key[1],
-            ),
-        )
+        object.__setattr__(self, "process", canonical_process(self.process))
         if self.stabilization is None and self.process in {"attachment", "recombination"}:
             object.__setattr__(self, "stabilization", "unspecified")
 
@@ -1797,19 +1850,6 @@ class ReactionRecord:
         return bool(self.energy_properties.keys() & REACTION_OBSERVABLE_DEFINITIONS.keys())
 
     @property
-    def threshold_eV(self) -> float | None:
-        """Read the channel threshold in eV without duplicating its declaration."""
-        return self.energy_value("threshold_eV")
-
-    @property
-    def delta_e_eV(self) -> float | None:
-        """Read the products-minus-reactants energy in eV when convertible."""
-        return self.energy_value("delta_e_eV")
-
-    def energy_value(self, quantity: str) -> float | None:
-        return _reaction_energy_value(self.energy_properties, quantity)
-
-    @property
     def reviewed(self) -> bool:
         return self.tier in REVIEWED_TIERS and self.status not in {"rejected", "conflicting"}
 
@@ -1821,7 +1861,13 @@ class ReactionRecord:
         energy declaration.
         """
         if self.is_observable:
-            return qualified_reaction_observable(self, claim) is not None
+            prop = self.energy_properties.get(claim)
+            return (
+                isinstance(prop, ReactionObservable)
+                and self.status not in {"rejected", "conflicting"}
+                and prop.reviewed_for(claim)
+                and property_has_point_qualifier(prop)
+            )
         return self.reviewed and review_scope_covers(self.review_scope, claim)
 
     @property
@@ -1869,17 +1915,22 @@ def _validate_reaction_observable(prop: Property, quantity: str) -> None:
         raise ValueError(f"{quantity} review_scope can approve only the stated observable")
 
 
-def qualified_reaction_observable(
+def reaction_observable_offer(
     record: ReactionRecord, quantity: str, *, allow_checked_calculation: bool = False
 ) -> ReactionObservable | None:
-    """The record can supply a reviewed declaration for display at its own conditions."""
+    """Offer a declared observable under its stated review and use policy.
+
+    This inspects the supplied declaration and assessment fields; it does not
+    validate originals or establish physical identity. Quantity evaluation
+    consumes these offers through a qualified evidence view.
+    """
     prop = record.energy_properties.get(quantity)
     return (
         prop
         if isinstance(prop, ReactionObservable)
         and record.status not in {"rejected", "conflicting"}
         and quantity in prop.review_scope
-        and property_usable_for(
+        and property_use_policy_allows(
             record, quantity, allow_checked_calculation=allow_checked_calculation
         )
         and property_has_point_qualifier(prop)
@@ -1905,6 +1956,7 @@ def reaction_energy_definition_compatible(prop: Property, quantity: str) -> bool
         return prop.definition in {
             None,
             "products_minus_reactants",
+            TOTAL_INTERNAL_STATE_DIFFERENCE,
         } and zero_kelvin_reference_compatible(prop)
     return False
 
@@ -1921,10 +1973,14 @@ def excitation_endpoint_issue(prop: Property, state: StateCandidate | None = Non
     definition = prop.definition
     if definition is None or definition == "level_energy_above_ground":
         return None
+    if definition in {"harmonic_fundamental", "rigid_rotor_at_equilibrium_geometry"}:
+        return (
+            "definition"
+            if state is not None and level_component_model(state, definition) is None
+            else None
+        )
     axis = {
         "adiabatic_0k_term_gap": "electronic",
-        "harmonic_fundamental": "vibrational",
-        "rigid_rotor_at_equilibrium_geometry": "rotational",
     }.get(definition)
     if axis is None or (
         state is not None and (sum(state.composition.values()) <= 1 or state.state.manifold != axis)
@@ -1945,20 +2001,53 @@ def channel_energy_status(record: ReactionRecord, quantity: str) -> str | None:
     return record.status if record.status in {"rejected", "conflicting"} else prop.status
 
 
-def property_usable_for(
+def calculation_originals_unavailable(
+    record: StateRecord | ReactionRecord, value: Property | Thermo | NumericDataset
+) -> bool:
+    """Whether this value depends on the originals which this record could not verify.
+
+    A separate measured/evaluated value is independent of an enclosing engine
+    report. Explicit references to the same originals and calculation source
+    assignments determine dependence, without changing the declared review.
+    """
+    if record.calculation_asset_error is None:
+        return False
+    assets = {asset.sha256 for asset in record.calculation_assets}
+    if any(
+        reference["sha256"] in assets for reference in document_references(value.source_declaration)
+    ):
+        return True
+    if value.provenance.provider is not None:
+        return value.provenance.provider == "psi4_calculation"
+    return value.method == "calculated" or (
+        value.method == "unknown" and record.provenance.provider == "psi4_calculation"
+    )
+
+
+def property_use_policy_allows(
     record: StateRecord | ReactionRecord,
     quantity: str,
     *,
     allow_checked_calculation: bool = False,
 ) -> bool:
-    """Qualify numerical use without approving a source or existence assertion.
+    """Inspect declared review and supplied calculation assessment for a use policy.
 
-    ``checked_quantities`` is populated only by the local original-report reader.
-    The explicit use policy never changes the preserved tier, status or scope.
+    This is a policy-support predicate, not a final numerical-use assessment.
+    The evidence view owns original/model qualification and target binding;
+    raw declarations alone do not establish those conclusions. No declaration
+    tier, status or scope is changed by the requested policy.
     """
     properties = record.properties if isinstance(record, StateRecord) else record.energy_properties
     prop = properties.get(quantity)
-    if prop is None or record.status in {"rejected", "conflicting"}:
+    if (
+        prop is None
+        or record.status in {"rejected", "conflicting"}
+        or calculation_originals_unavailable(record, prop)
+        or (
+            (issue := record.calculation_issues.get(quantity)) is not None
+            and issue.responsibility != "external_models"
+        )
+    ):
         return False
     return prop.reviewed_for(quantity) or (
         allow_checked_calculation
@@ -1970,21 +2059,21 @@ def property_usable_for(
     )
 
 
-def qualified_channel_energy(
+def channel_energy_offer(
     record: ReactionRecord, quantity: str, *, allow_checked_calculation: bool = False
 ) -> Property | None:
-    """Return the independently reviewed, compatible quantity, not its numerical use.
+    """Offer a policy-supported channel declaration with a compatible definition.
 
-    Parent channel review never qualifies this Property; rejection of the
-    enclosing declaration stops it. The caller must still check value, units,
-    declared uncertainty and competing records.
+    Parent channel review never approves this Property. Final quantity use
+    requires a qualified evidence view and evaluation of value, units,
+    applicability, uncertainty and competing sources.
     """
     prop = record.energy_properties.get(quantity)
     return (
         prop
         if prop is not None
         and channel_energy_status(record, quantity) not in {"rejected", "conflicting"}
-        and property_usable_for(
+        and property_use_policy_allows(
             record, quantity, allow_checked_calculation=allow_checked_calculation
         )
         and reaction_energy_definition_compatible(prop, quantity)
@@ -2158,7 +2247,17 @@ def normalized_reaction_energy_properties(
         # A portable Property has already resolved its source context.
         # Reloading it must not invent a link to the enclosing channel.
         context = None if "provenance" in entry and "source_declaration" in entry else source
-        prop = normalized_property(entry, default_source=context, quantity=str(name))
+        property_entry = {
+            key: value for key, value in entry.items() if key != "reaction_conditions"
+        }
+        if "reaction_conditions" in entry:
+            provenance, declaration = source_information(entry, context)
+            property_entry.update(provenance=asdict(provenance), source_declaration=declaration)
+        prop = normalized_property(
+            property_entry,
+            default_source=context,
+            quantity=str(name),
+        )
         if name in REACTION_OBSERVABLE_DEFINITIONS:
             prop = ReactionObservable(
                 **{item.name: getattr(prop, item.name) for item in fields(Property)},
@@ -2225,7 +2324,11 @@ def normalized_reaction_record(
     its declared claims. New source IDs occupy a reaction-record namespace,
     distinct from coefficient records. Portable overlays preserve that ID.
     """
-    provenance, declaration = source_information(record, default_source)
+    provenance, declaration = source_information(
+        record,
+        default_source,
+        native_record_id=record.get("record_id") if not preserved_record_id else None,
+    )
     source = _source_mapping(default_source) | _source_mapping(record.get("source"))
     status = str(record.get("status") or "imported")
     scopes = review_scope(record)
@@ -2264,7 +2367,7 @@ def normalized_reaction_record(
         method=scientific_method(record, default_source),
         review_scope=scopes,
         transformation=deepcopy(record.get("transformation", {})),
-        candidate_scope=record.get("candidate_scope", "nominate"),
+        candidate_scope=record.get("candidate_scope", "reference_only"),
         calculation_assets=calculation_assets(record),
     )
 
@@ -2293,14 +2396,14 @@ def reaction_record_payload(record: ReactionRecord) -> dict:
             name: asdict(prop) for name, prop in record.energy_properties.items()
         },
         "status": record.status,
-        "evidence_tier": record.tier,
+        "tier": record.tier,
         "source": record.source,
         "provenance": asdict(record.provenance),
         "source_declaration": deepcopy(record.source_declaration),
         "method": record.method,
         "review_scope": list(record.review_scope),
         "transformation": deepcopy(record.transformation),
-        "candidate_scope": record.candidate_scope if record.candidate_scope != "nominate" else None,
+        "candidate_scope": record.candidate_scope,
         "calculation_assets": [asset.payload() for asset in record.calculation_assets] or None,
     }
     return _portable_payload({name: value for name, value in payload.items() if value is not None})
@@ -2364,14 +2467,11 @@ def normalized_state_record(
     identifies this declaration. Neither properties nor a NASA fit assert that
     the state exists. Identification is supplied by the calling input adapter.
     """
-    provenance, declaration = source_information(record, default_source)
-    if not preserved_record_id and record.get("record_id") is not None:
-        native = record["record_id"]
-        if not isinstance(native, str) or not native.strip():
-            raise ValueError("record_id must be nonempty text")
-        if provenance.record_id not in {None, native}:
-            raise ValueError("state record_id contradicts source.record_id")
-        provenance = SourceRef(**(asdict(provenance) | {"record_id": native}))
+    provenance, declaration = source_information(
+        record,
+        default_source,
+        native_record_id=record.get("record_id") if not preserved_record_id else None,
+    )
     source = _source_mapping(default_source) | _source_mapping(record.get("source"))
     status = str(record.get("status") or "imported")
     tier = _declared_tier(record, evidence_tier(status))
@@ -2379,7 +2479,14 @@ def normalized_state_record(
     name = record.get("property")
     fit = record.get("thermo")
     if name:
-        properties[str(name)] = normalized_property(record, tier, source, quantity=str(name))
+        property_entry = {
+            item.name: record[item.name] for item in fields(Property) if item.name in record
+        }
+        property_entry["provenance"] = asdict(provenance)
+        property_entry["source_declaration"] = declaration
+        properties[str(name)] = normalized_property(
+            property_entry, tier, source, quantity=str(name)
+        )
     scopes = review_scope(record)
     return StateRecord(
         id=str(record.get("species") or candidate.id),
@@ -2404,9 +2511,7 @@ def normalized_state_record(
         degeneracy=normalized_number(record.get("degeneracy")),
         lifetime_s=normalized_number(record.get("lifetime_s")),
         members=tuple(record.get("members") or ()),
-        candidate_scope=record.get(
-            "candidate_scope", "reference_only" if STRUCTURE_IDENTITY in scopes else "nominate"
-        ),
+        candidate_scope=record.get("candidate_scope", "reference_only"),
         calculation_assets=calculation_assets(record),
     )
 
@@ -2419,7 +2524,8 @@ def state_record_payload(record: StateRecord) -> dict:
         "record_id": record.record_id,
         "phase": record.candidate.phase,
         "structure": record.candidate.structure,
-        "state": {"kind": state.kind, "label": state.label, "resolution": state.resolution},
+        "state": asdict(state),
+        "identity_scope": record.candidate.identity_scope,
         "properties": {name: asdict(prop) for name, prop in record.properties.items()},
         "thermo": asdict(record.thermo) if record.thermo is not None else None,
         "existence": record.existence,
@@ -2432,17 +2538,13 @@ def state_record_payload(record: StateRecord) -> dict:
         "lifetime_s": record.lifetime_s,
         "members": list(record.members),
         "status": record.status,
-        "evidence_tier": record.tier,
+        "tier": record.tier,
         "source": record.source,
         "provenance": asdict(record.provenance),
         "source_declaration": deepcopy(record.source_declaration),
         "method": record.method,
         "review_scope": list(record.review_scope),
-        "candidate_scope": (
-            record.candidate_scope
-            if record.asserts_structure or record.candidate_scope != "nominate"
-            else None
-        ),
+        "candidate_scope": record.candidate_scope,
         "calculation_assets": [asset.payload() for asset in record.calculation_assets] or None,
     }
     return _portable_payload({name: value for name, value in payload.items() if value is not None})
@@ -2459,7 +2561,7 @@ def selectable_state_record_id(record: StateRecord) -> str:
     )
 
 
-SelectableRecord = TypeVar("SelectableRecord", StateRecord, ReactionRecord)
+SelectableRecord = TypeVar("SelectableRecord", bound=StateRecord | ReactionRecord)
 
 
 def records_for_selection(
@@ -2564,9 +2666,24 @@ def normalized_dataset(
     allowed_asset_root: Path | None = None,
 ) -> NumericDataset:
     """Normalize either a Registry Dataset or one snapshot/overlay mapping."""
-
+    allowed = (
+        {item.name for item in fields(NumericDataset)}
+        | DATASET_TARGET_FIELDS
+        | {
+            # Flat reaction snapshots also carry the enclosing record's roles.
+            "calculation_assets",
+            "record_id",
+            "energy_properties",
+            "transformation",
+            "candidate_scope",
+        }
+    )
+    if unsupported := record.keys() - allowed:
+        raise ValueError("unsupported dataset fields: " + ", ".join(sorted(unsupported)))
     source = _source_mapping(default_source) | _source_mapping(record.get("source"))
-    provenance, declaration = source_information(record, default_source)
+    provenance, declaration = source_information(
+        record, default_source, native_record_id=record.get("record_id")
+    )
     status = str(record.get("status") or "imported")
     form = str(record.get("form") or "reference_only")
     parameters = record.get("parameters")
@@ -2601,14 +2718,12 @@ def normalized_dataset(
         parameters={
             key: number
             for key, value in parameters.items()
-            if key != "source_unit"
-            and (number := normalized_number(value, f"dataset.parameters.{key}")) is not None
+            if (number := normalized_number(value, f"dataset.parameters.{key}")) is not None
         },
         asset=asset,
         validity=_validity(record.get("validity"), _text(record.get("independent_variable"))),
         uncertainty=_uncertainty(
             record.get("uncertainty"),
-            parameters,
             _text(record.get("unit")),
             kind,
         ),
@@ -2616,12 +2731,7 @@ def normalized_dataset(
         status=status,
         tier=_declared_tier(record, evidence_tier(status)),
         reaction_order=normalized_number(record.get("reaction_order"), "dataset.reaction_order"),
-        parameter_units=(
-            {"source_value": str(parameters["source_unit"])}
-            if parameters.get("source_unit")
-            else {}
-        )
-        | _strings(record.get("parameter_units") or {}),
+        parameter_units=_strings(record.get("parameter_units") or {}),
         reference_temperature_K=normalized_number(
             record.get("reference_temperature_K"), "dataset.reference_temperature_K"
         ),
@@ -2702,16 +2812,16 @@ def _validity_conditions(data: object, name: str) -> dict[str, object]:
 
 def _uncertainty(
     data: object,
-    parameters: dict,
     parent_unit: str | None = None,
     quantity_kind: str | None = None,
 ) -> Uncertainty | None:
     if data is None:
-        factor = normalized_number(parameters.get("uncertainty_factor"))
-        relative = normalized_number(parameters.get("relative_uncertainty"))
-        return Uncertainty(factor, relative) if factor is not None or relative is not None else None
+        return None
     if not isinstance(data, dict):
         raise ValueError("uncertainty must be a mapping")
+    unsupported = data.keys() - {"factor", "relative", "absolute", "note", "unit"}
+    if unsupported:
+        raise ValueError("unsupported uncertainty fields: " + ", ".join(sorted(unsupported)))
     absolute, conversion = _absolute_uncertainty(data, parent_unit, quantity_kind)
     note = "; ".join(text for text in (_text(data.get("note")), conversion) if text) or None
     return Uncertainty(

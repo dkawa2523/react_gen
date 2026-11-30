@@ -11,8 +11,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from reactgen.calculation_originals import SPIN_SQUARED_TOLERANCE
+from reactgen.calculation_inputs import Model
 from reactgen.elements import ATOMIC_NUMBERS
+from reactgen.stationary_models import SPIN_SQUARED_TOLERANCE
 from reactgen.thermo import molecular_motion
 from reactgen.units import BOHR_M
 
@@ -21,24 +22,6 @@ BOHR_ANGSTROM = BOHR_M * 1e10
 
 class BackendError(RuntimeError):
     """Psi4 could not execute the requested calculation."""
-
-
-@dataclass(frozen=True)
-class Model:
-    method: str
-    basis: str
-
-    @classmethod
-    def from_document(cls, value: object) -> Model:
-        if not isinstance(value, dict) or set(value) != {"method", "basis"}:
-            raise ValueError("model needs method and basis")
-        return cls(_text(value["method"], "model.method"), _text(value["basis"], "model.basis"))
-
-
-def _text(value: object, name: str) -> str:
-    if not isinstance(value, str) or not value.strip() or any(c.isspace() for c in value):
-        raise ValueError(f"{name} must be a nonempty Psi4 name")
-    return value.lower()
 
 
 def _coordinate(value: object, name: str) -> tuple[float, float, float]:
@@ -265,10 +248,9 @@ class Psi4:
         geometry: Geometry,
         *,
         optimize_options: dict | None = None,
-        molecule: Any = None,
     ) -> StationaryPoint:
         engine = self.engine
-        molecule = self.molecule(geometry) if molecule is None else molecule
+        molecule = self.molecule(geometry)
         modes: tuple[float, ...]
         vectors: tuple[tuple[float, ...], ...]
         if len(geometry.atoms) == 1:

@@ -12,16 +12,20 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from itertools import combinations, pairwise
 from math import exp, inf, isclose, isfinite, log
+from typing import TypeGuard
 
 from reactgen.case import Conditions
 from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest, bound_request
 from reactgen.evidence import ReactionEvidence, dataset_for_reaction
 from reactgen.model import (
     ELECTRON,
     ReactionCandidate,
     Requirement,
     binary_collision_partners,
+    reaction_scope_processes,
 )
+from reactgen.process import heavy_level_classification
 from reactgen.qualification import (
     checked_use,
     competing_reaction_records,
@@ -32,21 +36,83 @@ from reactgen.records import (
     NumericDataset,
     Property,
     ReactionRecord,
+    calculation_originals_unavailable,
+    channel_energy_offer,
     channel_energy_status,
     energy_declarations_agree,
     energy_properties_equivalent,
     property_energy_bounds,
-    qualified_channel_energy,
     reaction_energy_definition_compatible,
     review_scope_covers,
     scientific_datasets_equivalent,
 )
 from reactgen.screening import CollisionCondition, resolve_collision
-from reactgen.selection import NUMERICAL_QUANTITIES, DataSelection, QuantitySelection
+from reactgen.selection import (
+    NUMERICAL_QUANTITIES,
+    DataSelection,
+    QuantitySelection,
+    ranked_candidates,
+)
 from reactgen.units import EV_PER_K, canonical_axis_unit, energy_eV, numerical_unit, quantity_value
 
 _ENTRANCE_ENERGIES = frozenset({"collision_energy", "electron_energy", "ion_energy"})
 _OPERATING_PRESSURES = frozenset({"gas_pressure", "pressure"})
+INTERNAL_ENERGY_TRANSFER = "internal_to_translational_energy_transfer"
+TARGET_ENERGY_TRANSFER = "projectile_to_target_translational_energy_transfer"
+ENERGY_TRANSFER_DEFINITIONS = frozenset({INTERNAL_ENERGY_TRANSFER, TARGET_ENERGY_TRANSFER})
+THERMAL_TRANSFER_MODEL = "two_maxwellians_common_bulk_velocity"
+
+
+def is_internal_relaxation(reaction: ReactionCandidate) -> bool:
+    """Use the shared physical classifier, including before a candidate is registered."""
+    if reaction.process in {"v_t_relaxation", "r_t_relaxation"}:
+        return True
+    states = {
+        term.species: state
+        for term in reaction.reactants + reaction.products
+        if (state := parse_state_id(term.species)) is not None
+    }
+    return heavy_level_classification(reaction, states) in {"v_t_relaxation", "r_t_relaxation"}
+
+
+def energy_transfer_value_in_range(
+    value: float, dataset: NumericDataset, reaction: ReactionCandidate, conditions: Conditions
+) -> bool:
+    """Check the signed source observable in its declared collision model.
+
+    With a common bulk velocity two Maxwellian populations exchange net energy
+    from hot to cold; equality gives zero (Banks 1966, Scientific Report 271, Sec. II).
+    A stationary beam target instead has nonnegative gain. These are source
+    consistency conditions, not a calculated energy-transfer coefficient.
+    """
+    if dataset.observable == INTERNAL_ENERGY_TRANSFER:
+        return value >= 0 or not is_internal_relaxation(reaction)
+    scope = dataset.validity.unresolved_conditions if dataset.validity else {}
+    axis = dataset.independent_variable or (dataset.validity.quantity if dataset.validity else None)
+    if axis not in _ENTRANCE_ENERGIES:
+        target_temperature = scope.get("target_temperature_K")
+        projectile_temperature = conditions.projectile_temperature_K
+        if (
+            scope.get("distribution_model") != THERMAL_TRANSFER_MODEL
+            or projectile_temperature is None
+            or not _positive_temperature(target_temperature)
+        ):
+            return True  # The unsupported/incomplete source remains unavailable.
+        return not (
+            (projectile_temperature > target_temperature and value < 0)
+            or (projectile_temperature < target_temperature and value > 0)
+            or (projectile_temperature == target_temperature and value != 0)
+        )
+    return value >= 0
+
+
+def _positive_temperature(value: object) -> TypeGuard[int | float]:
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and isfinite(value)
+        and value > 0
+    )
 
 
 @dataclass(frozen=True)
@@ -69,6 +135,9 @@ class DatasetAssessment:
     scope: str = ""
     requirements: tuple[Requirement, ...] = ()
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "requirements", tuple(self.requirements))
+
 
 @dataclass(frozen=True)
 class DataUse:
@@ -88,6 +157,10 @@ class DataUse:
     )
     requirements: tuple[Requirement, ...] = ()
 
+    def __post_init__(self) -> None:
+        for name in ("datasets", "disagreements", "requirements"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+
 
 def data_use(
     reaction: ReactionCandidate,
@@ -103,22 +176,15 @@ def data_use(
     selection = evidence.selection if selection is None else selection
     if selection is not None and not isinstance(selection, DataSelection):
         raise ValueError("selection must be a validated DataSelection")
-    selection = selection or DataSelection()
+    selection = (selection or DataSelection()).bound(conditions)
     evidence = replace(evidence, selection=selection, target=reaction.id)
     grouped: dict[str, list[NumericDataset]] = {}
-    parents: dict[str, list[ReactionRecord | None]] = {}
     offers: list[tuple[ReactionRecord | None, tuple[NumericDataset, ...]]] = [
         (None, evidence.overlay_datasets)
     ] + [(record, record.datasets) for record in evidence.records]
     for parent, datasets in offers:
-        source = (
-            parent
-            if parent is not None and (evidence.structure_aliases or parent.molecular_identities)
-            else None
-        )
         for dataset in datasets:
-            dataset = dataset_for_reaction(dataset, reaction, source=source)
-            parents.setdefault(dataset.id, []).append(parent)
+            dataset = dataset_for_reaction(dataset, reaction, source=parent)
             group = grouped.setdefault(dataset.id, [])
             if all(not scientific_datasets_equivalent(dataset, held) for held in group):
                 group.append(dataset)
@@ -147,12 +213,7 @@ def data_use(
             )
             continue
         dataset = group[0]
-        parent_statuses = [
-            None if parent is None else (parent.id, parent.status) for parent in parents[dataset_id]
-        ]
-        result = parent_qualification(dataset, parent_statuses) or assess_dataset(
-            dataset, reaction, evidence, conditions, collision=collision
-        )
+        result = assess_dataset(dataset, reaction, evidence, conditions, collision=collision)
         assessed.append(result)
         if result.status in {"valid", "needs_input"}:
             accepted.append((dataset, result))
@@ -168,14 +229,28 @@ def data_use(
             reason="rate-coefficient use requires a conserved reaction equation",
             datasets=results,
         )
-    selected, notes = _selection_candidates(accepted, evidence.datasets, selection, reaction)
+    selected, notes = _selection_candidates(
+        accepted, evidence.datasets, selection, reaction, conditions
+    )
     use = _purpose_use(native_quantity, accepted, selected, results, reaction)
     facts = [
         item
         for item in (*accepted, *known)
         if native_quantity is None or item[0].kind == native_quantity
     ]
-    use = _known_scope_conflict(use, accepted, facts, evidence.datasets, selection, reaction)
+    use = _known_scope_conflict(
+        use,
+        accepted
+        if native_quantity is not None
+        else [item for item in accepted if item[0].kind != "energy_transfer_coefficient"],
+        facts
+        if native_quantity is not None
+        else [item for item in facts if item[0].kind != "energy_transfer_coefficient"],
+        evidence.datasets,
+        selection,
+        reaction,
+        conditions,
+    )
     disagreement_ids = {
         dataset.id
         for left, right in combinations(facts, 2)
@@ -221,10 +296,11 @@ def _known_scope_conflict(
     offered: tuple[NumericDataset, ...],
     selection: DataSelection,
     reaction: ReactionCandidate,
+    conditions: Conditions,
 ) -> DataUse:
     if accepted or use.status != "unavailable":
         return use
-    scoped, _ = _selection_candidates(facts, offered, selection, reaction)
+    scoped, _ = _selection_candidates(facts, offered, selection, reaction, conditions)
     if not scoped:
         return use
     requirements = _requirements(*(result.requirements for _, result in scoped))
@@ -263,7 +339,7 @@ def _purpose_use(
         return replace(
             _choose_data(selected, results, reaction, coefficient_use=False)
             if selected
-            else _requested_use(accepted, selected, results, reaction),
+            else _requested_use(accepted, selected, results, reaction, coefficient_use=False),
             scope="Native numerical quantity under its declared conditions; "
             "coefficient-producing conversions are separate requests.",
         )
@@ -271,25 +347,18 @@ def _purpose_use(
 
 
 def parent_qualification(
-    dataset: NumericDataset, parents: list[tuple[str, str] | None]
+    dataset: NumericDataset, parents: list[ReactionRecord | None]
 ) -> DatasetAssessment | None:
-    """A stopped offer cannot approve its data or invalidate an independent offer."""
-    if dataset.status in {"rejected", "conflicting"} or any(
-        parent is None or parent[1] not in {"rejected", "conflicting"} for parent in parents
-    ):
+    """Stopped or damaged offers do not invalidate an independent usable offer."""
+    if dataset.status in {"rejected", "conflicting"} or not parents:
         return None
-    stopped = sorted(parent for parent in parents if parent is not None)
-    conflict = any(status == "conflicting" for _, status in stopped)
-    requirements = tuple(
-        Requirement(
-            "source_review",
-            identifier,
-            "record_status",
-            f"containing reaction record {identifier!r} is {status}; "
-            "its numerical declaration is not independently qualified",
-        )
-        for identifier, status in stopped
+    restrictions = tuple(
+        None if parent is None else _parent_restriction(dataset, parent) for parent in parents
     )
+    if any(item is None for item in restrictions):
+        return None
+    requirements = tuple(item for item in restrictions if item is not None)
+    conflict = any(parent is not None and parent.status == "conflicting" for parent in parents)
     return _dataset_result(
         dataset,
         "conflict" if conflict else "invalid",
@@ -298,22 +367,51 @@ def parent_qualification(
     )
 
 
+def _parent_restriction(dataset: NumericDataset, parent: ReactionRecord) -> Requirement | None:
+    if parent.status in {"rejected", "conflicting"}:
+        return Requirement(
+            "source_review",
+            parent.id,
+            "record_status",
+            f"containing reaction record {parent.id!r} is {parent.status}; "
+            "its numerical declaration is not independently qualified",
+        )
+    if calculation_originals_unavailable(parent, dataset):
+        return Requirement(
+            "source_information",
+            parent.id,
+            dataset.kind,
+            f"repair the calculation originals: {parent.calculation_asset_error}",
+        )
+    return None
+
+
 def _requested_use(
     accepted: list[tuple[NumericDataset, DatasetAssessment]],
     selected: list[tuple[NumericDataset, DatasetAssessment]],
     results: tuple[DatasetAssessment, ...],
     reaction: ReactionCandidate,
+    *,
+    coefficient_use: bool = True,
 ) -> DataUse:
     """Apply coefficient-purpose compatibility after a source request."""
+    if coefficient_use:
+        accepted = [item for item in accepted if item[0].kind != "energy_transfer_coefficient"]
+        selected = [item for item in selected if item[0].kind != "energy_transfer_coefficient"]
     applicable_to_rate = [
         (dataset, result) for dataset, result in selected if _coefficient_observable(dataset)
     ]
     if not accepted:
-        conflict = any(item.status == "conflict" for item in results)
-        unresolved = tuple(
-            item for item in results if item.status not in {"invalid", "out_of_range"}
+        rate_results = tuple(
+            item
+            for item in results
+            if not coefficient_use or item.kind != "energy_transfer_coefficient"
         )
-        relevant = unresolved or results
+        conflict = any(item.status == "conflict" for item in rate_results)
+        unresolved = tuple(
+            item for item in rate_results if item.status not in {"invalid", "out_of_range"}
+        )
+        relevant = unresolved or rate_results
         requirements = _requirements(*(item.requirements for item in relevant))
         status = (
             "conflict"
@@ -357,7 +455,7 @@ def _requested_use(
     elif not applicable_to_rate:
         return DataUse(
             "unavailable",
-            "native momentum-transfer curves do not determine "
+            "native transport or energy-transfer quantities do not determine "
             "a reaction collision-rate coefficient",
             datasets=results,
             requirements=tuple(
@@ -381,10 +479,14 @@ def _coefficient_observable(dataset: NumericDataset) -> bool:
     momentum weighting of transport cross sections defines a different quantity;
     an energy-distribution integral alone cannot remove that weighting.
     """
-    return dataset.kind != "cross_section" or dataset.observable not in {
-        "momentum_transfer",
-        "effective_momentum_transfer",
-    }
+    return dataset.kind != "energy_transfer_coefficient" and (
+        dataset.kind != "cross_section"
+        or dataset.observable
+        not in {
+            "momentum_transfer",
+            "effective_momentum_transfer",
+        }
+    )
 
 
 def _selection_candidates(
@@ -392,19 +494,20 @@ def _selection_candidates(
     offered: tuple[NumericDataset, ...],
     selection: DataSelection,
     reaction: ReactionCandidate,
+    conditions: Conditions,
 ) -> tuple[list[tuple[NumericDataset, DatasetAssessment]], list[str]]:
     selected = []
     notes: list[str] = []
     kinds = sorted(
         {dataset.kind for dataset in offered}
         | (
-            (set(selection.quantities) | set(selection.targets.get(reaction.id, {})))
+            (set(selection.quantities) | selection.target_quantities().get(reaction.id, set()))
             & NUMERICAL_QUANTITIES
         )
     )
     for kind in kinds:
         group = [(dataset, result) for dataset, result in accepted if dataset.kind == kind]
-        policy = selection.for_quantity(kind, reaction.id)
+        policy = selection.for_request(bound_request(DataRequest(reaction.id, kind), conditions))
         if policy is None:
             selected.extend(group)
             continue
@@ -451,17 +554,14 @@ def _requested_candidates(
                 f"data_selection {kind}: record {policy.record!r} contradicts only restrictions"
             )
         return [(dataset, result) for dataset, result in eligible if dataset.id == policy.record]
-    allowed = [
-        (dataset, result) for dataset, result in eligible if policy.allows(*_source_axes(dataset))
-    ]
-    if policy.mode == "only" or not allowed:
-        return allowed
-    best_rank = min(policy.rank(*_source_axes(dataset)) for dataset, _ in allowed)
-    return [
-        (dataset, result)
-        for dataset, result in allowed
-        if policy.rank(*_source_axes(dataset)) == best_rank
-    ]
+    return ranked_candidates(
+        (
+            (offer, policy.rank(*_source_axes(offer[0])))
+            for offer in eligible
+            if policy.allows(*_source_axes(offer[0]))
+        ),
+        prefer=policy.mode == "prefer",
+    )
 
 
 def _request_reason(
@@ -694,6 +794,10 @@ def _dataset_result(
             "Native rate coefficient at supplied conditions; channel occurrence "
             "and reaction rates are undetermined."
         ),
+        "energy_transfer_coefficient": (
+            "Signed energy transfer per binary event-rate density under the source's "
+            "declared definition and conditions; no temperature evolution is computed."
+        ),
     }.get(
         dataset.kind,
         "Unsupported native numerical quantity; evaluation and coefficient use "
@@ -720,8 +824,34 @@ def assess_dataset(
     *,
     collision: CollisionCondition | None = None,
 ) -> DatasetAssessment:
-    dataset = dataset_for_reaction(dataset, reaction)
     evidence = replace(evidence, target=reaction.id)
+    parents: list[ReactionRecord | None] = [
+        record
+        for record in evidence.records
+        if any(item.id == dataset.id for item in record.datasets)
+    ]
+    original_parents = [
+        parent
+        for parent in parents
+        if parent is not None
+        and any(scientific_datasets_equivalent(item, dataset) for item in parent.datasets)
+    ]
+    if original_parents:
+        projections = tuple(
+            dataset_for_reaction(dataset, reaction, source=parent) for parent in original_parents
+        )
+        if any(
+            not scientific_datasets_equivalent(projections[0], projected)
+            for projected in projections[1:]
+        ):
+            raise ValueError(f"dataset {dataset.id} has conflicting parent channel projections")
+        dataset = projections[0]
+    else:
+        dataset = dataset_for_reaction(dataset, reaction)
+    if any(item.id == dataset.id for item in evidence.overlay_datasets):
+        parents.append(None)
+    if parent_problem := parent_qualification(dataset, parents):
+        return parent_problem
     declaration = dataset_declaration_assessment(dataset, reaction)
     if declaration is not None and declaration.status != "unreviewed":
         return declaration
@@ -947,13 +1077,208 @@ def dataset_applicability(
         )
     )
     requirements, out_of_range = _application_requirements(dataset, conditions, point.value)
+    if dataset.kind == "energy_transfer_coefficient":
+        transfer_requirements, transfer_outside = _energy_transfer_applicability(
+            dataset, reaction, conditions
+        )
+        requirements = _requirements(requirements, transfer_requirements)
+        out_of_range = out_of_range or transfer_outside
     return point, _requirements(requirements, source_requirements), out_of_range
+
+
+def _energy_transfer_applicability(
+    dataset: NumericDataset, reaction: ReactionCandidate, conditions: Conditions
+) -> tuple[tuple[Requirement, ...], bool]:
+    """Bind a directional direct transfer to either explicit supported population model."""
+    if dataset.observable != TARGET_ENERGY_TRANSFER:
+        return (), False
+    scope = dataset.validity.unresolved_conditions if dataset.validity else {}
+    axis = dataset.independent_variable or (dataset.validity.quantity if dataset.validity else None)
+    if (
+        axis == "projectile_temperature"
+        or {"distribution_model", "target_temperature_K"} & scope.keys()
+    ):
+        return _thermal_transfer_applicability(dataset, reaction, conditions)
+    if axis not in _ENTRANCE_ENERGIES:
+        return (
+            (
+                Requirement(
+                    "external_models",
+                    dataset.id,
+                    "two_population_energy_transfer",
+                    "use a source collision-energy coordinate for a stationary-target beam, "
+                    "or projectile_temperature for two explicit Maxwellian populations "
+                    "with a common bulk velocity",
+                ),
+            ),
+            False,
+        )
+    partners = binary_collision_partners(reaction.reactants)
+    written_roles = tuple(scope.get(name) for name in ("projectile_state", "target_state"))
+    roles = tuple(
+        parse_state_id(value) if isinstance(value, str) else None for value in written_roles
+    )
+    role_ids = tuple(role.id for role in roles if role is not None)
+    frame = _energy_frame(scope.get("energy_frame"))
+    if (
+        partners is None
+        or any(role is None for role in roles)
+        or frame is None
+        or scope.get("target_at_rest") is not True
+        or sorted(role_ids) != sorted(partners)
+    ):
+        return (
+            (
+                Requirement(
+                    "source_information",
+                    dataset.id,
+                    "energy_transfer_collision_roles",
+                    "the directional source must identify its entrance projectile, "
+                    "stationary target and energy frame",
+                ),
+            ),
+            False,
+        )
+    pair = conditions.collision_pair_index.get((min(partners), max(partners)))
+    specified = pair[1] if pair else conditions
+    if (
+        specified.projectile_state is None
+        or specified.target_state is None
+        or specified.collision_energy_frame is None
+        or specified.target_at_rest is not True
+    ):
+        return (
+            (
+                Requirement(
+                    "user_inputs",
+                    reaction.id,
+                    "conditions.collision_pairs",
+                    "specify the projectile, stationary target, frame and collision energy for "
+                    "this directional transfer",
+                ),
+            ),
+            False,
+        )
+    if (
+        specified.projectile_state,
+        specified.target_state,
+    ) != role_ids or specified.collision_energy_frame != frame:
+        return (), True
+    return (), False
+
+
+def _thermal_transfer_applicability(
+    dataset: NumericDataset, reaction: ReactionCandidate, conditions: Conditions
+) -> tuple[tuple[Requirement, ...], bool]:
+    """Use one source temperature axis at its explicitly fixed secondary temperature."""
+    scope = dataset.validity.unresolved_conditions if dataset.validity else {}
+    axis = dataset.independent_variable or (dataset.validity.quantity if dataset.validity else None)
+    model = scope.get("distribution_model")
+    if model is None:
+        return (
+            (
+                Requirement(
+                    "source_information",
+                    dataset.id,
+                    "distribution_model",
+                    "identify the source's population distribution model",
+                ),
+            ),
+            False,
+        )
+    if model != THERMAL_TRANSFER_MODEL or axis != "projectile_temperature":
+        return (
+            (
+                Requirement(
+                    "external_models",
+                    dataset.id,
+                    "thermal_transfer_model",
+                    "this source's distribution model or temperature coordinate is unsupported",
+                ),
+            ),
+            False,
+        )
+    target_temperature = scope.get("target_temperature_K")
+    partners = binary_collision_partners(reaction.reactants)
+    written_roles = tuple(scope.get(name) for name in ("projectile_state", "target_state"))
+    roles = tuple(
+        parse_state_id(value) if isinstance(value, str) else None for value in written_roles
+    )
+    role_ids = tuple(role.id for role in roles if role is not None)
+    if (
+        not _positive_temperature(target_temperature)
+        or partners is None
+        or len(role_ids) != 2
+        or sorted(role_ids) != sorted(partners)
+    ):
+        return (
+            (
+                Requirement(
+                    "source_information",
+                    dataset.id,
+                    "thermal_transfer_populations",
+                    "identify the source entrance populations and fixed positive "
+                    "target temperature",
+                ),
+            ),
+            False,
+        )
+    if conditions.distribution_model not in {None, THERMAL_TRANSFER_MODEL}:
+        return (
+            (
+                Requirement(
+                    "external_models",
+                    reaction.id,
+                    "distribution_model",
+                    "the requested population distribution model is unsupported",
+                ),
+            ),
+            False,
+        )
+    required = (
+        "projectile_state",
+        "target_state",
+        "projectile_temperature_K",
+        "target_temperature_K",
+        "distribution_model",
+    )
+    missing = tuple(
+        Requirement(
+            "user_inputs",
+            reaction.id,
+            f"conditions.{name}",
+            "supply the two named thermal populations, temperatures and distribution model",
+        )
+        for name in required
+        if getattr(conditions, name) is None
+    )
+    if missing:
+        return missing, False
+    if (
+        conditions.projectile_state,
+        conditions.target_state,
+    ) != role_ids or conditions.target_temperature_K != target_temperature:
+        return (), True
+    return (), False
 
 
 def _handled_coordinate_declarations(dataset: NumericDataset) -> frozenset[str]:
     validity = dataset.validity
     if validity is None:
         return frozenset()
+    if (
+        dataset.kind == "energy_transfer_coefficient"
+        and dataset.observable == TARGET_ENERGY_TRANSFER
+        and (
+            dataset.independent_variable == "projectile_temperature"
+            or validity.quantity == "projectile_temperature"
+            or {"distribution_model", "target_temperature_K"}
+            & validity.unresolved_conditions.keys()
+        )
+    ):
+        return frozenset(
+            {"distribution_model", "target_temperature_K", "projectile_state", "target_state"}
+        )
     if dataset.kind == "cross_section":
         return (
             frozenset({"energy_frame"})
@@ -961,7 +1286,9 @@ def _handled_coordinate_declarations(dataset: NumericDataset) -> frozenset[str]:
             else frozenset()
         )
     if {dataset.independent_variable, validity.quantity} & _ENTRANCE_ENERGIES:
-        return frozenset({"energy_frame", "projectile_state", "target_state"})
+        return frozenset({"energy_frame", "projectile_state", "target_state"}) | (
+            {"target_at_rest"} if dataset.kind == "energy_transfer_coefficient" else set()
+        )
     return frozenset()
 
 
@@ -1184,7 +1511,9 @@ def _evaluated_dataset(
         value *= unit[1]
         if not isfinite(value) or (
             value == 0
-            and (native_value > 0 or (dataset.form == "arrhenius" and dataset.parameters["A"] > 0))
+            and (
+                native_value != 0 or (dataset.form == "arrhenius" and dataset.parameters["A"] != 0)
+            )
         ):
             reason = (
                 "the numerical arithmetic cannot represent a finite positive value for "
@@ -1204,7 +1533,11 @@ def _evaluated_dataset(
                     ),
                 ),
             )
-        if value < 0.0 or (dataset.kind == "sticking_coefficient" and value > 1.0):
+        if (
+            not energy_transfer_value_in_range(value, dataset, reaction, conditions)
+            if dataset.kind == "energy_transfer_coefficient"
+            else value < 0.0 or (dataset.kind == "sticking_coefficient" and value > 1.0)
+        ):
             return _dataset_result(
                 dataset,
                 "invalid",
@@ -1250,6 +1583,25 @@ def _observable_matches(dataset: NumericDataset, reaction: ReactionCandidate) ->
         return dataset.observable == "reaction_rate"
     if dataset.kind == "sticking_coefficient":
         return dataset.observable == "sticking_probability"
+    if dataset.kind == "energy_transfer_coefficient":
+        if (
+            reaction.family not in {"ion", "neutral"}
+            or reaction.surface is not None
+            or reaction.third_body is not None
+            or binary_collision_partners(reaction.reactants) is None
+            or binary_collision_partners(reaction.products) is None
+        ):
+            return False
+        if dataset.observable == TARGET_ENERGY_TRANSFER:
+            return reaction.process == "elastic"
+        return dataset.observable == INTERNAL_ENERGY_TRANSFER and reaction.process in {
+            "v_t_relaxation",
+            "r_t_relaxation",
+            "level_transfer",
+            "quenching",
+            "ion_induced_excitation",
+            "ion_induced_deexcitation",
+        }
     if dataset.kind != "cross_section":
         return False
     allowed = {"reaction", reaction.process}
@@ -1257,6 +1609,12 @@ def _observable_matches(dataset: NumericDataset, reaction: ReactionCandidate) ->
         allowed = {"elastic", "momentum_transfer", "effective_momentum_transfer"}
     elif reaction.process == "resonant_charge_exchange":
         allowed = {"charge_exchange", "momentum_transfer"}
+    elif reaction.process == "ion_pair_formation" and reaction.family == "ion":
+        allowed.update(
+            reaction_scope_processes(
+                reaction.process, None, reaction.transformation, family=reaction.family
+            )
+        )
     return dataset.observable in allowed
 
 
@@ -1326,7 +1684,11 @@ def _validity_problem(dataset: NumericDataset) -> str | None:
 
 def _constant_problem(dataset: NumericDataset) -> str | None:
     value = dataset.parameters.get("value")
-    if value is None or not isfinite(value) or value < 0.0:
+    if (
+        value is None
+        or not isfinite(value)
+        or (value < 0.0 and dataset.kind != "energy_transfer_coefficient")
+    ):
         return "constant must be finite and non-negative"
     if dataset.kind == "sticking_coefficient" and value > 1.0:
         return "sticking probability must be between zero and one"
@@ -1340,13 +1702,14 @@ def _arrhenius_problem(dataset: NumericDataset) -> str | None:
         "electron_temperature",
         "ion_temperature",
         "surface_temperature",
+        "projectile_temperature",
+        "target_temperature",
     }:
         return "Arrhenius requires a declared temperature quantity"
     if {"A", "b", "Ea"} - dataset.parameters.keys():
         return "Arrhenius requires A, b, Ea in the declared convention"
-    if (
-        not all(isfinite(dataset.parameters[name]) for name in ("A", "b", "Ea"))
-        or dataset.parameters["A"] < 0.0
+    if not all(isfinite(dataset.parameters[name]) for name in ("A", "b", "Ea")) or (
+        dataset.parameters["A"] < 0.0 and dataset.kind != "energy_transfer_coefficient"
     ):
         return "Arrhenius parameters must be finite and A non-negative"
     reference = dataset.reference_temperature_K
@@ -1367,7 +1730,9 @@ def _table_problem(
         return "table is missing or is not a two-column finite numerical table"
     if any(right[0] <= left[0] for left, right in pairwise(points)):
         return "table coordinates must increase strictly"
-    if any(x < 0.0 or y < 0.0 for x, y in points):
+    if any(
+        x < 0.0 or (y < 0.0 and dataset.kind != "energy_transfer_coefficient") for x, y in points
+    ):
         return "table coordinates and values must be non-negative"
     if dataset.kind == "sticking_coefficient" and any(y > 1.0 for _, y in points):
         return "sticking probability must be between zero and one throughout the table"
@@ -1454,7 +1819,7 @@ def _threshold_on_curve_axis(
     declaration = prop.source_declaration
     if not isinstance(declaration, dict) or prop.value is None:
         return None
-    threshold_frame = _energy_frame(declaration.get("energy_frame", declaration.get("frame")))
+    threshold_frame = _energy_frame(declaration.get("energy_frame"))
     if threshold_frame is None:
         return None
     if frame == threshold_frame:
@@ -1497,7 +1862,7 @@ def _threshold_declaration_bound(
         (record, compatible)
         for record in evidence.exact_records
         if (
-            prop := qualified_channel_energy(
+            prop := channel_energy_offer(
                 record, "threshold_eV", allow_checked_calculation=checked_use(policy)
             )
         )
@@ -1697,9 +2062,9 @@ def _arrhenius(dataset: NumericDataset, temperature_K: float) -> float | None:
     if scale == 0:
         return amplitude
     try:
-        return exp(log(amplitude) + scale)
+        return (1.0 if amplitude > 0 else -1.0) * exp(log(abs(amplitude)) + scale)
     except OverflowError:
-        return float("inf")
+        return float("inf") if amplitude > 0 else -float("inf")
 
 
 def _table_value(dataset: NumericDataset, coordinate: float) -> float | None:
@@ -1800,8 +2165,7 @@ def _conflicting(
     for (left, first), (right, second) in combinations(assessed, 2):
         if not _same_quantity(left, right, reaction):
             continue
-        left_scope = left.validity.unresolved_conditions if left.validity is not None else {}
-        right_scope = right.validity.unresolved_conditions if right.validity is not None else {}
+        left_scope, right_scope = (_comparison_scope(dataset) for dataset in (left, right))
         if left_scope != right_scope:
             # A numerical disagreement requires a common physical scope. These
             # declarations are retained but their applicability is unevaluated.
@@ -1824,6 +2188,23 @@ def _conflicting(
             if _disagree(left, right, left_value, right_value, reaction):
                 return True
     return False
+
+
+def _comparison_scope(dataset: NumericDataset) -> dict:
+    """Compare source coordinates using the same explicit roles and frame vocabulary.
+
+    This is a disposable comparison view. Original declarations and unknown
+    auxiliary conditions stay intact; no absent role or physical model is filled.
+    """
+    scope = dict(dataset.validity.unresolved_conditions) if dataset.validity is not None else {}
+    for name in ("projectile_state", "target_state"):
+        written = scope.get(name)
+        state = parse_state_id(written) if isinstance(written, str) else None
+        if state is not None:
+            scope[name] = state.id
+    if (frame := _energy_frame(scope.get("energy_frame"))) is not None:
+        scope["energy_frame"] = frame
+    return scope
 
 
 def _sample_value(
@@ -1874,3 +2255,58 @@ def _bounds(
         return value, value
     bounds = dataset.uncertainty.bounds(value / unit[1])
     return (bounds[0] * unit[1], bounds[1] * unit[1]) if bounds is not None else (value, value)
+
+
+def energy_transfer_nominal_disagreement(
+    dataset: NumericDataset, direct_value: float, derived_value: float, reaction: ReactionCandidate
+) -> bool:
+    """Compare a model's nominal point with the direct source's declared bounds.
+
+    No uncertainty is invented or propagated for the endpoint-times-rate model.
+    Its small energy-volume/time scale must not inherit an absolute eV tolerance.
+    """
+    lower, upper = _bounds(dataset, direct_value, reaction)
+    return not lower <= derived_value <= upper and not isclose(
+        direct_value, derived_value, rel_tol=1e-9, abs_tol=0.0
+    )
+
+
+def energy_transfer_source_choice(
+    direct_status: str,
+    direct_rank: tuple[int, ...] | None,
+    derived_rank: tuple[int, ...],
+    disagrees: bool,
+) -> str:
+    """Choose between the qualified native and explicit closed-event calculations."""
+    if direct_status not in {"available", "conflict"}:
+        return "derived"
+    if direct_rank is None:
+        return "direct"
+    if derived_rank < direct_rank:
+        return "derived"
+    if direct_rank < derived_rank or direct_status == "conflict":
+        return "direct"
+    return "conflict" if disagrees else "direct"
+
+
+def energy_transfer_direct_rank(
+    direct: dict, datasets: Iterable[NumericDataset], policy: QuantitySelection | None
+) -> tuple[int, ...] | None:
+    """Rank the best direct source, retaining same-rank conflicts as one candidate."""
+    identifiers = (
+        {direct["dataset_id"]}
+        if direct["status"] == "available"
+        else {
+            item["dataset_id"]
+            for item in direct.get("datasets", ())
+            if item["status"] in {"valid", "needs_input", "conflict"}
+        }
+    )
+    ranks = [
+        policy.rank(*_source_axes(dataset))
+        if policy is not None and policy.mode == "prefer"
+        else ()
+        for dataset in datasets
+        if dataset.id in identifiers and (policy is None or policy.allows(*_source_axes(dataset)))
+    ]
+    return min(ranks) if ranks else None

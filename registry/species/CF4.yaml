@@ -1,25 +1,21 @@
-schema_version: 1
-phase: gas
-id: CF4
-composition:
-  C: 1
-  F: 4
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  C: 1
+  F: 4
+id: CF4
 metadata:
   notes:
   - Core input gas. Thermochemistry, dipole, IE and polarizability are public-data-backed;
     DNT short-range collision radius remains an engineering seed.
   - Primary polarizability_A3=2.824 A3 is from NIST CCCBDB. dnt_polarizability_alt_A3=3.86
     A3 is retained only for transport-fit reproduction.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Cold-jet gas-phase CF4 infrared spectrum with assigned transitions
     from the vibrational ground state.
   members: []
@@ -44,9 +40,9 @@ records:
         unit: A
         value: 2.35
       status: imported
+      tier: estimated
       unit: A
       value: 2.35
-      evidence_tier: estimated
     dipole_moment_D:
       method: unknown
       provenance:
@@ -59,9 +55,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     dnt_polarizability_alt_A3:
       method: unknown
       provenance:
@@ -80,9 +76,27 @@ records:
         unit: A3
         value: 3.86
       status: imported
+      tier: estimated
       unit: A3
       value: 3.86
-      evidence_tier: estimated
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.1017
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.1017
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -102,8 +116,8 @@ records:
         unit: eV
         value: null
       status: unbound
+      tier: imported
       unit: eV
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -119,9 +133,9 @@ records:
         unit: eV
         value: -9.673802
       status: imported
+      tier: imported
       unit: eV
       value: -9.673802
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -137,9 +151,9 @@ records:
         unit: J/mol/K
         value: 261.6
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 261.6
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -149,9 +163,9 @@ records:
       source: registry:CF4
       source_declaration: registry:CF4
       status: reviewed
+      tier: reviewed
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -165,9 +179,9 @@ records:
         unit: eV
         value: 14.7
       status: imported
+      tier: imported
       unit: eV
       value: 14.7
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -180,9 +194,9 @@ records:
         unit: amu
         value: 88.0043
       status: imported
+      tier: imported
       unit: amu
       value: 88.0043
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -202,9 +216,9 @@ records:
         unit: A3
         value: 2.824
       status: imported
+      tier: curated
       unit: A3
       value: 2.824
-      evidence_tier: curated
     vertical_ionization_energy_eV:
       method: unknown
       provenance:
@@ -218,27 +232,9 @@ records:
         unit: eV
         value: 16.2
       status: imported
+      tier: imported
       unit: eV
       value: 16.2
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.1017
-      status: imported
-      unit: eV
-      value: 0.1017
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -251,9 +247,9 @@ records:
         unit: K
         value: 134.0
       status: imported
+      tier: imported
       unit: K
       value: 134.0
-      evidence_tier: imported
   provenance:
     citation: Caviezel, Horká-Zelenková, Seyfang and Quack, Mol. Phys. 120, e2093285
       (2022)
@@ -261,6 +257,7 @@ records:
     record_id: 10.1080/00268976.2022.2093285
     source_id: registry:CF4
     url: https://doi.org/10.1080/00268976.2022.2093285
+  record_id: source-state:44733ca586ae37725cd8
   review_scope:
   - state_existence
   source:
@@ -288,10 +285,6 @@ records:
       url: https://doi.org/10.1080/00268976.2022.2093285
     status: reviewed
   species: CF4@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   thermo:
     high:
@@ -400,10 +393,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: source-state:44733ca586ae37725cd8
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -478,9 +475,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: -9.671052219288963
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       CF4, L 6/83
@@ -550,13 +547,14 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: CF4@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -594,9 +592,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=100
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: -927.62
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -649,8 +647,15 @@ records:
     status: imported
     tier: imported
   species: CF4@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

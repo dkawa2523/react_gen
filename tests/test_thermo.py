@@ -10,6 +10,7 @@ from dataclasses import replace
 from math import log
 
 import pytest
+from quantity_helpers import calculation_payloads
 
 from reactgen.assessment import evaluate
 from reactgen.case import Conditions
@@ -17,7 +18,7 @@ from reactgen.chemistry import candidate_state
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
-from reactgen.quantities import assess as assess_quantity
+from reactgen.quantities import resolve as resolve_quantity
 from reactgen.records import StateRecord, Thermo
 from reactgen.thermo import (
     AVOGADRO,
@@ -69,14 +70,14 @@ def _thermal_results(reaction, species, temperature_K):
         layers=("thermochemistry",),
     )
     for quantity in ("delta_g_eV", "equilibrium_constant_number_density"):
-        assess_quantity(
+        resolve_quantity(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=result,
             catalog=catalog,
             conditions=conditions,
-        )
-    return result.thermochemical_calculations[reaction.id]
+        ).document()
+    return calculation_payloads(result, reaction.id)
 
 
 @pytest.mark.parametrize("direction", [-1, 0, 1])

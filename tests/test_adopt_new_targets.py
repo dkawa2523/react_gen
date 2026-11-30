@@ -55,7 +55,7 @@ def test_new_state_retains_phase_structure_and_original_science_without_nominati
     species = next(item for item in registry.species.values() if item.id != "e")
     assert registry_state_candidate(species).key == parse_state_id(target).key
     assert species.candidate_scope == "reference_only"
-    catalog = EvidenceCatalog.load(root)
+    catalog = EvidenceCatalog.load_paths((root,))
     stored = next(record for record in catalog.state_records if record.record_id == "source-state")
     assert stored.source_declaration == declaration["source_declaration"]
     assert stored.status == "imported"
@@ -84,7 +84,7 @@ def test_new_channel_keeps_declared_stoichiometry_and_source_scope(tmp_path, equ
     report = adopt.adopt(overlay, root)
     assert report.values == 1
     assert report.unplaced == []
-    catalog = EvidenceCatalog.load(root)
+    catalog = EvidenceCatalog.load_paths((root,))
     original = next(item for item in catalog.reaction_records if item.id == record.id)
     assert scientific_reaction_content(original) == scientific_reaction_content(record)
     assert original.equation_key == record.equation_key
@@ -145,7 +145,7 @@ def test_snapshot_direct_adoption_preserves_state_channel_dataset_and_scope(tmp_
     source = write(
         tmp_path / "snapshot.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "candidate_scope": "reference_only",
             "kind": "rate_coefficient",
             "source": {"provider": "fixture", "citation": "source table"},
@@ -185,7 +185,7 @@ def test_snapshot_direct_adoption_preserves_state_channel_dataset_and_scope(tmp_
     report = adopt.adopt(source, root)
     assert report.values == 3
     assert report.unplaced == []
-    catalog = EvidenceCatalog.load(root)
+    catalog = EvidenceCatalog.load_paths((root,))
     stored = next(record for record in catalog.reaction_records if record.id == reaction.id)
     assert scientific_reaction_content(stored) == scientific_reaction_content(reaction)
     datasets = [dataset for record in catalog.reaction_records for dataset in record.datasets]
@@ -208,7 +208,7 @@ def test_empty_scientific_snapshot_does_not_create_registry_files(tmp_path):
     root.mkdir()
     source = write(
         tmp_path / "snapshot.yaml",
-        {"snapshot_version": 1, "kind": "scientific_record", "records": []},
+        {"snapshot_version": 3, "kind": "scientific_record", "records": []},
     )
     with pytest.raises(ValueError, match="no scientific records"):
         adopt.adopt(source, root)

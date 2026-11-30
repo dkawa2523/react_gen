@@ -13,6 +13,7 @@ from textwrap import wrap
 from reactgen.model import THIRD_BODY, Term
 from reactgen.presentation import diagram_terms, exploration_status_text, reaction_equation
 from reactgen.reaction_tables import (
+    energy_quantity_index,
     energy_values,
     saved_collision_margins,
     saved_declared_collision_intervals,
@@ -64,11 +65,14 @@ def energy_graphs(
 ) -> dict[str, str]:
     """Plot saved COM residuals by applied input, including competing estimates."""
     labels = state_labels(document)
+    quantities = energy_quantity_index(document)
     grouped: dict[tuple, list[tuple[dict, dict]]] = defaultdict(list)
     for reaction in reactions:
-        values = energy_values(reaction) | {
-            "residuals": saved_collision_margins(reaction),
-            "declared_ranges": saved_declared_collision_intervals(reaction),
+        values = energy_values(reaction, quantities.get(reaction["id"], {})) | {
+            "residuals": saved_collision_margins(quantities.get(reaction["id"], {})),
+            "declared_ranges": saved_declared_collision_intervals(
+                quantities.get(reaction["id"], {})
+            ),
         }
         if values["collision_input"]:
             # The stored input already establishes applicability. The entrance
@@ -86,6 +90,7 @@ def energy_graphs(
 
     figures = {}
     generation = document["metadata"]["generation"]
+    exploration_status = exploration_status_text(generation, document["input"]["limits"])
     for key, group in grouped.items():
         points = [
             (reaction, values)
@@ -93,7 +98,9 @@ def energy_graphs(
             if values["residuals"] or values["declared_ranges"]
         ]
         if points:
-            figures.update(_energy_pages(key, group, points, labels, generation, selection))
+            figures.update(
+                _energy_pages(key, group, points, labels, generation, exploration_status, selection)
+            )
     return figures
 
 
@@ -103,6 +110,7 @@ def _energy_pages(
     points: list[tuple[dict, dict]],
     labels: dict[str, str],
     generation: Mapping[str, object],
+    exploration_status: str,
     selection: str,
 ) -> dict[str, str]:
     entrance, source, incident, frame, projectile, target = key
@@ -134,7 +142,6 @@ def _energy_pages(
         lower, upper = -1.0, 1.0
     total = ceil(len(points) / _ENERGY_ROWS_PER_PAGE)
     figures = {}
-    scope = exploration_status_text(generation)
     verdicts = {_energy_verdict(reaction) for reaction, _ in points}
     processes = {_energy_process_label(reaction) for reaction, _ in points}
     shared_process = next(iter(processes)) if len(processes) == 1 else None
@@ -173,7 +180,10 @@ def _energy_pages(
             1220,
             height,
             title,
-            f"{condition}. Saved input: {source}. {annotation}. {scope} {selection}".rstrip(),
+            (
+                f"{condition}. Saved input: {source}. {annotation}. "
+                f"{exploration_status} {selection}"
+            ).rstrip(),
             body,
         )
     return figures
@@ -283,11 +293,13 @@ def _energy_point_detail(
 
     relative = display(values["relative_collision_energy_eV"])
     difference = display(values["state_energy_difference_eV"])
+    internal = display(values["total_internal_state_difference_eV"])
     margin = display(residual)
     claim = reaction.get("assessments", {}).get("energy", {})
     return (
         f"{equation} [{reaction['id']}]\n"
-        f"COM input: {relative}; endpoint difference: {difference}; residual: {margin}\n"
+        f"COM input: {relative}; 0 K reference difference: {difference}; "
+        f"total internal difference: {internal}; residual: {margin}\n"
         f"{_VERDICTS[verdict]} · {claim.get('message', '')}"
     )
 
@@ -329,6 +341,7 @@ def judgment_graph(
     *,
     selection: str = "",
     generation: Mapping[str, object] | None = None,
+    exploration_status: str = "",
 ) -> str:
     """Show one recorded judgment's outcome distribution, with counts per family."""
     by_family: dict[str, Counter[str]] = defaultdict(Counter)
@@ -360,14 +373,13 @@ def judgment_graph(
     for index, (family, counts) in enumerate(sorted(by_family.items())):
         y = 124 + offset_y + 42 * index
         body.extend(_judgment_bar(family, counts, y, bar_x, bar_width))
-    scope = exploration_status_text(generation) if generation is not None else ""
     return _svg(
         1190,
         148 + offset_y + 42 * len(by_family),
         title,
         (
             f"Recorded outcomes per collision family in {total:,} selected reactions. "
-            f"{scope} {selection}"
+            f"{exploration_status} {selection}"
         ).rstrip(),
         body,
     )

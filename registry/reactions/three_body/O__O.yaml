@@ -1,11 +1,10 @@
-schema_version: 1
 pair:
-  family: three_body
+  family: neutral
   projectile: O
   target: O
 channels:
 - id: O_O_M_recombination
-  type: recombination
+  type: three_body_association
   third_body: M
   products:
   - species: O2
@@ -24,7 +23,33 @@ channels:
       form: reference_only
       review_scope:
       - rate_coefficient
+  source_declaration:
+    id: O_O_M_recombination
+    type: recombination
+    third_body: M
+    products:
+    - species: O2
+      n: 1
+    status: literature_supported
+    data:
+      datasets:
+      - id: ds_O_O_M_recombination
+        kind: rate_coefficient
+        unit: m6/s
+        source:
+          source_type: acquisition_target
+          citation: Termolecular oxygen recombination; acquire from an evaluated kinetics
+            compilation with third-body efficiencies.
+        status: needs_import
+        form: reference_only
+        review_scope:
+        - rate_coefficient
+    source: {}
+  reactants:
+  - species: O
+    n: 1.0
+  - species: O
+    n: 1.0
 metadata:
-  status: literature_supported
   notes:
   - Registered as an equation; the coefficient is an explicit acquisition gap.

@@ -1,22 +1,17 @@
-schema_version: 1
-phase: gas
-id: Si+
-composition:
-  Si: 1
 charge: 1
 classes:
 - ion
 - cation
 - atom
-state:
-  kind: ion
-  label: ''
+composition:
+  Si: 1
+id: Si+
 metadata:
   notes:
   - Cation of an acquired ground atom; the ion is the neutral plus IE.
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -33,9 +28,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -48,9 +43,9 @@ records:
         unit: eV
         value: 12.815601
       status: imported
+      tier: imported
       unit: eV
       value: 12.815601
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -60,9 +55,9 @@ records:
       source: registry:Si+
       source_declaration: registry:Si+
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     mass_amu:
       method: unknown
       provenance:
@@ -75,11 +70,12 @@ records:
         unit: amu
         value: 28.084451
       status: imported
+      tier: imported
       unit: amu
       value: 28.084451
-      evidence_tier: imported
   provenance:
     source_id: registry:Si+
+  record_id: local-state:13addf982dfa4e7ffe51
   review_scope:
   - excitation_energy_eV
   source:
@@ -88,11 +84,7 @@ records:
     excitation_energy_eV: 0.0
     kind: ion
     label: ''
-  species: Si+@resolved;label=
-  state:
-    kind: resolved
-    label: ''
-    resolution: resolved
+  species: Si+@unspecified
   status: literature_supported
   thermo:
     high:
@@ -142,5 +134,15 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 298.15
-    evidence_tier: imported
-  record_id: local-state:13addf982dfa4e7ffe51
+    tier: imported
+  tier: curated
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: unspecified
+  scope: hypothesis
+  label: ''
+  lifetime_class: unspecified

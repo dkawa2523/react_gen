@@ -13,8 +13,8 @@ from reactgen.records import (
     ReactionRecord,
     Uncertainty,
     calculation_record_reference,
+    channel_energy_offer,
     normalized_dataset,
-    qualified_channel_energy,
 )
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.units import JOULE_PER_EV
@@ -110,7 +110,7 @@ def test_parent_declaration_stop_applies_to_its_independently_reviewed_energy(
     tmp_path, status
 ) -> None:
     record = replace(declaration(threshold()), status=status, review_scope=("channel_assertion",))
-    assert qualified_channel_energy(record, "threshold_eV") is None
+    assert channel_energy_offer(record, "threshold_eV") is None
     assert check(tmp_path, record).status == "valid"
 
 
@@ -122,7 +122,7 @@ def test_parent_tier_and_channel_scope_do_not_restrict_independent_energy(tmp_pa
         status=status,
         review_scope=("channel_assertion",),
     )
-    assert qualified_channel_energy(record, "threshold_eV") is not None
+    assert channel_energy_offer(record, "threshold_eV") is not None
     assert check(tmp_path, record).status == "invalid"
 
 

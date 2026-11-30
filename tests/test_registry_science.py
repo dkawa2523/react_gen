@@ -6,22 +6,18 @@ from math import exp
 from pathlib import Path
 
 import pytest
+from quantity_helpers import consistency_claim, quantity_payload, saved_quantities
 
 from reactgen import export
 from reactgen.assessment import assess_reaction_evidence
 from reactgen.case import Case, Conditions, Limits, Screening
-from reactgen.evidence import (
-    EvidenceCatalog,
-    ReactionEvidence,
-    registry_reaction_candidate,
-    registry_state_candidate,
-)
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
+from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import CandidateSet
 from reactgen.numeric import DataUse, data_use
 from reactgen.pipeline import analyze
-from reactgen.process import assess_consistency
 from reactgen.records import RegistryReaction, dataset_payload, normalized_dataset
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_reaction_candidate, registry_state_candidate
 from reactgen.structure import physical_equation_key
 
 ROOT = Path(__file__).resolve().parents[1] / "registry"
@@ -43,7 +39,7 @@ def registry() -> Registry:
 
 @pytest.fixture(scope="module")
 def catalog() -> EvidenceCatalog:
-    return EvidenceCatalog.load(ROOT)
+    return EvidenceCatalog.load_paths((ROOT,))
 
 
 def _channel(registry: Registry, channel_id: str) -> RegistryReaction:
@@ -79,20 +75,31 @@ def test_ground_oxygen_dissociation_and_ionization_use_distinct_endpoint_energie
         limits=Limits(max_atoms=2, max_depth=1),
         supplies=("e",),
     )
-    result = analyze(case, catalog).evaluation
+    analysis = analyze(case, catalog)
+    result = analysis.evaluation
     # Wang et al. (2024) D0 in cm^-1, and the NIST SRD69 adiabatic IE in eV.
-    for channel_id, endpoint, verdict in (
-        ("e_O2_dissociation_O_O", 41269.19 * 1.239841984e-4, "pass"),
-        ("e_O2_ionization", 12.0697, "fail"),
+    for channel_id, endpoint in (
+        ("e_O2_dissociation_O_O", 41269.19 * 1.239841984e-4),
+        ("e_O2_ionization", 12.0697),
     ):
         (candidate_id,) = (
             identifier
             for identifier, evidence in result.reaction_evidence.items()
             if any(record.id == channel_id for record in evidence.exact_records)
         )
-        assert result.reaction_assessments[candidate_id]["energy"].verdict == verdict
-        margin = result.thermochemical_calculations[candidate_id]["collision_energy_margin_eV"]
-        assert margin.value == pytest.approx(6 - endpoint)
+        reference = quantity_payload(result, candidate_id, "state_energy_difference_eV")
+        assert reference.value == pytest.approx(endpoint)
+        assert result.reaction_assessments[candidate_id]["energy"].verdict == "unknown"
+        margin = quantity_payload(result, candidate_id, "collision_energy_margin_eV")
+        assert margin.value is None
+        actual = analysis.query(
+            DataRequest(
+                candidate_id,
+                "state_energy_difference_eV",
+                definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+            )
+        ).document()
+        assert actual["value"] is None
 
 
 def test_fluorocarbon_oxidation_uses_four_same_reference_ground_energies(
@@ -114,9 +121,7 @@ def test_fluorocarbon_oxidation_uses_four_same_reference_ground_energies(
     branch = registry_reaction_candidate(_channel(registry, "CF3_O_to_CF2O_F"), registry.species)
     assert branch is not None
     assessment = result.evaluation.reaction_assessments[branch.id]["energy"]
-    difference = result.evaluation.thermochemical_calculations[branch.id][
-        "state_energy_difference_eV"
-    ]
+    difference = quantity_payload(result.evaluation, branch.id, "state_energy_difference_eV")
     # ATcT v1.228 ΔfH°(0 K), kJ/mol for COF2, F, CF3 and O.
     assert difference.value == pytest.approx((-603.33 + 77.284 + 465.11 - 246.843) / 96.48533212)
     assert {term["target"] for term in difference.inputs} == {
@@ -127,9 +132,22 @@ def test_fluorocarbon_oxidation_uses_four_same_reference_ground_energies(
     }
     assert all(term["provider"] == "ATcT" for term in difference.inputs)
     assert not difference.alternatives
-    assert assessment.verdict == "pass"
+    assert assessment.verdict == "unknown"
+    actual = result.query(
+        DataRequest(
+            branch.id, "state_energy_difference_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+        )
+    ).document()
+    assert actual["value"] is None
+    assert any(
+        need["quantity"] == "collision_internal_state_domain" for need in actual["requirements"]
+    )
     for state in ("CF3@ground", "COF2@ground"):
-        assert result.evaluation.state_assessments[state]["state"].verdict == "pass"
+        claims = result.evaluation.state_assessments[state]
+        assert claims["identity"].verdict == "unknown"
+        assert {need.quantity for need in claims["identity"].requirements} == {"structure_identity"}
+        assert claims["state"].verdict == "unknown"
+        assert claims["state"].dependencies == ((state, "identity"),)
 
 
 @pytest.mark.parametrize("temperature", [100.0, 298.0, 400.0])
@@ -179,7 +197,7 @@ def test_jpl_term_channel_uses_the_same_candidate_as_the_declared_level_transfer
         ("O2",),
         Conditions(gas_temperature_K=298),
         limits=Limits(max_atoms=2, max_depth=1),
-        supplies=("O@1d2", "e"),
+        supplies=("O@1D2", "e"),
     )
     result = analyze(case, catalog)
     equation = physical_equation_key(
@@ -191,7 +209,8 @@ def test_jpl_term_channel_uses_the_same_candidate_as_the_declared_level_transfer
         if reaction.equation_key == equation
     ]
     assert [item.process for item in same_equation] == ["level_transfer"]
-    use = result.evaluation.data_use[same_equation[0].id]
+    result.query(DataRequest(same_equation[0].id, "rate_coefficient"))
+    use = quantity_payload(result.evaluation, same_equation[0].id, "rate_coefficient")
     assert use.status == "coefficient"
 
 
@@ -207,7 +226,7 @@ def test_jpl_quenching_term_retains_one_channel_for_overlapping_process_scopes(
         ("N2",),
         Conditions(gas_temperature_K=298),
         limits=Limits(max_atoms=2, max_depth=1),
-        supplies=("O@1d2",),
+        supplies=("O@1D2",),
         screening=Screening(processes=("neutral:quenching", "neutral:level_transfer")),
     )
     result = analyze(case, catalog)
@@ -218,7 +237,10 @@ def test_jpl_quenching_term_retains_one_channel_for_overlapping_process_scopes(
     )
     assert reaction.id == source.id
     assert "process_classification" not in reaction.transformation
-    assert result.evaluation.data_use[reaction.id].status == "coefficient"
+    result.query(DataRequest(reaction.id, "rate_coefficient"))
+    assert (
+        quantity_payload(result.evaluation, reaction.id, "rate_coefficient").status == "coefficient"
+    )
 
 
 def test_jpl_rate_needs_gas_temperature_not_electron_temperature(registry: Registry) -> None:
@@ -234,18 +256,24 @@ def test_source_branching_declarations_survive_without_invented_combined_errors(
     registry: Registry,
 ) -> None:
     first, second = (_channel(registry, channel_id).datasets[0] for channel_id in JPL_CHANNELS)
-    assert first.parameters["branching_fraction"] + second.parameters["branching_fraction"] == 1
-    assert first.parameters["branching_fraction_uncertainty"] == 0.2
-    assert second.parameters["branching_fraction_minimum"] == 0
-    assert second.parameters["branching_fraction_maximum"] == 0.4
+    assert (
+        first.source_declaration["parameters"]["branching_fraction"]
+        + second.source_declaration["parameters"]["branching_fraction"]
+        == 1
+    )
+    assert first.source_declaration["parameters"]["branching_fraction_uncertainty"] == 0.2
+    assert second.source_declaration["parameters"]["branching_fraction_minimum"] == 0
+    assert second.source_declaration["parameters"]["branching_fraction_maximum"] == 0.4
     for dataset in (first, second):
         assert dataset.tier == "derived"
         assert dataset.parameters["A"] == pytest.approx(
-            dataset.parameters["source_total_A"] * 1e-6 * dataset.parameters["branching_fraction"],
+            dataset.source_declaration["parameters"]["source_total_A"]
+            * 1e-6
+            * dataset.source_declaration["parameters"]["branching_fraction"],
             rel=1e-12,
             abs=0,
         )
-        assert dataset.parameter_units["source_total_A"] == "cm3/s"
+        assert dataset.source_declaration["parameter_units"]["source_total_A"] == "cm3/s"
         assert dataset.parameters["b"] == 0
         assert dataset.parameters["Ea"] == -55
         assert dataset.parameter_units["Ea"] == "K"
@@ -261,17 +289,20 @@ def test_self_quenching_preserves_the_reported_absolute_error_and_original_units
     # Wildt et al. 1988, DOI 10.1016/0301-0104(88)80027-2, primary abstract.
     dataset = _channel(registry, "O2a_O2_self_quenching").datasets[0]
     assert dataset.parameters["value"] == pytest.approx(
-        dataset.parameters["source_value"] * 1e-6, rel=1e-12, abs=0
+        dataset.source_declaration["parameters"]["source_value"] * 1e-6, rel=1e-12, abs=0
     )
     assert dataset.uncertainty is not None
     assert dataset.uncertainty.absolute == pytest.approx(
-        dataset.parameters["source_uncertainty"] * 1e-6, rel=1e-12, abs=0
+        dataset.source_declaration["parameters"]["source_uncertainty"] * 1e-6, rel=1e-12, abs=0
     )
     assert dataset.uncertainty.bounds(dataset.parameters["value"]) == pytest.approx(
         (1.3e-24, 1.7e-24), rel=1e-12, abs=0
     )
-    assert dataset.parameter_units["source_value"] == "cm3/s"
-    assert dataset.parameter_units["source_uncertainty"] == "cm3/s"
+    assert "cm3/s" in (
+        dataset.source_declaration["parameters"].get("source_unit"),
+        dataset.source_declaration.get("parameter_units", {}).get("source_value"),
+    )
+    assert dataset.source_declaration["parameter_units"]["source_uncertainty"] == "cm3/s"
     assert normalized_dataset(dataset_payload(dataset)) == dataset
 
 
@@ -287,7 +318,10 @@ def test_unknown_product_scope_precedes_missing_measurement_temperature(
     assert result.status == "unavailable"
     assert not any(item.responsibility == "user_inputs" for item in result.requirements)
     assert result.value is None
-    assert result.datasets[0].reason == "total data do not determine this product channel"
+    assert result.datasets[0].status == "invalid"
+    assert {(item.responsibility, item.quantity) for item in result.datasets[0].requirements} == {
+        ("source_review", "channel_scope")
+    }
     dataset = _channel(registry, "O2a_O2_self_quenching").datasets[0]
     assert dataset.validity is not None
     assert dataset.validity.minimum is None
@@ -306,7 +340,7 @@ def test_primary_abstract_total_rates_do_not_attest_exact_state_products(
     candidate = registry_reaction_candidate(channel, registry.species)
     assert candidate is not None
     states = {state.id: state for state in map(registry_state_candidate, registry.species.values())}
-    assert assess_consistency(candidate, CandidateSet(states=states)).verdict == "pass"
+    assert consistency_claim(candidate, CandidateSet(states=states)).verdict == "pass"
     evidence = catalog.reaction(candidate)
     assert assess_reaction_evidence(candidate, evidence).verdict == "unknown"
     assert channel.status == "needs_review"
@@ -319,7 +353,10 @@ def test_primary_abstract_total_rates_do_not_attest_exact_state_products(
     assert result.status == "unavailable"
     assert result.dataset_id is None
     assert result.value is None
-    assert result.datasets[0].reason == "total data do not determine this product channel"
+    assert result.datasets[0].status == "invalid"
+    assert {(item.responsibility, item.quantity) for item in result.datasets[0].requirements} == {
+        ("source_review", "channel_scope")
+    }
 
 
 def test_total_rate_declarations_survive_canonical_result_roundtrip(
@@ -337,8 +374,11 @@ def test_total_rate_declarations_survive_canonical_result_roundtrip(
         ("Ar", "O2"),
         Conditions(gas_temperature_K=700),
         # Supply the exact entrances here to test the record roundtrip directly.
-        supplies=("e", "Ar+", "O2+", "O2@a1dg"),
+        supplies=("e", "Ar+", "O2+", "O2@a1Delta_g"),
         limits=Limits(max_depth=1, max_atoms=2, max_reactions=300),
+        screening=Screening(
+            layers=("state", "thermochemistry", "energy", "reaction_evidence", "kinetics")
+        ),
     )
     result = analyze(case, catalog)
     export.write(tmp_path, result)
@@ -346,8 +386,13 @@ def test_total_rate_declarations_survive_canonical_result_roundtrip(
     for channel_id, source_value in original_values.items():
         channel = _channel(registry, channel_id)
         dataset = channel.datasets[0]
-        assert dataset.parameters["source_value"] == pytest.approx(source_value, rel=1e-12, abs=0)
-        assert dataset.parameter_units["source_value"] == "cm3/s"
+        assert dataset.source_declaration["parameters"]["source_value"] == pytest.approx(
+            source_value, rel=1e-12, abs=0
+        )
+        assert "cm3/s" in (
+            dataset.source_declaration["parameters"].get("source_unit"),
+            dataset.source_declaration.get("parameter_units", {}).get("source_value"),
+        )
         assert dataset.parameters["value"] == pytest.approx(source_value * 1e-6, rel=1e-12, abs=0)
         assert dataset.unit == "m3/s"
         assert (
@@ -369,5 +414,7 @@ def test_total_rate_declarations_survive_canonical_result_roundtrip(
         )
         assert normalized_dataset(declaration) == dataset
         assert reaction["assessments"]["reaction_evidence"]["verdict"] == "unknown"
-        assert reaction["data_use"]["status"] == "unavailable"
-        assert reaction["data_use"]["value"] is None
+        assert (
+            saved_quantities(saved, reaction["id"])["rate_coefficient"]["status"] == "unavailable"
+        )
+        assert saved_quantities(saved, reaction["id"])["rate_coefficient"]["value"] is None

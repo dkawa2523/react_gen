@@ -1,16 +1,34 @@
 """EA describes electron binding, independently of lifetime and other instability."""
 
+import json
+import subprocess
+import sys
 from dataclasses import replace
+from hashlib import sha256
 
 import pytest
 
-from reactgen.assessment import _preferred_state, assess_state, assess_thermochemistry
-from reactgen.case import Conditions
+from reactgen import export
+from reactgen.assessment import _preferred_state, assess_thermochemistry
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state
-from reactgen.evidence import ReactionEvidence, StateEvidence
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
+from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import Assessment, CandidateSet, ReactionCandidate, Term
+from reactgen.pipeline import analyze
 from reactgen.process import checked_balance, conservation_assessment, equation_assessment
-from reactgen.records import Property, StateRecord, Uncertainty
+from reactgen.record_index import scientific_record_index, source_record
+from reactgen.records import (
+    Property,
+    ReactionRecord,
+    StateRecord,
+    Uncertainty,
+    calculation_record_reference,
+    state_record_payload,
+)
+from reactgen.selection import DataSelection, QuantitySelection
+from reactgen.state_support import assess_state_support
+from reactgen.structure import bind_structure
 from reactgen.units import JOULE_PER_EV
 
 
@@ -40,7 +58,9 @@ def _binding(
         "test",
         0,
     )
-    state = assess_state(anion, StateEvidence("none", ()), candidates, evidence)
+    state = assess_state_support(
+        anion, candidates.states, {**evidence, anion.id: StateEvidence("none", ())}
+    )["electron_binding"]
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     attachment, values = assess_thermochemistry(
@@ -126,7 +146,8 @@ def test_equal_ea_with_different_lifetime_annotations_remains_nonconflicting() -
     assert first[0].verdict == "pass"
     assert first[1].verdict == "pass"
     assert first[2]["electron_affinity_eV"] == 1.0
-    assert set(first[0].basis) == {"source-0", "source-1", "source-2"}
+    assert {"source-0", "source-1", "source-2"} <= set(first[0].basis)
+    assert len(first[0].record_inputs) == 3
 
 
 @pytest.mark.parametrize(("unit", "scale"), [("eV", 1.0), ("J", JOULE_PER_EV)])
@@ -162,7 +183,8 @@ def test_positive_ea_and_separate_nonbinding_evidence_are_not_selected_by_input_
     first, second = _binding(positive, unbound), _binding(unbound, positive)
     assert first == second
     assert first[0].verdict == first[1].verdict == "unknown"
-    assert set(first[0].basis) == {"binding", "nonbinding"}
+    assert {"binding", "nonbinding"} <= set(first[0].basis)
+    assert len(first[0].record_inputs) == 2
     assert "electron_affinity_eV" not in first[2]
 
 
@@ -187,7 +209,8 @@ def test_known_ea_qualifier_spelling_has_one_scientific_meaning_and_retains_raw_
     assert first[0].verdict == first[1].verdict == ("unknown" if value == 1.0 else "fail")
     assert original.qualifier == qualifier
     assert equivalent.qualifier == "unbound"
-    assert set(first[0].basis) == {"first", "second"}
+    assert {"first", "second"} <= set(first[0].basis)
+    assert len(first[0].record_inputs) == 2
     if value == 1.0:
         assert "electron_affinity_eV" not in first[2]
 
@@ -256,7 +279,9 @@ def test_unqualified_nonbinding_does_not_cancel_independent_qualified_ea(exclude
     assert first[0].verdict == "pass"
     assert first[1].verdict == "pass"
     assert first[2]["electron_affinity_eV"] == 1.0
-    assert first[0].basis == ("binding",)
+    assert "binding" in first[0].basis
+    assert "nonbinding" not in first[0].basis
+    assert len(first[0].record_inputs) == 1
 
 
 def test_binding_conflict_excludes_only_ea_and_preserves_its_original_declaration() -> None:
@@ -289,13 +314,11 @@ def test_short_lifetime_does_not_override_independent_ground_anion_binding(
 ) -> None:
     neutral, anion = (candidate_state({"Ar": 1}, charge) for charge in (0, -1))
     candidates = CandidateSet(states={state.id: state for state in (neutral, anion)})
-    transient = StateRecord(
+    lifetime = StateRecord(
         "short lived",
         anion,
-        existence="transient",
-        existence_source="lifetime evidence",
+        lifetime_s=1e-9,
         tier=tier,
-        review_scope=("state_existence",),
     )
     parent = StateRecord(
         "binding",
@@ -308,50 +331,417 @@ def test_short_lifetime_does_not_override_independent_ground_anion_binding(
     )
     evidence = {
         neutral.id: StateEvidence("exact", (parent,)),
-        anion.id: StateEvidence("exact", (transient,)),
+        anion.id: StateEvidence("exact", (lifetime,)),
     }
-    result = assess_state(anion, evidence[anion.id], candidates, evidence)
+    result = assess_state_support(
+        anion, candidates.states, {**evidence, anion.id: evidence[anion.id]}
+    )["electron_binding"]
     assert result.verdict == verdict
-    if affinity is not None:
-        assert result.proposition == "ground_anion_electron_binding"
+    assert result.proposition == "ground_anion_electron_binding"
 
 
 @pytest.mark.parametrize("kind", ["ground", "electronic"])
-def test_transient_does_not_mean_electron_unbound_resonance(kind: str) -> None:
-    state = candidate_state({"Ar": 1}, 0, kind, resolution="resolved")
-    transient = StateRecord(
+def test_short_lifetime_does_not_assert_existence_or_electron_nonbinding(kind: str) -> None:
+    state = candidate_state(
+        {"Ar": 1}, 0, kind, label="upper" if kind != "ground" else "", scope="level"
+    )
+    lifetime = StateRecord(
         "short lived",
         state,
-        existence="transient",
-        existence_source="lifetime evidence",
+        lifetime_s=1e-9,
         tier="reviewed",
-        review_scope=("state_existence",),
     )
-    result = assess_state(
-        state, StateEvidence("exact", (transient,)), CandidateSet(states={state.id: state})
-    )
+    result = assess_state_support(
+        state,
+        {state.id: state},
+        {state.id: StateEvidence("exact", (lifetime,))},
+    )["state"]
     assert result.verdict == "unknown"
-    assert "short lifetime" in result.message
+    assert result.proposition == "state_existence_support"
 
 
-@pytest.mark.parametrize(("existence", "verdict"), [("confirmed", "pass"), ("unbound", "fail")])
-def test_short_lifetime_does_not_conflict_with_an_independent_bound_state_assertion(
+@pytest.mark.parametrize(
+    ("existence", "verdict"), [("confirmed", "pass"), ("hypothetical", "unknown")]
+)
+def test_short_lifetime_does_not_conflict_with_an_independent_existence_assertion(
     existence: str,
     verdict: str,
 ) -> None:
     state = candidate_state({"Ar": 1}, 0)
-    transient = StateRecord(
+    lifetime = StateRecord(
         "a-short-lived",
         state,
-        existence="transient",
-        existence_source="lifetime evidence",
+        lifetime_s=1e-9,
         tier="reviewed",
         review_scope=("state_existence",),
     )
-    explicit = replace(transient, id="z-explicit", existence=existence, existence_source="binding")
+    explicit = replace(
+        lifetime, id="z-explicit", existence=existence, existence_source="existence evidence"
+    )
     candidates = CandidateSet(states={state.id: state})
-    first = assess_state(state, StateEvidence("exact", (transient, explicit)), candidates)
-    second = assess_state(state, StateEvidence("exact", (explicit, transient)), candidates)
+    first = assess_state_support(
+        state, candidates.states, {state.id: StateEvidence("exact", (lifetime, explicit))}
+    )["state"]
+    second = assess_state_support(
+        state, candidates.states, {state.id: StateEvidence("exact", (explicit, lifetime))}
+    )["state"]
     assert first == second
     assert first.verdict == verdict
     assert first.proposition == "state_existence_support"
+
+
+def _assigned_molecular_binding_case(
+    affinity,
+    *,
+    ground_declaration=True,
+    reverse=False,
+    variant=None,
+    molecule="O2",
+    active_kind="rovibronic",
+):
+    label = "X, v=0, J=0, e, +, hundb:Fi=1, hundb:N=0"
+    composition, graphs = (
+        ({"C": 1, "O": 1}, ("[C-]#[O+]", "[C-]=O"))
+        if molecule == "CO"
+        else ({"O": 2}, ("O=O", "[O-][O]"))
+    )
+
+    def point(charge, kind, *, declared_label=label, structure=None):
+        return bind_structure(
+            candidate_state(composition, charge, kind, label=declared_label, scope="level"),
+            structure or graphs[0 if charge == 0 else 1],
+        )
+
+    neutral, anion = (point(charge, active_kind) for charge in (0, -1))
+    declared_label = (
+        label.replace("X,", "a,")
+        if variant == "other_term"
+        else "X, v=0, J=0"
+        if variant == "incomplete"
+        else label.replace("J=0", "J=1")
+        if variant == "other_level"
+        else label
+    )
+    source_neutral, source_anion = (
+        point(
+            charge,
+            "ground" if ground_declaration else "rovibronic",
+            declared_label=declared_label,
+            structure=("[18O]=[18O]" if charge == 0 else "[18O-][18O]")
+            if variant == "other_isotope"
+            else None,
+        )
+        for charge in (0, -1)
+    )
+    records = (
+        StateRecord(
+            "ground-affinity",
+            source_neutral,
+            record_id="ground-affinity",
+            candidate_scope="reference_only",
+            properties={
+                "electron_affinity_eV": Property(
+                    affinity,
+                    "eV",
+                    tier="reviewed",
+                    definition="adiabatic",
+                    related_state=source_anion.id,
+                    review_scope=("electron_affinity_eV",),
+                    source_declaration={"value": affinity, "unit": "eV"},
+                )
+            },
+        ),
+        StateRecord(
+            "declared-anion",
+            source_anion,
+            record_id="declared-anion",
+            candidate_scope="reference_only",
+        ),
+    )
+    requested = RequestedReaction(f"e + {anion.id} -> 2 e + {neutral.id}", "detachment")
+    full = ReactionRecord(
+        "independent full difference",
+        requested.candidate.equation_key,
+        requested.candidate.family,
+        requested.process,
+        requested.states,
+        channel_scope="energy_relation",
+        energy_properties={
+            "delta_e_eV": Property(
+                1.0,
+                "eV",
+                tier="reviewed",
+                definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+                review_scope=("delta_e_eV",),
+            )
+        },
+    )
+    supplies = ("e", neutral.id, anion.id)
+    case = Case(
+        "declared ground role at the same assigned level",
+        ("He",),
+        supplies=tuple(reversed(supplies)) if reverse else supplies,
+        reactions=(requested,),
+        conditions=Conditions(collision_energy_eV=2, collision_energy_frame="com"),
+        limits=Limits(max_depth=1, max_atoms=2),
+        screening=Screening(
+            families=("electron",), processes=("detachment",), layers=("state", "energy")
+        ),
+    )
+    catalog = EvidenceCatalog(
+        state_records=tuple(reversed(records)) if reverse else records, reaction_records=(full,)
+    )
+    return case, catalog, requested, neutral, anion, records
+
+
+@pytest.mark.parametrize("affinity", [-0.5, 0.5])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_source_ground_role_preserves_binding_at_an_identical_rovibronic_input(
+    tmp_path, affinity, reverse
+):
+    pytest.importorskip("rdkit.Chem")
+    case, catalog, requested, neutral, anion, records = _assigned_molecular_binding_case(
+        affinity, reverse=reverse
+    )
+    original = tuple(state_record_payload(record) for record in records)
+    result = analyze(case, catalog)
+    binding = result.evaluation.state_assessments[anion.id]["electron_binding"]
+    assert binding.proposition == "ground_anion_electron_binding"
+    assert binding.verdict == ("fail" if affinity < 0 else "pass")
+    assert result.evaluation.state_assessments[anion.id]["state"].verdict == "unknown"
+    assert result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == (
+        "unknown" if affinity < 0 else "pass"
+    )
+    ea = result.query(
+        DataRequest(
+            neutral.id, "electron_affinity_eV", related_state=anion.id, definition="adiabatic"
+        )
+    ).document()
+    assert ea["status"] == "available"
+    assert ea["value"] == affinity
+    assert ea["request"]["target"] == neutral.id
+    assert ea["request"]["related_state"] == anion.id
+    assert all(record.candidate.id not in result.candidates.states for record in records)
+    assert result.candidates.states[neutral.id].state.kind == "rovibronic"
+    assert result.candidates.states[anion.id].state.kind == "rovibronic"
+    assert tuple(state_record_payload(record) for record in records) == original
+    saved = export.write(tmp_path / "saved", result)
+    assert export.read(tmp_path / "saved", verify_views=True) == saved
+    source = source_record(
+        scientific_record_index(saved),
+        {
+            "target": neutral.id,
+            "record_id": "ground-affinity",
+            "record_ref": calculation_record_reference(records[0]),
+            "quantity": "electron_affinity_eV",
+            "source_value": affinity,
+            "source_unit": "eV",
+        },
+    )
+    assert source is not None
+    assert source["candidate"]["id"] == records[0].candidate.id
+    assert source["properties"]["electron_affinity_eV"]["value"] == affinity
+    assert source["properties"]["electron_affinity_eV"]["source_declaration"] == {
+        "value": affinity,
+        "unit": "eV",
+    }
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_rovibronic_zero_quantum_numbers_do_not_invent_a_ground_role(reverse):
+    pytest.importorskip("rdkit.Chem")
+    case, catalog, requested, _, anion, _ = _assigned_molecular_binding_case(
+        -0.5, ground_declaration=False, reverse=reverse
+    )
+    result = analyze(case, catalog)
+    binding = result.evaluation.state_assessments[anion.id].get("electron_binding")
+    assert binding is None or binding.verdict == "not_applicable"
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+
+
+@pytest.mark.parametrize("variant", ["other_term", "other_level", "incomplete", "other_isotope"])
+def test_unproved_ground_point_correspondence_cannot_supply_rovibronic_binding(variant):
+    pytest.importorskip("rdkit.Chem")
+    case, catalog, requested, _, anion, _ = _assigned_molecular_binding_case(-0.5, variant=variant)
+    result = analyze(case, catalog)
+    binding = result.evaluation.state_assessments[anion.id].get("electron_binding")
+    assert binding is None or binding.verdict == "not_applicable"
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+
+
+@pytest.mark.parametrize("status", ["rejected", "conflicting"])
+def test_inactive_ground_sources_cannot_assign_the_rovibronic_input_a_ground_role(status):
+    pytest.importorskip("rdkit.Chem")
+    case, catalog, requested, _, anion, records = _assigned_molecular_binding_case(-0.5)
+    inactive = tuple(replace(record, status=status) for record in records)
+    result = analyze(
+        case,
+        EvidenceCatalog(state_records=inactive, reaction_records=catalog.reaction_records),
+    )
+    binding = result.evaluation.state_assessments[anion.id].get("electron_binding")
+    assert binding is None or binding.verdict == "not_applicable"
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+    assert all(record.candidate.id not in result.candidates.states for record in inactive)
+    assert all(record.status == status for record in inactive)
+
+
+@pytest.mark.parametrize("molecule", ["O2", "CO"])
+def test_declared_ground_role_supplies_actual_detachment_energy_from_ea_only(tmp_path, molecule):
+    pytest.importorskip("rdkit.Chem")
+    case, catalog, requested, neutral, anion, records = _assigned_molecular_binding_case(
+        0.5, molecule=molecule
+    )
+    originals = tuple(state_record_payload(record) for record in records)
+    result = analyze(case, EvidenceCatalog(state_records=catalog.state_records))
+    requests = (
+        DataRequest(
+            neutral.id, "electron_affinity_eV", related_state=anion.id, definition="adiabatic"
+        ),
+        DataRequest(requested.candidate.id, "state_energy_difference_eV"),
+        DataRequest(
+            requested.candidate.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+        ),
+        DataRequest(requested.candidate.id, "collision_energy_margin_eV"),
+    )
+    for request, expected in zip(requests, (0.5, 0.5, 0.5, 1.5), strict=True):
+        outcome = result.query(request).document()
+        assert outcome["status"] == "available"
+        assert outcome["value"] == pytest.approx(expected)
+    assert result.evaluation.state_assessments[anion.id]["electron_binding"].verdict == "pass"
+    assert result.evaluation.state_assessments[anion.id]["state"].verdict == "unknown"
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+    assert all(record.candidate.id not in result.candidates.states for record in records)
+    assert result.candidates.states[neutral.id].state.kind == "rovibronic"
+    assert result.candidates.states[anion.id].state.kind == "rovibronic"
+    assert tuple(state_record_payload(record) for record in records) == originals
+    saved = export.write(tmp_path / "saved", result)
+    assert export.read(tmp_path / "saved", verify_views=True) == saved
+
+
+@pytest.mark.parametrize("molecule", ["O2", "CO"])
+def test_exact_pair_selection_keeps_active_coordinates_through_ground_role_views(
+    tmp_path, molecule
+):
+    pytest.importorskip("rdkit.Chem")
+    case, _, requested, neutral, anion, records = _assigned_molecular_binding_case(
+        0.5, molecule=molecule
+    )
+    chosen = next(record for record in records if "electron_affinity_eV" in record.properties)
+    fallback = replace(
+        chosen,
+        id="negative-fallback",
+        record_id="negative-fallback",
+        properties={
+            "electron_affinity_eV": replace(chosen.properties["electron_affinity_eV"], value=-0.5)
+        },
+    )
+    pair = DataRequest(neutral.id, "electron_affinity_eV", related_state=anion.id)
+    selection = DataSelection(
+        quantities={"electron_affinity_eV": QuantitySelection(record=fallback.record_id)},
+        requests=((pair, QuantitySelection(record=chosen.record_id)),),
+    )
+    catalog = EvidenceCatalog(state_records=(*records, fallback))
+    originals = tuple(state_record_payload(record) for record in catalog.state_records)
+    result = analyze(replace(case, data_selection=selection), catalog)
+    assert result.query(pair).document()["value"] == 0.5
+    assert result.query(DataRequest(neutral.id, "electron_affinity_eV")).document()["value"] == -0.5
+    assert result.evaluation.state_assessments[anion.id]["electron_binding"].verdict == "pass"
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+    actual = result.query(
+        DataRequest(
+            requested.candidate.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+        )
+    ).document()
+    assert actual["status"] == "available"
+    assert actual["value"] == 0.5
+    assert actual["selected_record_refs"] == [calculation_record_reference(chosen)]
+    (source,) = [
+        item for item in actual["inputs"] if item.get("quantity") == "electron_affinity_eV"
+    ]
+    assert (source["target"], source["related_state"]) == (neutral.id, anion.id)
+    assert all(record.candidate.id not in result.candidates.states for record in records)
+    assert tuple(state_record_payload(record) for record in catalog.state_records) == originals
+    saved = export.write(tmp_path / "saved", result)
+    assert export.read(tmp_path / "saved", verify_views=True) == saved
+
+
+@pytest.mark.parametrize("active_kind", ["ground", "rovibronic"])
+@pytest.mark.parametrize("noncanonical_source", [False, True])
+def test_ground_role_graph_proof_replays_without_rdkit(tmp_path, active_kind, noncanonical_source):
+    pytest.importorskip("rdkit.Chem")
+    case, _, requested, neutral, anion, records = _assigned_molecular_binding_case(
+        0.5,
+        active_kind=active_kind,
+        ground_declaration=active_kind != "ground",
+    )
+    if noncanonical_source:
+        source_anion = next(record.candidate for record in records if record.candidate.charge == -1)
+        written = candidate_state(
+            source_anion.composition,
+            source_anion.charge,
+            source_anion.state.kind,
+            label=source_anion.state.label,
+            scope=source_anion.state.scope,
+            structure="smiles:[O-][O]",
+        )
+        records = tuple(
+            replace(
+                record,
+                candidate=written if record.candidate.id == source_anion.id else record.candidate,
+                properties={
+                    name: replace(prop, related_state=written.id)
+                    if prop.related_state == source_anion.id
+                    else prop
+                    for name, prop in record.properties.items()
+                },
+            )
+            for record in records
+        )
+    originals = tuple(state_record_payload(record) for record in records)
+    result = analyze(case, EvidenceCatalog(state_records=records))
+    request = DataRequest(
+        requested.candidate.id,
+        "state_energy_difference_eV",
+        definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+    )
+    actual = result.query(request).document()
+    assert actual["status"] == "available"
+    assert actual["value"] == 0.5
+    assert result.evaluation.state_assessments[anion.id]["electron_binding"].verdict == "pass"
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+    assert tuple(state_record_payload(record) for record in records) == originals
+    assert result.candidates.states[neutral.id].state.kind == active_kind
+    assert result.candidates.states[anion.id].state.kind == active_kind
+    destination = tmp_path / "saved"
+    saved = export.write(destination, result)
+    expected = sha256(json.dumps(saved, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    script = (
+        "import sys,json,hashlib; sys.modules['rdkit']=None; "
+        "from reactgen import export; "
+        "restored=export.read(sys.argv[1],verify_views=True); "
+        "print(hashlib.sha256(json.dumps(restored,sort_keys=True,allow_nan=False).encode()).hexdigest())"
+    )
+    replay = subprocess.run(  # noqa: S603 - fixed interpreter and test-owned script/path
+        [sys.executable, "-c", script, str(destination)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert replay.returncode == 0, replay.stderr
+    assert replay.stdout.strip() == expected

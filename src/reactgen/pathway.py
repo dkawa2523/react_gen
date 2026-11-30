@@ -171,6 +171,20 @@ def analyze_pathways(
     }
 
 
+def pathway_query(
+    document: dict, reactions: list[dict] | None, *, seeds: tuple[str, ...] | None = None
+) -> dict:
+    """Reuse the saved graph, or derive reachability for the specified edges and supplies."""
+    if reactions is None and seeds is None:
+        return document["pathways"]
+    return analyze_pathways(
+        document["states"],
+        document["reactions"] if reactions is None else reactions,
+        seeds=document["metadata"]["supply_state_ids"] if seeds is None else seeds,
+        conditions=document["input"]["conditions"],
+    )
+
+
 def checked_pathway_query(states: list[dict], reactions: list[dict], analysis: dict) -> dict:
     """Require saved equation and energy checks without assuming state existence."""
     conditioned = analysis["conditioned"]
@@ -438,16 +452,22 @@ def _unconfirmed_states(states: list[dict]) -> dict[str, list[str]]:
     out = {}
     for state in states:
         reasons = []
-        kind = state["state"]["kind"]
-        if kind == "composition":
+        if state["identity_scope"] == "composition":
             reasons.append("composition_hypothesis_not_identified_state")
-        elif state["state"].get("resolution") == "lumped":
-            reasons.append("unresolved_internal_state")
+        elif state["state"]["scope"] == "hypothesis":
+            reasons.append("undefined_internal_state_extent")
         structure = state.get("structure") or ""
         if sum(state.get("composition", {}).values()) > 2 and not structure:
             reasons.append("molecular_structure_unidentified")
         if structure and _unverified_structure(state, structure):
             reasons.append("structure_unverified")
+        identity = state.get("assessments", {}).get("identity", {})
+        if (
+            not reasons
+            and identity.get("proposition") == "state_identity_resolution"
+            and identity.get("verdict") != "pass"
+        ):
+            reasons.append("state_identity_unresolved")
         if reasons:
             out[state["id"]] = reasons
     return out
@@ -462,10 +482,10 @@ def _unverified_structure(state: dict, structure: str) -> bool:
             or claim.get("verdict") != "pass"
             or VERIFIED_STRUCTURE_BASIS not in claim.get("basis", ())
         )
-    claim = claims.get("state", {})
+    claim = claims.get("identity", {})
     return (
         state.get("evidence", {}).get("match") != "exact"
-        or claim.get("proposition") != "state_existence_support"
+        or claim.get("proposition") != "state_identity_resolution"
         or claim.get("verdict") != "pass"
     )
 

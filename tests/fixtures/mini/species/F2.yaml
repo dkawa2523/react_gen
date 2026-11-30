@@ -1,29 +1,25 @@
-phase: gas
-id: F2
-composition:
-  F: 2
 charge: 0
 classes:
 - neutral
 - molecule
+composition:
+  F: 2
+id: F2
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
   properties: {}
   provenance:
     source_id: registry:F2
+  record_id: local-state:2aa977722099151f8386
   review_scope: []
   source:
     source_id: registry:F2
   source_declaration: {}
   species: F2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: curated
   thermo:
     high:
@@ -73,6 +69,15 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:2aa977722099151f8386
-state: {}
+    tier: imported
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

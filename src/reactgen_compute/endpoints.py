@@ -12,12 +12,14 @@ from typing import cast
 
 from reactgen import yamlio
 from reactgen.balance import conservation
+from reactgen.calculation_inputs import Model
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import DataAttempt, DataRequest, normalize_quantity, normalize_request
+from reactgen.data_requests import DataAttempt, DataRequest, normalize_request
 from reactgen.energy import charge_pair_requires_name
 from reactgen.model import ELECTRON
 from reactgen.records import FormationReference, normalized_property, property_has_point_qualifier
+from reactgen.stationary_models import SPIN_SQUARED_TOLERANCE, zero_point_eV
 from reactgen.thermo import complete_formation_reference, net_stoichiometry
 from reactgen.units import energy_eV
 from reactgen_compute.archive import (
@@ -27,14 +29,14 @@ from reactgen_compute.archive import (
     endpoint_files,
     publish_calculation,
 )
-from reactgen_compute.psi4 import SPIN_SQUARED_TOLERANCE, BackendError, Model, Psi4, StationaryPoint
+from reactgen_compute.errors import CalculationInputError
+from reactgen_compute.psi4 import BackendError, Psi4, StationaryPoint
 from reactgen_compute.states import (
     StateInput,
     load_states,
     match_geometry,
     nuclear_counts,
     nuclear_identity,
-    zero_point_eV,
 )
 
 REACTION_VALUES = {"delta_e_eV", "dissociation_energy_eV"}
@@ -231,14 +233,17 @@ def _calculate_state(
         computed = backend.minimum(item.geometry, log)
         details["spin_squared"] = computed.spin_squared
         stage = "state_identity"
-        match_geometry(item.state, item.geometry, computed.geometry_bohr, units="bohr")
+        try:
+            match_geometry(item.state, item.geometry, computed.geometry_bohr, units="bohr")
+        except ValueError as error:
+            raise BackendError(str(error)) from error
         stage = "reference_spin"
         computed.require_reference_spin(item.geometry.multiplicity)
         baseline = computed
         if refinement is not None:
             stage = "electronic_refinement"
             computed = _refine_state(item, computed, refinement, details, log, output)
-    except (BackendError, ValueError) as error:
+    except BackendError as error:
         details.update(status="unavailable", reason=str(error), failure_stage=stage)
         result = None
     else:
@@ -395,8 +400,9 @@ def _scientific_records(
     source: dict,
     baseline: dict[str, StationaryPoint] | None,
 ) -> tuple[list[dict], int]:
-    records = []
+    records: list[dict] = []
     completed = 0
+    outputs = []
     for quantity in quantities:
         result, value = _quantity_result(quantity, points)
         staged = [] if value is None else [_stage_record(quantity, result, value, report, source)]
@@ -412,8 +418,10 @@ def _scientific_records(
                 staged = []
         if staged:
             completed += 1
-            records.extend(staged)
+        outputs.append(list(range(len(records), len(records) + len(staged))))
+        records.extend(staged)
         report["quantities"].append(result)
+    report["snapshot_outputs"] = outputs
     return records, completed
 
 
@@ -495,24 +503,25 @@ def job_inputs(
 
 def _archive_states(document: dict, inputs: dict[str, StateInput]) -> tuple[str, ...]:
     """Explicit endpoint archives are prerequisites, not invented physical quantities."""
-    identifiers = document.get("archive_states", [])
-    if (
-        not isinstance(identifiers, list)
-        or any(
-            not isinstance(identifier, str) or identifier not in inputs
-            for identifier in identifiers
-        )
-        or len(set(identifiers)) != len(identifiers)
+    declared = document.get("archive_states", [])
+    if not isinstance(declared, list):
+        raise ValueError("archive_states must name distinct supplied endpoint states")
+    identifiers = tuple(_canonical_state(identifier) for identifier in declared)
+    if any(identifier not in inputs for identifier in identifiers) or len(set(identifiers)) != len(
+        identifiers
     ):
         raise ValueError("archive_states must name distinct supplied endpoint states")
-    return tuple(identifiers)
+    return identifiers
 
 
 def run_job(job: Path, output: Path, *, threads: int = 1, memory: str = "1 GiB") -> int:
     raw = job.read_bytes()
-    document = yamlio.load(raw)
-    model, electronic_model, inputs, quantities, coordinates = job_inputs(document)
-    archived = _archive_states(document, inputs)
+    try:
+        document = yamlio.load(raw)
+        model, electronic_model, inputs, quantities, coordinates = job_inputs(document)
+        archived = _archive_states(document, inputs)
+    except ValueError as error:
+        raise CalculationInputError(str(error)) from error
     needed = sorted(
         {key for quantity in quantities for key in quantity.coefficients} | set(archived)
     )
@@ -563,6 +572,7 @@ def run_job(job: Path, output: Path, *, threads: int = 1, memory: str = "1 GiB")
     if records:
         original_report = {"path": "report.json", "sha256": sha256(report_data).hexdigest()}
         for record in records:
+            record["source_declaration"]["report"] = original_report
             record["calculation_assets"].append(original_report)
     publish_calculation(output, {"report.json": report_data}, source, records)
     print(f"Endpoint quantities: {completed}/{len(quantities)}; report: {output / 'report.json'}")
@@ -594,7 +604,11 @@ def declared_requests(job: dict) -> tuple[tuple[DataRequest, ...], tuple[str, ..
         related = item.get("related_state")
         requests.append(
             normalize_request(
-                DataRequest(target, name, _canonical_state(related) if related else None)
+                DataRequest(
+                    target,
+                    "state_energy_difference_eV" if name == "delta_e_eV" else name,
+                    _canonical_state(related) if related else None,
+                )
             )
         )
     return tuple(requests), tuple(f"quantity:{i}" for i in range(len(rows)))
@@ -606,14 +620,25 @@ def outcomes(
     report = json.loads((out / REPORT_FILE).read_bytes())
     attempts = []
     for request, output in zip(requests, outputs, strict=True):
-        item = report["quantities"][int(output.removeprefix("quantity:"))]
-        status, reason = _endpoint_status(item, report)
-        attempts.append(DataAttempt(request, status, reason, "compute.endpoints", output=output))
+        index = int(output.removeprefix("quantity:"))
+        item = report["quantities"][index]
+        records = tuple(report["snapshot_outputs"][index])
+        status, reason = _endpoint_status(item, report, records)
+        attempts.append(
+            DataAttempt(
+                request,
+                status,
+                reason,
+                "compute.endpoints",
+                output=output,
+                records=records,
+            )
+        )
     return tuple(attempts)
 
 
-def _endpoint_status(item: dict, report: dict) -> tuple[str, str]:
-    if item["status"] == "computed":
+def _endpoint_status(item: dict, report: dict, records: tuple[int, ...]) -> tuple[str, str]:
+    if records:
         return "produced", ""
     missing = [report["states"][state] for state in item.get("missing_endpoints", [])]
     status = (
@@ -634,9 +659,10 @@ DESCRIPTION = "compute and stage bound gas-state quantities at 0 K"
 
 
 def supports(request: DataRequest) -> bool:
-    return normalize_quantity(request.quantity) in {
-        *REACTION_VALUES,
+    if request.quantity == "state_energy_difference_eV":
+        return request.definition in {None, "products_minus_reactants"}
+    return request.quantity in {
+        "dissociation_energy_eV",
         *CHARGE_VALUES,
         FORMATION,
-        "state_energy_difference_eV",
     }

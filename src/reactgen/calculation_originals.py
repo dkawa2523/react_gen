@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from math import fsum, isclose, isfinite
 from typing import TypeGuard, cast
 
@@ -11,15 +11,15 @@ import yaml
 
 from reactgen import yamlio
 from reactgen.balance import mass_inventory
+from reactgen.chemistry import parse_equation, parse_state_id
 from reactgen.model import StateCandidate
 from reactgen.records import (
     ReactionRecord,
     StateRecord,
 )
+from reactgen.stationary_models import SPIN_SQUARED_TOLERANCE, zero_point_eV
 from reactgen.thermo import molecular_motion
 from reactgen.units import energy_eV
-
-SPIN_SQUARED_TOLERANCE = 0.05
 
 
 def archived_document(original: str | bytes) -> dict:
@@ -43,11 +43,6 @@ def _unique_json_pairs(pairs: list[tuple[str, object]]) -> dict:
             raise ValueError(f"duplicate key in calculation original: {key!r}")
         value[key] = item
     return value
-
-
-def zero_point_eV(frequencies_cm: Iterable[float]) -> float:
-    """Harmonic zero-point sum over physical vibrational modes."""
-    return fsum(frequencies_cm) * cast(float, energy_eV(1.0, "cm^-1")) / 2
 
 
 def finite_number(value: object) -> TypeGuard[int | float]:
@@ -90,6 +85,90 @@ def original_report(
     declaration = cast(dict, record.source_declaration)
     reference = declaration.get("report")
     return reports.get(cast(dict, reference)["sha256"], {}) if has_asset(reference, assets) else {}
+
+
+def calculation_target_states(record: StateRecord | ReactionRecord) -> tuple[StateCandidate, ...]:
+    """Read named physical roles needed by a quantity, without graph inference.
+
+    These targets let evidence matching retain any required correspondence.
+    Model names and arbitrary strings are not species. Numerical acceptance
+    still verifies the target declarations and original files against the job.
+    """
+    if record.provenance.provider != "psi4_calculation":
+        return ()
+    declaration = record.source_declaration
+    if not isinstance(declaration, dict):
+        return ()
+    collection = record.provenance.collection
+    if collection == "gas_phase_endpoints":
+        names = _endpoint_target_names(declaration.get("quantity_components"))
+    else:
+        reference = declaration.get("report")
+        digest = reference.get("sha256") if isinstance(reference, dict) else None
+        text = record.calculation_reports.get(digest) if isinstance(digest, str) else None
+        if text is None:
+            return ()
+        try:
+            report = archived_document(text)
+        except ValueError:
+            return ()
+        names = _reported_target_names(collection, report)
+    found = {
+        state.id: state
+        for name in names
+        if isinstance(name, str) and (state := parse_state_id(name)) is not None
+    }
+    return tuple(found[name] for name in sorted(found))
+
+
+def _endpoint_target_names(entry: object) -> tuple:
+    if not isinstance(entry, dict):
+        return ()
+    if entry.get("quantity") in {"delta_e_eV", "dissociation_energy_eV"}:
+        return _reaction_quantity_target_names(entry.get("target"))
+    if entry.get("quantity") not in {
+        "ionization_energy_eV",
+        "electron_affinity_eV",
+        "enthalpy_formation_eV",
+    }:
+        return ()
+    references = entry.get("atomic_references", ())
+    if not isinstance(references, list | tuple):
+        references = ()
+    return (
+        entry.get("target"),
+        entry.get("related_state"),
+        *(reference.get("state") for reference in references if isinstance(reference, dict)),
+    )
+
+
+def _reaction_quantity_target_names(value: object) -> tuple[str, ...]:
+    parsed = parse_equation(value) if isinstance(value, str) else None
+    if parsed is None:
+        return ()
+    coefficients: dict[str, list[float]] = {}
+    for sign, side in ((-1, parsed[0][2]), (1, parsed[0][3])):
+        for name, count in side:
+            coefficients.setdefault(name, []).append(sign * count)
+    return tuple(name for name, counts in coefficients.items() if fsum(counts))
+
+
+def _reported_target_names(collection: str | None, report: dict) -> tuple:
+    if collection == "gas_phase_rrho":
+        return _reaction_quantity_target_names(report.get("equation"))
+    if collection == "gas_state_levels":
+        return (report.get("state"),)
+    if collection == "gas_phase_electronic_terms":
+        return tuple(
+            endpoint.get("state")
+            for role in ("ground", "lowest_triplet", "lowest_singlet_pi")
+            if isinstance(endpoint := report.get(role), dict)
+        )
+    if collection == "gas_phase_mapped_barriers":
+        points = report.get("stationary_points")
+        endpoints = points.get("endpoints") if isinstance(points, dict) else None
+        return tuple(endpoints) if isinstance(endpoints, dict) else ()
+    return ()
 
 
 def numerically_equal(actual: object, expected: object) -> bool:

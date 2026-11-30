@@ -1,27 +1,23 @@
-schema_version: 1
-phase: gas
-id: O
-composition:
-  O: 1
 charge: 0
 classes:
 - neutral
 - radical
 - atom
-state:
-  kind: ground
-  label: 3P2
+composition:
+  O: 1
+id: O
 metadata:
   notes:
   - Ground-state atomic oxygen produced by O2 dissociation.
   - The reviewed identity is the O I 3P2 level. Its g=5 does not set thermal populations
     of the 3P1 and 3P0 fine-structure levels. Other properties and the imported thermal
     O polynomial retain their independent qualifications.
+  source_state_label: 3P2
+phase: gas
 records:
 - J: '2'
   configuration: 1s2 2s2 2p4
   degeneracy: 5.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST ASD 5.12, O I ground level 3P2; https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=O&unc_out=on&units=1
   members: []
@@ -41,9 +37,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -56,9 +52,9 @@ records:
         unit: eV
         value: 1.461113
       status: imported
+      tier: imported
       unit: eV
       value: 1.461113
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -74,9 +70,9 @@ records:
         unit: eV
         value: 2.583077
       status: imported
+      tier: imported
       unit: eV
       value: 2.583077
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -92,9 +88,9 @@ records:
         unit: J/mol/K
         value: 161.1
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 161.1
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -111,11 +107,11 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: reviewed
       uncertainty:
         absolute: 0.0
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -132,11 +128,11 @@ records:
         unit: eV
         value: 13.618055
       status: imported
+      tier: reviewed
       uncertainty:
         absolute: 7.0e-06
       unit: eV
       value: 13.618055
-      evidence_tier: reviewed
     mass_amu:
       method: unknown
       provenance:
@@ -149,9 +145,9 @@ records:
         unit: amu
         value: 15.9994
       status: imported
+      tier: imported
       unit: amu
       value: 15.9994
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -167,12 +163,13 @@ records:
         unit: A3
         value: 0.7854
       status: imported
+      tier: imported
       unit: A3
       value: 0.7854
-      evidence_tier: imported
   provenance:
     citation: NIST ASD 5.12, O I level at 0 eV, J=2, g=5; https://physics.nist.gov/cgi-bin/ASD/energy1.pl?de=0&spectrum=O+I&units=1&format=3&output=0&page_size=15&multiplet_ordered=0&conf_out=on&term_out=on&level_out=on&unc_out=on&j_out=on&g_out=on&biblio=on&temp=&submit=Retrieve+Data
     source_id: registry:O
+  record_id: local-state:61996f6660ff88ab20f0
   review_scope:
   - state_existence
   - excitation_energy_eV
@@ -194,10 +191,6 @@ records:
     status: reviewed
     term: 3P
   species: O@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: 3P
   thermo:
@@ -248,10 +241,14 @@ records:
     t_max: 3500.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:61996f6660ff88ab20f0
-- evidence_tier: imported
-  existence: unknown
+    tier: imported
+  tier: reviewed
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -290,9 +287,9 @@ records:
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=22
         target: O (g), ground atomic oxygen
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 246.843
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -346,13 +343,14 @@ records:
     status: imported
     tier: imported
   species: O@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -427,9 +425,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 2.582502825324572
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       O, L 1/90
@@ -498,10 +496,6 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: O@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: imported
   thermo:
     high:
@@ -596,4 +590,15 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
+    tier: reviewed
+  tier: imported
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

@@ -1,21 +1,16 @@
-schema_version: 1
-phase: gas
-id: Kr
-composition:
-  Kr: 1
 charge: 0
 classes:
 - neutral
 - atom
-state:
-  kind: ground
-  label: ''
+composition:
+  Kr: 1
+id: Kr
 metadata:
   notes:
   - Ground-state atom acquired for the gases that produce it.
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -32,9 +27,9 @@ records:
         unit: A
         value: 1.4493
       status: imported
+      tier: imported
       unit: A
       value: 1.4493
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -47,9 +42,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -62,8 +57,8 @@ records:
         unit: eV
         value: null
       status: imported
+      tier: imported
       unit: eV
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -76,9 +71,9 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -88,9 +83,9 @@ records:
       source: registry:Kr
       source_declaration: registry:Kr
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -103,9 +98,9 @@ records:
         unit: eV
         value: 13.9996055
       status: imported
+      tier: imported
       unit: eV
       value: 13.9996055
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -118,9 +113,9 @@ records:
         unit: amu
         value: 83.798
       status: imported
+      tier: imported
       unit: amu
       value: 83.798
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -136,9 +131,9 @@ records:
         unit: A3
         value: 2.4865
       status: imported
+      tier: imported
       unit: A3
       value: 2.4865
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -151,11 +146,12 @@ records:
         unit: K
         value: 511.92
       status: imported
+      tier: imported
       unit: K
       value: 511.92
-      evidence_tier: imported
   provenance:
     source_id: registry:Kr
+  record_id: local-state:1fd2a720a3870064b367
   review_scope:
   - excitation_energy_eV
   source:
@@ -165,10 +161,6 @@ records:
     kind: ground
     label: ''
   species: Kr@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -268,10 +260,14 @@ records:
     t_max: 6000.0
     t_mid: 6000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:1fd2a720a3870064b367
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -346,9 +342,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 0.0
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       Kr, L10/90
@@ -409,8 +405,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: Kr@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

@@ -1,11 +1,10 @@
-schema_version: 1
 pair:
   family: surface
   projectile: F
   target: SiO2
 channels:
 - id: F_SiO2_recombination
-  type: recombination
+  type: surface_recombination
   products:
   - species: F2
     n: 0.5
@@ -24,3 +23,28 @@ channels:
       form: constant
       review_scope:
       - sticking_coefficient
+  source_declaration:
+    id: F_SiO2_recombination
+    type: recombination
+    products:
+    - species: F2
+      n: 0.5
+    status: curated
+    data:
+      datasets:
+      - id: ds_F_SiO2_gamma
+        kind: sticking_coefficient
+        unit: dimensionless
+        parameters:
+          value: 0.02
+        source:
+          source_type: fixture
+          citation: synthetic test value
+        status: curated
+        form: constant
+        review_scope:
+        - sticking_coefficient
+    source: {}
+  reactants:
+  - species: F
+    n: 1.0

@@ -42,7 +42,9 @@ class Atom:
 def available() -> bool:
     try:
         import mendeleev  # noqa: F401
-    except ImportError:
+    except ModuleNotFoundError as error:
+        if error.name != "mendeleev":
+            raise
         return False
     return True
 
@@ -131,5 +133,5 @@ def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acqui
     return data
 
 
-INPUT_FIELDS = frozenset(["citation", "queries", "species", "symbols"])
+INPUT_FIELDS = frozenset(["citation", "queries", "species"])
 FILE_FIELDS = frozenset(["species"])

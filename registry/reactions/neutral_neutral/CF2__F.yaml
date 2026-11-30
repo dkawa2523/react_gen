@@ -1,62 +1,177 @@
-schema_version: 1
-pair:
-  family: neutral_neutral
-  projectile: CF2
-  target: F
 channels:
-- id: CF2_F_association_CF3
-  type: association
-  products:
-  - species: CF3
-    n: 1
-  status: literature_supported
-  data:
+- data:
     datasets:
-    - id: ds_CF2_F_association_CF3_rate
+    - form: constant
+      id: ds_CF2_F_association_CF3_rate
       kind: rate_coefficient
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      observable: reaction_rate
       parameters:
         value: 4.17e-19
-        source_value: 4.17e-13
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature_mechanism
-        source_id: doi:10.1007/s11090-013-9513-1
-        citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
-          (2014), Table 1.
-        url: https://doi.org/10.1007/s11090-013-9513-1
-        record_id: R35
-        primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
-        source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
         applicability_review: R21-R60 coefficients are adopted by this model at gas
           temperature 700 K. Only this point is reviewed; no temperature-independent
           elementary rate or other-temperature extrapolation is established.
+        citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014), Table 1.
+        primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+        record_id: R35
+        source_id: doi:10.1007/s11090-013-9513-1
+        source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+        source_type: literature_mechanism
+        url: https://doi.org/10.1007/s11090-013-9513-1
+      source_declaration:
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_CF2_F_association_CF3_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 4.17e-13
+          value: 4.17e-19
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: R21-R60 coefficients are adopted by this model at
+            gas temperature 700 K. Only this point is reviewed; no temperature-independent
+            elementary rate or other-temperature extrapolation is established.
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+          record_id: R35
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 700.0
+          minimum: 700.0
+          quantity: gas_temperature
+          unit: K
       status: literature_supported
+      unit: m3/s
       validity:
-        quantity: gas_temperature
-        minimum: 700.0
         maximum: 700.0
+        minimum: 700.0
+        quantity: gas_temperature
         unit: K
-      reaction_order: 2
-      observable: reaction_rate
-      form: constant
-      review_scope:
-      - rate_coefficient
-  stabilization: unspecified
+  id: CF2_F_association_CF3
   notes:
   - 'Son et al. (2014), Plasma Modeling, p. 242: heavy-particle coefficients were
     taken at 700 K. This is a model coefficient at that point, not a temperature-independent
     elementary rate. The source equation does not identify radiative or third-body
     stabilization.'
+  products:
+  - n: 1
+    species: CF3
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
     citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014),
       Table 1.
-    url: https://doi.org/10.1007/s11090-013-9513-1
     record_id: R35
-metadata:
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
+  stabilization: unspecified
   status: literature_supported
+  type: association
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_CF2_F_association_CF3_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 4.17e-19
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: R21-R60 coefficients are adopted by this model at
+            gas temperature 700 K. Only this point is reviewed; no temperature-independent
+            elementary rate or other-temperature extrapolation is established.
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014), Table 1.
+          primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+          record_id: R35
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        source_declaration:
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_CF2_F_association_CF3_rate
+          kind: rate_coefficient
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 4.17e-13
+            value: 4.17e-19
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: R21-R60 coefficients are adopted by this model at
+              gas temperature 700 K. Only this point is reviewed; no temperature-independent
+              elementary rate or other-temperature extrapolation is established.
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014), Table 1.
+            primary_url: https://swb.skku.edu/_res/pnpl/etc/2014-02.pdf
+            record_id: R35
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_table: Table 1, pp. 244-245; Plasma Modeling, p. 242
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          status: literature_supported
+          unit: m3/s
+          validity:
+            maximum: 700.0
+            minimum: 700.0
+            quantity: gas_temperature
+            unit: K
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 700.0
+          minimum: 700.0
+          quantity: gas_temperature
+          unit: K
+    id: CF2_F_association_CF3
+    notes:
+    - 'Son et al. (2014), Plasma Modeling, p. 242: heavy-particle coefficients were
+      taken at 700 K. This is a model coefficient at that point, not a temperature-independent
+      elementary rate. The source equation does not identify radiative or third-body
+      stabilization.'
+    products:
+    - n: 1
+      species: CF3
+    provenance: &id001
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014), Table 1.
+      record_id: R35
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    stabilization: unspecified
+    status: literature_supported
+    type: association
+    source: *id001
+  reactants:
+  - species: CF2
+    n: 1.0
+  - species: F
+    n: 1.0
+metadata:
   notes:
   - Source-table reaction retained independently of numerical solver readiness.
+pair:
+  family: neutral
+  projectile: CF2
+  target: F

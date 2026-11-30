@@ -1,13 +1,17 @@
 """The exported reaction set keeps physical comparisons and a chosen level resolution."""
 
 from csv import DictReader
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
+
+from quantity_helpers import saved_quantities
 
 from reactgen import export, yamlio
 from reactgen.case import Case
 from reactgen.chemistry import candidate_state
 from reactgen.cli import main
+from reactgen.data_requests import DataRequest
 from reactgen.dnt import dnt_inputs, dnt_tables
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
@@ -16,7 +20,7 @@ from reactgen.reaction_tables import reaction_table
 from reactgen.records import FormationReference, Property, ReactionRecord, SourceRef, Uncertainty
 
 _REGISTRY = Path(__file__).resolve().parents[1] / "registry"
-_GROUP = "O@3p;kind=electronic;resolution=lumped"
+_GROUP = "O@3P;scope=group"
 _SVG = "{http://www.w3.org/2000/svg}"
 
 
@@ -57,7 +61,9 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
         )
         for source, value in (("model_a", 4.0), ("model_b", 5.0))
     )
-    saved = export.write(tmp_path, analyze(case, EvidenceCatalog(reaction_records=records)))
+    analysis = analyze(case, EvidenceCatalog(reaction_records=records))
+    analysis.query(DataRequest(request.id, "state_energy_difference_eV"))
+    saved = export.write(tmp_path, analysis)
     assert main(["view", str(tmp_path), "--kind", "dnt"]) == 0
     assert main(["view", str(tmp_path), "--kind", "energy"]) == 0
     dnt = yamlio.load((tmp_path / "dnt/dnt_inputs.yaml").read_text(encoding="utf-8"))
@@ -73,7 +79,7 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
     ):
         assert (
             channel[field]["alternatives"]
-            == original["thermochemical_calculations"][key]["alternatives"]
+            == saved_quantities(saved, original["id"])[key]["alternatives"]
         )
     offers = channel["collision_energy_margin"]["alternatives"]
     assert {
@@ -102,13 +108,26 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
     export.write(one_record, analyze(case, EvidenceCatalog(reaction_records=records[:1])))
     restored = export.read(one_record, verify_views=True)
     selected = selected_reactions(
-        restored, verdicts={"energy": "pass", "energy_comparison": "unknown"}
+        restored,
+        verdicts={
+            "collision_energy_necessary_condition": "pass",
+            "collision_energy_condition_across_compared_evidence": "unknown",
+        },
     )
     assert {row["id"] for row in selected} == {request.id}
     assert not selected_reactions(
-        restored, verdicts={"energy": "pass", "energy_comparison": "pass"}
+        restored,
+        verdicts={
+            "collision_energy_necessary_condition": "pass",
+            "collision_energy_condition_across_compared_evidence": "pass",
+        },
     )
-    filters = ("--require", "energy=pass", "--require", "energy_comparison=unknown")
+    filters = (
+        "--require",
+        "collision_energy_necessary_condition=pass",
+        "--require",
+        "collision_energy_condition_across_compared_evidence=unknown",
+    )
     for kind in ("dnt", "csv", "pathway"):
         assert main(["view", str(one_record), "--kind", kind, *filters]) == 0
     with (one_record / "selection/reactions.filtered.csv").open(encoding="utf-8") as source:
@@ -120,21 +139,21 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
 
 
 def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(tmp_path, capsys):
-    equation = "Ar+ + O@1d2 -> "
+    equation = "Ar+ + O@1D2 -> "
     case = Case.from_document(
         {
             "gases": ["Ar"],
-            "supplies": ["Ar+", "O@1d2"],
+            "supplies": ["Ar+", "O@1D2"],
             "limits": {"max_atoms": 1, "max_depth": 1},
             "screening": {"processes": ["ion:level_transfer"], "layers": ["state", "energy"]},
             "conditions": {"collision_energy_eV": 1.0, "collision_energy_frame": "com"},
             "reactions": [
                 {"equation": equation + exit_terms, "process": "level_transfer"}
-                for exit_terms in ("Ar+ + " + _GROUP, "Ar+ + O", "Ar+@2p1/2 + O")
+                for exit_terms in ("Ar+ + " + _GROUP, "Ar+ + O", "Ar+@2P1/2 + O")
             ],
         }
     )
-    catalog = EvidenceCatalog(state_records=EvidenceCatalog.load(_REGISTRY).state_records)
+    catalog = replace(EvidenceCatalog.load_paths((_REGISTRY,)), reaction_records=())
     saved = export.write(tmp_path, analyze(case, catalog))
     group_state = next(row for row in saved["states"] if row["id"] == _GROUP)
     assert group_state["complete_membership_record"] in {
@@ -145,15 +164,14 @@ def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(t
         return next(
             row
             for row in saved["reactions"]
-            if {term["species"] for term in row["reactants"]} == {"Ar+@ground", "O@1d2"}
+            if {term["species"] for term in row["reactants"]} == {"Ar+@ground", "O@1D2"}
             and {term["species"] for term in row["products"]} == set(products)
-            and row["process"] == "level_transfer"
         )
 
     channels = (
         exit_channel("Ar+@ground", _GROUP),
         exit_channel("Ar+@ground", "O@ground"),
-        exit_channel("Ar+@2p1%2F2", "O@ground"),
+        exit_channel("Ar+@2P1%2F2", "O@ground"),
     )
     group, member, different_exit = (row["id"] for row in channels)
 
@@ -190,8 +208,12 @@ def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(t
     assert main(["needs", str(tmp_path), "--target", _GROUP, "--level-resolution", "resolved"]) == 0
     selection = yamlio.load(capsys.readouterr().out)["selection_scope"]
     support = selection["target_pathway"]
-    assert support["reachable"]
-    assert selection["reactions"] == support["minimum_support_reactions"] > 0
+    assert not support["reachable"]
+    assert selection["reactions"] == support["minimum_support_reactions"] == 0
+    assert main(["needs", str(tmp_path), "--target", _GROUP, "--level-resolution", "group"]) == 0
+    aggregate = yamlio.load(capsys.readouterr().out)["selection_scope"]
+    assert aggregate["target_pathway"]["reachable"]
+    assert aggregate["reactions"] == aggregate["target_pathway"]["minimum_support_reactions"] > 0
 
     # A supplied target has no supporting reactions. Filter names still belong
     # to the full saved result, so valid names return an empty report.
@@ -203,8 +225,8 @@ def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(t
                 "--target",
                 "Ar@ground",
                 "--require",
-                "energy=pass",
-                "--require-computed",
+                "collision_energy_necessary_condition=pass",
+                "--require-available",
                 "state_energy_difference_eV",
             ]
         )
@@ -259,7 +281,7 @@ def test_repeated_group_products_require_every_integer_member_combination():
             "composition": {"O": atoms},
             "charge": 0,
             "phase": "gas",
-            "state": {"resolution": "lumped" if members else "resolved"},
+            "state": {"scope": "group" if members else "level"},
             "members": members,
             "assessments": {},
         }
@@ -339,7 +361,7 @@ def test_level_overlap_uses_the_same_particle_allocation_for_equation_and_roles(
             "composition": {"O": atoms},
             "charge": 0,
             "phase": "gas",
-            "state": {"resolution": "lumped" if members else "resolved"},
+            "state": {"scope": "group" if members else "level"},
             "members": members,
         }
         for identifier, atoms, members in (

@@ -9,9 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from quantity_helpers import record_for_use
 
 from reactgen.chemistry import candidate_state, state_id
 from reactgen.evidence import EvidenceCatalog
+from reactgen.stationary_models import zero_point_eV
 from reactgen.structure import StructureUnavailable, bind_structure, charge_target_correspondence
 from reactgen_compute import endpoints, states
 from reactgen_compute.archive import read_endpoint_report
@@ -177,7 +179,7 @@ def test_atomic_energy_job_preserves_qualification_and_calculation_artifacts(tmp
     output = tmp_path / "run"
     assert endpoints.run_job(job, output) == 0
     assert sorted(calls) == [-1, 0, 1]
-    report, _ = read_endpoint_report(output)
+    report, _ = read_endpoint_report(output / "report.json")
     values = report["quantities"]
     assert [item["value"] for item in values] == pytest.approx(
         [0.5 * endpoints.HARTREE_EV, 0.125 * endpoints.HARTREE_EV, 0.5 * endpoints.HARTREE_EV]
@@ -185,7 +187,8 @@ def test_atomic_energy_job_preserves_qualification_and_calculation_artifacts(tmp
     catalog = EvidenceCatalog.load_paths((output / "snapshot.yaml",))
     assert catalog.attested_candidates() == []
     assert catalog.declared_states(nomination_only=True) == ()
-    for record in catalog.state_records:
+    for declaration in catalog.state_records:
+        record = record_for_use(catalog, declaration)
         for name, prop in record.properties.items():
             assert prop.method == "calculated"
             assert not prop.reviewed_for(name)
@@ -196,7 +199,30 @@ def test_atomic_energy_job_preserves_qualification_and_calculation_artifacts(tmp
             )
     (output / "logs" / "001.out").write_text("altered", encoding="utf-8")
     with pytest.raises(ValueError, match="checksum mismatch"):
-        read_endpoint_report(output)
+        read_endpoint_report(output / "report.json")
+
+
+@pytest.mark.parametrize("archives", [["Ar"], ["Ar@ground"]])
+def test_endpoint_archive_uses_the_same_state_identity_as_geometry_inputs(archives):
+    job = {
+        "model": {"method": "hf", "basis": "sto-3g"},
+        "states": {
+            "Ar": {
+                "atoms": ["Ar"],
+                "geometry": [[0, 0, 0]],
+                "units": "angstrom",
+                "multiplicity": 1,
+                "electronic_state": "ground singlet",
+            }
+        },
+        "quantities": [],
+        "archive_states": archives,
+    }
+    assert set(endpoints.job_inputs(job)[2]) == {"Ar@ground"}
+    with pytest.raises(ValueError, match="distinct supplied endpoint"):
+        endpoints.job_inputs(job | {"archive_states": ["Ar", "Ar@ground"]})
+    with pytest.raises(ValueError, match="distinct supplied endpoint"):
+        endpoints.job_inputs(job | {"archive_states": ["He"]})
 
 
 def test_undeclared_isotopic_mass_cannot_be_assigned_to_a_nominal_state():
@@ -281,7 +307,7 @@ quantities:
     )
     output = tmp_path / "run"
     assert endpoints.run_job(job, output) == int(failure is not None)
-    report, _ = read_endpoint_report(output)
+    report, _ = read_endpoint_report(output / "report.json")
     assert report["model"]["basis"] == "cc-pvdz"
     assert report["electronic_model"]["basis"] == "cc-pvtz"
     assert report["optimization_coordinates"] == "cartesian"
@@ -341,7 +367,9 @@ quantities:
 
     catalog = EvidenceCatalog.load_paths((output / "snapshot.yaml",))
     assert len({record.id for record in catalog.reaction_records}) == 2
-    assert {record.endpoint_series for record in catalog.reaction_records} == {
+    assert {
+        record_for_use(catalog, record).endpoint_series for record in catalog.reaction_records
+    } == {
         ("delta_e_eV", refined["calculation_assets"][-1]["sha256"], stage)
         for stage in ("baseline", "refined")
     }
@@ -355,7 +383,8 @@ quantities:
     declaration["calculation_stage"] = "baseline"
     mislabeled = output / "mislabeled.yaml"
     mislabeled.write_text(yaml.safe_dump(snapshot | {"records": [refined]}), encoding="utf-8")
-    (record,) = EvidenceCatalog.load_paths((mislabeled,)).reaction_records
+    mislabeled_catalog = EvidenceCatalog.load_paths((mislabeled,))
+    record = record_for_use(mislabeled_catalog, mislabeled_catalog.reaction_records[0])
     assert record.endpoint_series is None
     assert record.calculation_asset_error == (
         "declared endpoint quantity or stage differs from its original report"
@@ -365,14 +394,14 @@ quantities:
     del refinement["output"]
     (output / "report.json").write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match="incomplete electronic refinement provenance"):
-        read_endpoint_report(output)
-    stationary, _ = read_endpoint_report(output, stage="baseline")
+        read_endpoint_report(output / "report.json")
+    stationary, _ = read_endpoint_report(output / "report.json", stage="baseline")
     assert stationary["states"]["H2@ground"]["e0_eV"] == molecule["baseline"]["e0_eV"]
 
     del molecule["baseline"]
     (output / "report.json").write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError, match="a declared baseline endpoint is required"):
-        read_endpoint_report(output, stage="baseline")
+        read_endpoint_report(output / "report.json", stage="baseline")
 
 
 @pytest.mark.parametrize("reference_pressure", [None, 100000])
@@ -449,9 +478,7 @@ def test_formation_cycle_uses_the_declared_atomic_reference(
     result, value = endpoints._quantity_result(quantity, points)
     atomic_sum = 5.0 if isotopes else 4.0
     assert result["atomic_formation_sum_eV"] == atomic_sum
-    assert value == pytest.approx(
-        atomic_sum - 0.15 * endpoints.HARTREE_EV + states.zero_point_eV((4000,))
-    )
+    assert value == pytest.approx(atomic_sum - 0.15 * endpoints.HARTREE_EV + zero_point_eV((4000,)))
     reversed_quantity = endpoints._load_quantity(
         request | {"atomic_references": references[::-1]}, state_inputs
     )

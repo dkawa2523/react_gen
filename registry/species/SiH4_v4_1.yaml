@@ -1,30 +1,33 @@
-schema_version: 1
-id: SiH4_v4_1
-phase: gas
-composition:
-  Si: 1
-  H: 4
 charge: 0
 classes:
 - neutral
 - molecule
+composition:
+  H: 4
+  Si: 1
+id: SiH4_v4_1
 molecular_identity:
   smiles: '[SiH4]'
   source:
-    provider: NIST
-    collection: SRD 69
-    record_id: C7803625
     citation: NIST Chemistry WebBook, SRD 69, Silane (molecular structure)
+    collection: SRD 69
+    provider: NIST
+    record_id: C7803625
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7803625
-state:
-  kind: vibrational
-  label: v4=1
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase infrared lines identify the 28SiH4 v4 fundamental band.
   members: []
   method: unknown
+  molecular_identity:
+    smiles: '[SiH4]'
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Silane (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7803625
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7803625
   phase: gas
   properties:
     excitation_energy_eV:
@@ -47,11 +50,11 @@ records:
         uncertainty_definition: One standard deviation from the fit to the infrared
           line positions.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.00011
       unit: cm^-1
       value: 913.46833
-      evidence_tier: reviewed
   provenance:
     citation: R. Kamel et al., Molecules 30, 1992 (2025), Table 5.
     collection: Molecules
@@ -59,6 +62,7 @@ records:
     record_id: Kamel2025:Table5:28SiH4:v4
     source_id: registry:SiH4_v4_1
     url: https://doi.org/10.3390/molecules30091992
+  record_id: source-state:cfc78be2027f61769160
   review_scope:
   - state_existence
   source:
@@ -86,18 +90,16 @@ records:
     status: reviewed
     term: X 1A1
   species: SiH4@v4%3D1
-  state:
-    kind: resolved
-    label: v4=1
-    resolution: resolved
   status: reviewed
   term: X 1A1
-  record_id: source-state:cfc78be2027f61769160
-  molecular_identity:
-    smiles: '[SiH4]'
-    source:
-      citation: NIST Chemistry WebBook, SRD 69, Silane (molecular structure)
-      collection: SRD 69
-      provider: NIST
-      record_id: C7803625
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7803625
+  tier: reviewed
+  state:
+    kind: vibrational
+    scope: level
+    label: v4=1
+    lifetime_class: unspecified
+state:
+  kind: vibrational
+  scope: level
+  label: v4=1
+  lifetime_class: unspecified

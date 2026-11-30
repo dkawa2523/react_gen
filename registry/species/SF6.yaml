@@ -1,36 +1,40 @@
-schema_version: 1
-phase: gas
-id: SF6
-molecular_identity:
-  smiles: FS(F)(F)(F)(F)F
-  source:
-    provider: NIST
-    collection: SRD 69
-    record_id: C2551624
-    citation: NIST Chemistry WebBook, sulfur hexafluoride, molecular structure
-    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C2551624
-composition:
-  S: 1
-  F: 6
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
-  label: X1A1g
+composition:
+  F: 6
+  S: 1
+id: SF6
 metadata:
   notes:
   - Ground-state SF6 record shared by every gas mixture.
   - Collision radius is a transparent DNT preprocessing estimate, not a fundamental
     constant.
+  source_state_label: X1A1g
+molecular_identity:
+  smiles: FS(F)(F)(F)(F)F
+  source:
+    citation: NIST Chemistry WebBook, sulfur hexafluoride, molecular structure
+    collection: SRD 69
+    provider: NIST
+    record_id: C2551624
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C2551624
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase IR spectrum of SF6 in NIST SRD 69, https://webbook.nist.gov/cgi/cbook.cgi?ID=C2551624&Mask=80;
     octahedral 1A1g assignment, NIST CCCBDB.
   members: []
   method: unknown
+  molecular_identity:
+    smiles: FS(F)(F)(F)(F)F
+    source:
+      citation: NIST Chemistry WebBook, sulfur hexafluoride, molecular structure
+      collection: SRD 69
+      provider: NIST
+      record_id: C2551624
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C2551624
   phase: gas
   properties:
     collision_radius_A:
@@ -49,9 +53,9 @@ records:
         unit: A
         value: 2.75
       status: imported
+      tier: estimated
       unit: A
       value: 2.75
-      evidence_tier: estimated
     dipole_moment_D:
       method: unknown
       provenance:
@@ -64,9 +68,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -79,9 +83,9 @@ records:
         unit: eV
         value: 1.03
       status: imported
+      tier: imported
       unit: eV
       value: 1.03
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -97,9 +101,9 @@ records:
         unit: eV
         value: -12.649591
       status: imported
+      tier: imported
       unit: eV
       value: -12.649591
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -115,9 +119,9 @@ records:
         unit: J/mol/K
         value: 291.5
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 291.5
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -127,9 +131,9 @@ records:
       source: registry:SF6
       source_declaration: registry:SF6
       status: reviewed
+      tier: reviewed
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -142,9 +146,9 @@ records:
         unit: eV
         value: 15.32
       status: imported
+      tier: imported
       unit: eV
       value: 15.32
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -157,9 +161,9 @@ records:
         unit: amu
         value: 146.055
       status: imported
+      tier: imported
       unit: amu
       value: 146.055
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -173,9 +177,9 @@ records:
         unit: A3
         value: 4.49
       status: imported
+      tier: curated
       unit: A3
       value: 4.49
-      evidence_tier: curated
     well_depth_K:
       method: unknown
       provenance:
@@ -188,11 +192,12 @@ records:
         unit: K
         value: 271.68
       status: imported
+      tier: imported
       unit: K
       value: 271.68
-      evidence_tier: imported
   provenance:
     source_id: registry:SF6
+  record_id: local-state:11a7042f73940d6af74c
   review_scope:
   - state_existence
   - excitation_energy_eV
@@ -208,10 +213,6 @@ records:
     status: reviewed
     term: X1A1g
   species: SF6@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X1A1g
   thermo:
@@ -321,13 +322,15 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: reviewed
-  record_id: local-state:11a7042f73940d6af74c
-  molecular_identity:
-    smiles: FS(F)(F)(F)(F)F
-    source:
-      citation: NIST Chemistry WebBook, sulfur hexafluoride, molecular structure
-      collection: SRD 69
-      provider: NIST
-      record_id: C2551624
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C2551624
+    tier: reviewed
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

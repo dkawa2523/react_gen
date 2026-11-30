@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import asdict
 
 import pytest
 
 from reactgen import export, needs, outcomes, result_data
 from reactgen.assessment import assess_reaction_evidence
-from reactgen.case import Case, Conditions, Limits
+from reactgen.case import (
+    DEFAULT_SCREENING_LAYERS,
+    Case,
+    Conditions,
+    Limits,
+    RequestedReaction,
+    Screening,
+)
 from reactgen.chemistry import candidate_state
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.pipeline import analyze
@@ -19,8 +28,13 @@ from reactgen.selection import DataSelection
 
 
 def saved() -> dict:
-    case = Case("coverage", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
-    return export.document(analyze(case, EvidenceCatalog.load(None)))
+    case = Case(
+        "coverage",
+        ("Ar",),
+        limits=Limits(max_atoms=1, max_depth=1),
+        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "kinetics")),
+    )
+    return export.document(analyze(case, EvidenceCatalog.load_paths(())))
 
 
 def test_same_proposition_rejection_wins_over_missing_dependencies() -> None:
@@ -46,6 +60,93 @@ def test_same_proposition_rejection_wins_over_missing_dependencies() -> None:
     }
 
 
+@pytest.mark.parametrize("blocking_verdict", ["pass", "fail", "not_applicable"])
+def test_dependency_causes_traverse_unknown_claims_only(blocking_verdict):
+    states = {
+        "s": {
+            "assessments": {
+                "identity": {
+                    "verdict": "unknown",
+                    "requirements": [{"responsibility": "identity"}],
+                    "dependencies": [("s", "state")],
+                },
+                "state": {"verdict": "unknown", "dependencies": [("s", "identity")]},
+                "blocked": {
+                    "verdict": blocking_verdict,
+                    "requirements": [{"responsibility": "source_information"}],
+                    "dependencies": [("s", "unrelated")],
+                },
+                "unrelated": {
+                    "verdict": "unknown",
+                    "requirements": [{"responsibility": "user_inputs"}],
+                },
+            }
+        }
+    }
+    claim = {"verdict": "unknown", "dependencies": [("s", "state"), ("s", "blocked")]}
+    assert outcomes.assessment_outcome(claim, states) == {
+        "label": "identity_unresolved",
+        "blocking_causes": ["identity_unresolved"],
+    }
+
+
+def test_multistage_saved_dependencies_have_one_work_item_with_all_affected_conclusions():
+    state = asdict(candidate_state({"Ar": 1}, 0))
+    state["assessments"] = {
+        "identity": {
+            "verdict": "unknown",
+            "proposition": "state_identity_resolution",
+            "message": "identify the physical state",
+            "requirements": [
+                {
+                    "responsibility": "identity",
+                    "target": state["id"],
+                    "quantity": "physical_state_identity",
+                    "reason": "identify the physical state",
+                }
+            ],
+        },
+        "state": {
+            "verdict": "unknown",
+            "proposition": "state_existence_support",
+            "message": "identity is unresolved",
+            "dependencies": [(state["id"], "identity")],
+        },
+    }
+    reaction = {
+        "id": "r",
+        "reactants": [{"species": state["id"], "n": 1}],
+        "products": [{"species": state["id"], "n": 1}],
+        "assessments": {
+            "state": {
+                "verdict": "unknown",
+                "proposition": "participant_state_support",
+                "message": "participant support is unresolved",
+                "dependencies": [(state["id"], "state")],
+            }
+        },
+    }
+    document = {
+        "input": {"conditions": {}},
+        "states": [state],
+        "reactions": [reaction],
+        "quantity_results": {},
+        "metadata": {"generation": {"complete": True}},
+    }
+    outcomes.add_labels(document)
+    document["summary"] = {"coverage": outcomes.coverage([state], [reaction], {})}
+    work = needs.build(document, detail=True)
+    assert work["summary"]["known_prerequisites"] == 1
+    (task,) = work["work_details"]
+    assert {(item["subject"], item["id"], item["judgment"]) for item in task["affected"]} == {
+        ("state", state["id"], "identity"),
+        ("state", state["id"], "state"),
+        ("reaction", "r", "state"),
+    }
+    assert {item["label"] for item in work["details"]} == {"identity_unresolved"}
+    assert work["data_completion"] == []
+
+
 @pytest.mark.parametrize(
     ("role", "cause"),
     [
@@ -55,6 +156,7 @@ def test_same_proposition_rejection_wins_over_missing_dependencies() -> None:
         ("identity", "identity_unresolved"),
         ("user_inputs", "input_missing"),
         ("external_models", "model_unsupported"),
+        ("unsupported_inputs", "interface_unsupported"),
     ],
 )
 def test_unknown_work_causes_do_not_all_become_missing_data(role: str, cause: str) -> None:
@@ -66,6 +168,93 @@ def test_unknown_work_causes_do_not_all_become_missing_data(role: str, cause: st
         "label": cause,
         "blocking_causes": [cause],
     }
+
+
+@pytest.mark.parametrize(
+    ("quantity", "options", "responsibility", "cause"),
+    [
+        (
+            "mass_amu",
+            {"conditions": {"gas_temperature_K": 350}},
+            "unsupported_inputs",
+            "interface_unsupported",
+        ),
+        (
+            "mass_amu",
+            {"reference": {"temperature_K": 0}},
+            "unsupported_inputs",
+            "interface_unsupported",
+        ),
+        (
+            "mass_amu",
+            {"related_state": "Ar+@ground"},
+            "unsupported_inputs",
+            "interface_unsupported",
+        ),
+        (
+            "thermochemical_model",
+            {"definition": "unimplemented_model"},
+            "external_models",
+            "model_unsupported",
+        ),
+        (
+            "state_energy_difference_eV",
+            {"definition": "unimplemented_model"},
+            "external_models",
+            "model_unsupported",
+        ),
+        (
+            "energy_transfer_coefficient",
+            {"definition": "unimplemented_model"},
+            "external_models",
+            "model_unsupported",
+        ),
+    ],
+)
+def test_unsupported_quantity_owner_preserves_cause_through_saved_coverage_and_needs(
+    quantity, options, responsibility, cause
+):
+    reaction = RequestedReaction("e + Ar -> e + Ar", "elastic")
+    case = Case(
+        "unsupported request",
+        ("Ar",),
+        reactions=(reaction,),
+        supplies=("e",),
+        screening=Screening(layers=(), processes=("elastic",)),
+    )
+    result = analyze(case, EvidenceCatalog())
+    target = (
+        reaction.candidate.id
+        if quantity in {"state_energy_difference_eV", "energy_transfer_coefficient"}
+        else "Ar@ground"
+    )
+    request = result.bind_request(DataRequest(target, quantity, **options))
+    outcome = result.query(request).document()
+    assert outcome["status"] == "not_supported"
+    assert (outcome["label"], outcome["blocking_causes"]) == (cause, [cause])
+    assert [item["responsibility"] for item in outcome["requirements"]] == [responsibility]
+    assert DataRequest(**outcome["requirements"][0]["data_request"]) == request
+    document = export.document(result)
+    export.validate(document)
+    coverage = document["summary"]["coverage"]["quantities"][quantity]
+    assert coverage["data_missing"] == 0
+    assert coverage["unresolved_by_cause"][cause] == 1
+    work = needs.build(document, detail=True)
+    finding = next(item for item in work["details"] if item["id"] == request.key)
+    assert (finding["label"], finding["responsibility"]) == (cause, responsibility)
+    assert needs.build(document, data_missing_only=True)["data_completion"] == []
+
+
+def test_saved_proposition_lookup_keeps_storage_key_and_rejects_ambiguity():
+    claim = {"proposition": "collision_energy_necessary_condition", "verdict": "pass"}
+    assessments = {"internal_energy_stage": claim}
+    found = outcomes.assessment_by_proposition(assessments, claim["proposition"])
+    assert found is not None
+    assert found[0] == "internal_energy_stage"
+    assert found[1] is claim
+    assert outcomes.assessment_by_proposition(assessments, "state_existence_support") is None
+    with pytest.raises(ValueError, match="ambiguous saved assessment proposition"):
+        outcomes.assessment_by_proposition(assessments | {"duplicate": claim}, claim["proposition"])
 
 
 def test_excluded_native_data_are_not_data_missing_or_reaction_rejection() -> None:
@@ -152,6 +341,7 @@ def test_out_of_range_coefficient_is_an_exclusion_in_saved_work() -> None:
             "unit": "m3/s",
             "observable": "reaction_rate",
             "status": "reviewed",
+            "tier": "reviewed",
             "parameters": {"value": 1e-15},
             "validity": {
                 "quantity": "gas_temperature",
@@ -162,13 +352,14 @@ def test_out_of_range_coefficient_is_an_exclusion_in_saved_work() -> None:
             "review_scope": ["rate_coefficient"],
         }
     )
-    document = export.document(
-        analyze(case, EvidenceCatalog(overlay_datasets={channel: (record,)}))
-    )
+    analysis = analyze(case, EvidenceCatalog(overlay_datasets={channel: (record,)}))
+    analysis.query(DataRequest(channel, "rate_coefficient"))
+    document = export.document(analysis)
     (use,) = [
         item
         for item in needs.build(document, detail=True)["details"]
-        if item["id"] == channel and item["judgment"] == "data_use"
+        if item.get("request", {}).get("target") == channel
+        and item["judgment"] == "rate_coefficient"
     ]
     assert (use["label"], use["responsibility"], use["requirements"]) == (
         "out_of_range",
@@ -185,8 +376,8 @@ def test_failed_aggregate_is_not_an_affected_missing_data_conclusion() -> None:
         if item["assessments"]["state"]["verdict"] == "unknown"
     )
     reaction["assessments"]["state"]["verdict"] = "fail"
-    outcomes.add_labels(document["states"], document["reactions"])
-    document["summary"] = result_data.summary(document["states"], document["reactions"])
+    outcomes.add_labels(document)
+    document["summary"] = result_data.summary(document)
     work = needs.build(document, detail=True)
     for task in work["data_completion"]:
         assert not any(

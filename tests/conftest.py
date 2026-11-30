@@ -2,6 +2,7 @@
 
 import pytest
 
+from reactgen import yamlio
 from reactgen.data_requests import DataResult
 from reactgen_compute import operations
 
@@ -15,11 +16,34 @@ def engine_producer(monkeypatch):
     """
 
     def produce(operation, input_path, raw, out, options, requests, outputs, resources):
-        operations._execute(operation, input_path, out, options)
+        completed = operations._execute(operation, input_path, out, options)
         original = out / operations.PRODUCERS[operation].INPUT_FILE
         return DataResult(
             operations._artifacts(operation, out, original),
             operations.PRODUCERS[operation].outcomes(out, requests, outputs),
+            "completed" if completed else "failed",
         )
 
     monkeypatch.setattr(operations, "_run_engine", produce)
+
+
+@pytest.fixture
+def renamed_calculation_snapshot():
+    """Relocate verified bytes without preserving meaningful file names or suffixes."""
+
+    def rename(snapshot):
+        document = yamlio.load(snapshot.read_bytes())
+        for record in document["records"]:
+            for asset in record["calculation_assets"]:
+                original = snapshot.parent / asset["path"]
+                name = "opaque/" + asset["sha256"]
+                relocated = snapshot.parent / name
+                relocated.parent.mkdir(exist_ok=True)
+                relocated.write_bytes(original.read_bytes())
+                asset["path"] = name
+                asset.pop("original_path", None)
+        output = snapshot.with_name("renamed.yaml")
+        output.write_text(yamlio.dump(document), encoding="utf-8")
+        return output
+
+    return rename

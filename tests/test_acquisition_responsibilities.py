@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import builtins
 import json
+import math
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -15,16 +17,14 @@ import yaml
 from acquire import (
     atoms,
     cccbdb,
+    chemicals,
     cli,
     download,
     http,
-    ideal_gas,
-    molecular,
     nasa,
+    operation,
     pubchem,
     targets,
-    thermo,
-    vibration,
 )
 from reactgen import naming, yamlio
 from reactgen.evidence import EvidenceCatalog, snapshot_state
@@ -36,6 +36,38 @@ def write(path: Path, document: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yamlio.dump(document), encoding="utf-8")
     return path
+
+
+@pytest.mark.parametrize(
+    ("adapter", "package"),
+    [
+        (atoms, "mendeleev"),
+        (chemicals, "chemicals"),
+    ],
+)
+@pytest.mark.parametrize("failure", ["absent", "missing_dependency", "implementation"])
+def test_optional_package_absence_preserves_other_import_failures(
+    monkeypatch, adapter, package, failure
+):
+    original_import = builtins.__import__
+    if failure == "implementation":
+        error = ImportError("installed dependency has an internal import mismatch")
+    else:
+        name = package if failure == "absent" else "missing_transitive_dependency"
+        error = ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+    def import_package(name, *args, **kwargs):
+        if name == package:
+            raise error
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_package)
+    if failure == "absent":
+        assert adapter.available() is False
+    else:
+        with pytest.raises(type(error)) as caught:
+            adapter.available()
+        assert caught.value is error
 
 
 @pytest.mark.parametrize("formula", ["Ar_junk", "CF3+", "CH3(CH2)2OH", "Ar0", "Xx", "D", "T"])
@@ -60,7 +92,7 @@ def test_property_loaders_do_not_discard_malformed_declarations(tmp_path):
         {"state_records": {"Ar@ground": [{"phase": "gas", "properties": properties}]}},
     )
     with pytest.raises(ValueError, match="properties must be a mapping"):
-        EvidenceCatalog.load(None, overlay)
+        EvidenceCatalog.load_paths((overlay,))
     root = tmp_path / "registry"
     write(
         root / "species" / "Ar.yaml",
@@ -80,7 +112,7 @@ def test_property_loaders_do_not_discard_malformed_declarations(tmp_path):
 def test_an_invalid_overlay_state_record_target_is_rejected(tmp_path):
     path = write(tmp_path / "overlay.yaml", {"state_records": {"not a physical target": [{}]}})
     with pytest.raises(ValueError, match="invalid target"):
-        EvidenceCatalog.load(None, path)
+        EvidenceCatalog.load_paths((path,))
 
 
 @pytest.mark.parametrize("record", [{"species": "foreign alias"}, {"reaction": "foreign -> alias"}])
@@ -89,10 +121,10 @@ def test_direct_snapshot_loading_names_unidentified_targets_and_the_matching_ope
 ):
     path = write(
         tmp_path / "snapshot.yaml",
-        {"snapshot_version": 1, "kind": "scientific_record", "records": [record]},
+        {"snapshot_version": 3, "kind": "scientific_record", "records": [record]},
     )
     with pytest.raises(ValueError, match="unidentified .* target; use ingest"):
-        EvidenceCatalog.load(None, known=(path,))
+        EvidenceCatalog.load_paths((path,))
 
 
 @pytest.mark.parametrize(
@@ -114,22 +146,17 @@ def test_snapshot_and_acquisition_apply_the_same_physical_identity_rules(declara
         targets.requests([{"id": target, **declaration}])
 
 
-@pytest.mark.parametrize("operation", ["thermo", "molecular"])
-def test_ground_property_lookup_cannot_relabel_an_isomer(tmp_path, monkeypatch, operation):
+def test_ground_property_lookup_cannot_relabel_an_isomer(tmp_path, monkeypatch):
     identity = {"molecularFormula": "C2H6O", "name": "dimethyl ether", "cas": "115-10-6"}
-    module = {"thermo": thermo, "molecular": molecular}[operation]
-    result = (
-        thermo.Thermo("lookup", enthalpy_eV=-1.9, identity=identity)
-        if operation == "thermo"
-        else molecular.Molecule("lookup", dipole_D=1.3, identity=identity)
+    result = chemicals.Chemical("lookup", enthalpy_eV=-1.9, dipole_D=1.3, identity=identity)
+    monkeypatch.setattr(
+        chemicals, "fetch", lambda names, *args, **kwargs: [replace(result, species=names[0])]
     )
-    monkeypatch.setattr(module, "available", lambda: True)
-    monkeypatch.setattr(module, "fetch", lambda *args: [replace(result, species=args[0][0])])
     request = write(
         tmp_path / "species.yaml", [{"id": "C2H6O", "structure": "ethanol", "query": "lookup"}]
     )
     out = tmp_path / "out"
-    assert cli.main([operation, str(request), "--out", str(out)]) == 2
+    assert cli.main(["chemicals", str(request), "--out", str(out)]) == 2
     assert not out.exists()
 
 
@@ -310,24 +337,12 @@ def test_cccbdb_composition_mapping_cannot_override_the_output_target():
         cccbdb.records([cccbdb.Listed("Ar", "argon", 1.6)], {(("Ar", 1),): "F"}, "source")
 
 
-@pytest.mark.parametrize("operation", ["molecular", "thermo", "idealgas", "vibration"])
-def test_ground_adapter_cli_excludes_other_phases_and_states_before_lookup(
-    tmp_path, monkeypatch, operation
-):
-    modules = {
-        "molecular": molecular,
-        "thermo": thermo,
-        "idealgas": ideal_gas,
-        "vibration": vibration,
-    }
-    module = modules[operation]
-    monkeypatch.setattr(module, "available", lambda: True)
-
-    def empty_lookup(names, *args):
+def test_ground_adapter_cli_excludes_other_phases_and_states_before_lookup(tmp_path, monkeypatch):
+    def empty_lookup(names, *args, **kwargs):
         assert names == []
         return []
 
-    monkeypatch.setattr(module, "fetch", empty_lookup)
+    monkeypatch.setattr(chemicals, "fetch", empty_lookup)
     requested = write(
         tmp_path / "states.yaml",
         {
@@ -338,31 +353,29 @@ def test_ground_adapter_cli_excludes_other_phases_and_states_before_lookup(
         },
     )
     out = tmp_path / "out"
-    assert cli.main([operation, str(requested), "--out", str(out)]) in {0, 1}
+    assert cli.main(["chemicals", str(requested), "--out", str(out)]) in {0, 1}
     assert yamlio.load((out / "snapshot.yaml").read_text(encoding="utf-8"))["records"] == []
 
 
-def test_thermo_cli_emits_the_requested_target_and_preserves_the_query(tmp_path, monkeypatch):
-    monkeypatch.setattr(thermo, "available", lambda: True)
-
-    def found(names, composition):
+def test_chemicals_cli_emits_the_requested_target_and_preserves_the_query(tmp_path, monkeypatch):
+    def found(names, composition, *, quantities):
         assert names == ["molecular oxygen"]
         assert composition == {"molecular oxygen": {"O": 2}}
         return [
-            thermo.Thermo(
+            chemicals.Chemical(
                 names[0],
                 enthalpy_eV=0.0,
                 identity={"molecularFormula": "O2", "name": "molecular oxygen"},
             )
         ]
 
-    monkeypatch.setattr(thermo, "fetch", found)
+    monkeypatch.setattr(chemicals, "fetch", found)
     request = write(
         tmp_path / "request.yaml",
         {"states": [{"id": "O2@ground", "phase": "gas", "query": "molecular oxygen"}]},
     )
     out = tmp_path / "out"
-    assert cli.main(["thermo", str(request), "--out", str(out)]) == 0
+    assert cli.main(["chemicals", str(request), "--out", str(out)]) == 0
     saved = yamlio.load((out / "snapshot.yaml").read_text(encoding="utf-8"))["records"][0]
     assert saved["species"] == "O2@ground"
     assert saved["value"] == 0
@@ -370,50 +383,64 @@ def test_thermo_cli_emits_the_requested_target_and_preserves_the_query(tmp_path,
     assert saved["phase"] == "gas"
 
 
-def test_molecular_absence_and_implementation_failure_are_different():
-    assert molecular._lookup(lambda **kwargs: None, "CAS") is None
-
-    def broken(**kwargs):
-        raise RuntimeError("broken upstream implementation")
-
-    with pytest.raises(RuntimeError, match="broken upstream"):
-        molecular._lookup(broken, "CAS")
-
-
-@pytest.mark.parametrize("value", [True, float("nan"), float("inf")])
-def test_non_numeric_molecular_source_values_are_not_declared_available(value):
-    with pytest.raises(ValueError, match="finite number"):
-        molecular._lookup(lambda **kwargs: value, "CAS")
+@pytest.mark.parametrize("value", [None, 0.0, 1.3, True, float("nan"), float("inf")])
+def test_package_value_absence_and_invalid_numbers_are_distinct(monkeypatch, value):
+    monkeypatch.setitem(
+        sys.modules,
+        "chemicals",
+        SimpleNamespace(
+            __version__="test",
+            dipole=SimpleNamespace(dipole_moment=lambda **kwargs: value),
+            lennard_jones=None,
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "chemicals.identifiers",
+        SimpleNamespace(
+            CAS_from_any=lambda name: "7782-44-7",
+            search_chemical=lambda cas: SimpleNamespace(formula="O2"),
+        ),
+    )
+    if isinstance(value, bool) or (value is not None and not math.isfinite(value)):
+        with pytest.raises(ValueError, match="finite number"):
+            chemicals.fetch(["O2"], quantities=frozenset({"dipole_moment_D"}))
+    else:
+        (found,) = chemicals.fetch(["O2"], quantities=frozenset({"dipole_moment_D"}))
+        assert found.dipole_D == value
+        assert found.known is (value is not None)
 
 
 def test_dependency_identity_failure_is_not_an_unknown_molecule(monkeypatch):
     def broken(name):
         raise RuntimeError("identity implementation failure")
 
-    monkeypatch.setitem(sys.modules, "chemicals", SimpleNamespace(dipole=None, lennard_jones=None))
+    monkeypatch.setitem(sys.modules, "chemicals", SimpleNamespace())
     monkeypatch.setitem(
         sys.modules,
         "chemicals.identifiers",
         SimpleNamespace(CAS_from_any=broken, search_chemical=None),
     )
     with pytest.raises(RuntimeError, match="identity implementation"):
-        molecular._one("O2")
+        chemicals._one("O2", None, chemicals.QUANTITIES)
 
 
-@pytest.mark.parametrize("operation", [thermo._one, molecular._one, ideal_gas._one])
-def test_direct_property_adapters_also_preserve_their_physical_scope(operation):
-    found = operation("O2@ground;phase=solid", None)
+def test_direct_package_lookup_preserves_the_physical_scope():
+    found = chemicals._one("O2@ground;phase=solid", None, chemicals.QUANTITIES)
     assert not found.known
     assert "neutral gas ground-state" in found.error
 
 
-def test_a_broken_cantera_source_file_is_not_a_missing_species(tmp_path):
+def test_a_broken_nasa_source_file_is_not_a_missing_species(tmp_path):
     with pytest.raises(FileNotFoundError):
-        nasa._document(str(tmp_path / "missing.yaml"))
+        operation.run(
+            "nasa", {"file": tmp_path / "missing.yaml", "species": ["Ar"]}, tmp_path / "missing"
+        )
     path = tmp_path / "bad.yaml"
     path.write_text("species: [broken", encoding="utf-8")
     with pytest.raises(yaml.YAMLError):
-        nasa._document(str(path))
+        operation.run("nasa", {"file": path, "species": ["Ar"]}, tmp_path / "broken")
+    assert not (tmp_path / "broken" / "snapshot.yaml").exists()
 
 
 def test_nasa_canonical_identity_is_checked_before_fit_lookup():
@@ -593,45 +620,6 @@ def test_pubchem_ambiguous_query_preserves_alternatives_without_selecting(monkey
     assert summary["verdict"] == "unresolved"
     assert summary["alternatives"] == hits
     assert not records
-
-
-def test_vibration_fetch_does_not_supply_undeclared_geometry_or_atom_count(monkeypatch):
-    monkeypatch.setattr(vibration, "available", lambda: True)
-    calls = []
-    monkeypatch.setattr(vibration, "_one", lambda *args: calls.append(args))
-    vibration.fetch(["CO2"])
-    assert calls == [("CO2", None, None, None)]
-
-
-def test_vibration_geometry_has_only_declared_or_derived_inputs():
-    assert vibration._geometry(None, None, 2) is True
-    assert vibration._geometry(None, None, 3) is None
-    assert vibration._geometry(True, None, 3) is True
-    with pytest.raises(ValueError, match="agree"):
-        vibration._geometry(True, 2, 3)
-    with pytest.raises(ValueError, match="diatomic"):
-        vibration._geometry(False, 2, 2)
-
-
-def test_vibration_alias_lookup_checks_target_composition_not_only_atom_count(monkeypatch):
-    monkeypatch.setitem(
-        sys.modules,
-        "chemicals.identifiers",
-        SimpleNamespace(
-            CAS_from_any=lambda name: "methane",
-            search_chemical=lambda cas: SimpleNamespace(formula="CH4"),
-        ),
-    )
-    found = vibration._one("methane", False, 5, {"C": 1, "F": 4})
-    assert not found.known
-    assert "composition" in found.error
-
-
-def test_acquired_effective_quantum_is_an_estimate_with_a_distinct_scope():
-    record = vibration.records([vibration.Quantum("CO2", energy_eV=0.1)], "fit")[0]
-    assert record["quality"] == record["status"] == "estimated"
-    assert record["quantity"] == "effective_vibrational_quantum"
-    assert "no resolved vibrational level" in record["qualifier"]
 
 
 def test_atomic_cli_reports_a_nominal_sign_without_repeating_the_binding_judgment(

@@ -1,18 +1,13 @@
-schema_version: 1
-phase: gas
-id: F2+
-composition:
-  F: 2
 charge: 1
 classes:
 - positive_ion
 - molecular_ion
-state:
-  kind: ground
-  label: X
+composition:
+  F: 2
+id: F2+
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -26,11 +21,12 @@ records:
       source: registry:F2+
       source_declaration: registry:F2+
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
   provenance:
     source_id: registry:F2+
+  record_id: local-state:5692b997de75f1339242
   review_scope:
   - excitation_energy_eV
   source:
@@ -40,14 +36,14 @@ records:
     kind: ground
     label: X
   species: F2+@ground
+  status: literature_supported
+  tier: curated
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: literature_supported
-  record_id: local-state:5692b997de75f1339242
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -85,9 +81,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=2331
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 1514.301
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -140,8 +136,17 @@ records:
     status: imported
     tier: imported
   species: F2+@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified
+metadata:
+  source_state_label: X

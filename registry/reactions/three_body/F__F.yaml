@@ -1,11 +1,10 @@
-schema_version: 1
 pair:
-  family: three_body
+  family: neutral
   projectile: F
   target: F
 channels:
 - id: F_F_M_recombination
-  type: recombination
+  type: three_body_association
   third_body: M
   products:
   - species: F2
@@ -27,8 +26,37 @@ channels:
   notes:
   - The third-body density, efficiencies and applicable rate law are needed to assess
     the importance of this F2 formation channel.
+  source_declaration:
+    id: F_F_M_recombination
+    type: recombination
+    third_body: M
+    products:
+    - species: F2
+      n: 1
+    status: literature_supported
+    data:
+      datasets:
+      - id: ds_F_F_M_recombination
+        kind: rate_coefficient
+        unit: m6/s
+        source:
+          source_type: acquisition_target
+          citation: Termolecular fluorine recombination; acquire from an evaluated
+            kinetics compilation with third-body efficiencies.
+        status: needs_import
+        form: reference_only
+        review_scope:
+        - rate_coefficient
+    notes:
+    - The third-body density, efficiencies and applicable rate law are needed to assess
+      the importance of this F2 formation channel.
+    source: {}
+  reactants:
+  - species: F
+    n: 1.0
+  - species: F
+    n: 1.0
 metadata:
-  status: literature_supported
   notes:
   - Registered as an equation; the coefficient and third-body efficiencies are explicit
     acquisition gaps.

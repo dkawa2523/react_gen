@@ -1,22 +1,18 @@
-schema_version: 1
-phase: gas
-id: SF5-
-composition:
-  S: 1
-  F: 5
 charge: -1
 classes:
 - negative_ion
 - molecular_ion
-state:
-  kind: ground
-  label: anion
+composition:
+  F: 5
+  S: 1
+id: SF5-
 metadata:
   notes:
   - Dominant dissociative-attachment product between about 0.3 and 1.5 eV.
+  source_state_label: anion
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -33,9 +29,9 @@ records:
         unit: eV
         value: 3.85
       status: imported
+      tier: imported
       unit: eV
       value: 3.85
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -45,9 +41,9 @@ records:
       source: registry:SF5-
       source_declaration: registry:SF5-
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     mass_amu:
       method: unknown
       provenance:
@@ -60,11 +56,12 @@ records:
         unit: amu
         value: 127.0575486
       status: imported
+      tier: imported
       unit: amu
       value: 127.0575486
-      evidence_tier: imported
   provenance:
     source_id: registry:SF5-
+  record_id: local-state:e995a5e43c1feb1b8af6
   review_scope:
   - excitation_energy_eV
   source:
@@ -74,10 +71,6 @@ records:
     kind: ground
     label: anion
   species: SF5-@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -127,5 +120,15 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: imported
-  record_id: local-state:e995a5e43c1feb1b8af6
+    tier: imported
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

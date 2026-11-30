@@ -1,36 +1,42 @@
-schema_version: 1
-phase: gas
-id: H2
-molecular_identity:
-  smiles: '[H][H]'
-  source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 1333-74-0*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
-composition:
-  H: 2
 charge: 0
 classes:
 - neutral
 - molecule
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  H: 2
+id: H2
 metadata:
   notes:
   - Semiconductor feedstock identity; reaction acquisition remains explicit.
+  source_state_label: X
+molecular_identity:
+  smiles: '[H][H]'
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 1333-74-0*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Doppler-free laser spectroscopy identifies the molecular hydrogen
     ground electronic state.
   members: []
   method: measured
+  molecular_identity:
+    smiles: '[H][H]'
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 1333-74-0*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
   phase: gas
   properties:
     collision_radius_A:
@@ -45,9 +51,9 @@ records:
         unit: A
         value: 2.9706
       status: imported
+      tier: imported
       unit: A
       value: 2.9706
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -60,9 +66,27 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.4619
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.4619
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -78,9 +102,9 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -96,9 +120,9 @@ records:
         unit: J/mol/K
         value: 130.7
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 130.7
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -108,9 +132,9 @@ records:
       source: registry:H2
       source_declaration: registry:H2
       status: reviewed
+      tier: reviewed
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     polarizability_A3:
       method: unknown
       provenance:
@@ -126,27 +150,9 @@ records:
         unit: A3
         value: 0.787
       status: imported
+      tier: imported
       unit: A3
       value: 0.787
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.4619
-      status: imported
-      unit: eV
-      value: 0.4619
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -159,14 +165,15 @@ records:
         unit: K
         value: 3.4503
       status: imported
+      tier: imported
       unit: K
       value: 3.4503
-      evidence_tier: imported
   provenance:
     citation: G. D. Dickenson et al., Phys. Rev. Lett. 110, 193601 (2013)
     provider: APS
     source_id: registry:H2
     url: https://doi.org/10.1103/PhysRevLett.110.193601
+  record_id: local-state:3aa27fa52ff2ed1bfe18
   review_scope:
   - state_existence
   source:
@@ -191,10 +198,6 @@ records:
     status: reviewed
     term: X 1Sigma_g+
   species: H2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X 1Sigma_g+
   thermo:
@@ -245,22 +248,26 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:3aa27fa52ff2ed1bfe18
+    tier: imported
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: '[H][H]'
     source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 1333-74-0*0
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        H2, TPIS78
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: H2
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -333,9 +340,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 1.376558368534773e-10
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       H2, TPIS78
@@ -404,10 +411,6 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: H2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: imported
   thermo:
     high:
@@ -502,21 +505,26 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
+    tier: reviewed
+  tier: imported
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: '[H][H]'
     source:
-      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
-        H2, TPIS78
-      collection: NASA_TM_4513_gas
-      provider: NASA
-      record_id: H2
-      release: Cantera-3.2.0
-      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 1333-74-0*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -550,9 +558,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 0.0
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -613,18 +621,15 @@ records:
     status: imported
     tier: imported
   species: H2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-  molecular_identity:
-    smiles: '[H][H]'
-    source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 1333-74-0*0
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

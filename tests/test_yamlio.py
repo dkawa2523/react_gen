@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 import yaml
@@ -38,8 +37,13 @@ outer: {<<: *combined, x: 7}
 alias: *combined
 """
     actual = yamlio.load(text)
-    assert actual == yaml.safe_load(text)
-    assert actual["outer"] == {"x": 7, "y": 5, "z": 3}
+    assert actual == {
+        "base": {"x": 1, "y": 2},
+        "other": {"x": 9, "z": 3},
+        "combined": {"x": 1, "y": 5, "z": 3},
+        "outer": {"x": 7, "y": 5, "z": 3},
+        "alias": {"x": 1, "y": 5, "z": 3},
+    }
     assert actual["alias"] is actual["combined"]
 
 
@@ -72,24 +76,11 @@ def test_input_file_rejects_silent_target_override(tmp_path) -> None:
         "state_records: {Ar@ground: [false]}",
     ],
 )
-def test_derive_overlay_rejects_invalid_declarations_before_output(tmp_path, capsys, text) -> None:
+def test_analyze_rejects_invalid_evidence_before_output(tmp_path, capsys, text) -> None:
     overlay = tmp_path / "overlay.yaml"
     overlay.write_text(text, encoding="utf-8")
-    output = tmp_path / "derived.yaml"
-    assert (
-        main(
-            [
-                "derive",
-                "--registry",
-                str(Path(__file__).parent / "fixtures" / "mini"),
-                "--overlay",
-                str(overlay),
-                "--out",
-                str(output),
-            ]
-        )
-        == 2
-    )
+    output = tmp_path / "result"
+    assert main(["analyze", "Ar", "--evidence", str(overlay), "--out", str(output)]) == 2
     assert "error:" in capsys.readouterr().err
     assert not output.exists()
 
@@ -102,6 +93,16 @@ for name in ('CSafeLoader', 'CSafeDumper'):
         delattr(yaml, name)
 from reactgen import yamlio
 assert yamlio.load('a: &a {x: 1}\\nb: {<<: *a, x: 2}')['b']['x'] == 2
+text = '''base: &base {x: 1, y: 2}
+other: &other {x: 9, z: 3}
+combined: &combined {<<: [*base, *other], y: 5}
+outer: {<<: *combined, x: 7}
+alias: *combined
+'''
+actual = yamlio.load(text)
+assert actual['combined'] == {'x': 1, 'y': 5, 'z': 3}
+assert actual['outer'] == {'x': 7, 'y': 5, 'z': 3}
+assert actual['alias'] is actual['combined']
 assert yamlio.load(yamlio.dump({'value': 1e-25})) == {'value': 1e-25}
 try:
     yamlio.load('a: 1\\na: 2')

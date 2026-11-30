@@ -1,102 +1,273 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: O2
 channels:
-- id: e_O2_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: O2
-    n: 1
-  status: curated
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 0.0
       status: curated
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
+  id: e_O2_elastic
   notes:
   - 'Electron-O2 elastic/momentum-transfer data review: Y. Itikawa, JPCRD 38, 1-20
     (2009), doi:10.1063/1.3025886.'
-- id: e_O2_excitation_O2_a1Delta
-  type: excitation
   products:
-  - species: e
-    n: 1
-  - species: O2_a1Delta
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: O2
   status: curated
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 0.0
+        status: curated
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_O2_elastic
+    notes:
+    - 'Electron-O2 elastic/momentum-transfer data review: Y. Itikawa, JPCRD 38, 1-20
+      (2009), doi:10.1063/1.3025886.'
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O2
+    status: curated
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 0.977
+      status: curated
+      tier: curated
+      unit: eV
+      value: 0.977
+  id: e_O2_excitation_O2_a1Delta
   notes:
   - Numeric data are available through the explicit Song et al. workbook importer.
   - 'O2(a1Delta_g) excitation reference: Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886.'
-  energy_properties:
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: O2_a1Delta
+  status: curated
+  type: excitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 0.977
+        status: curated
+        tier: curated
+        unit: eV
+        value: 0.977
+    id: e_O2_excitation_O2_a1Delta
+    notes:
+    - Numeric data are available through the explicit Song et al. workbook importer.
+    - 'O2(a1Delta_g) excitation reference: Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886.'
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O2_a1Delta
+    status: curated
+    type: excitation
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 1.627
       status: curated
+      tier: curated
       unit: eV
-      value: 0.977
-      evidence_tier: curated
-- id: e_O2_excitation_O2_b1Sigma
-  type: excitation
-  products:
-  - species: e
-    n: 1
-  - species: O2_b1Sigma
-    n: 1
-  status: curated
+      value: 1.627
+  id: e_O2_excitation_O2_b1Sigma
   notes:
   - Numeric data are available through the explicit Song et al. workbook importer.
   - 'O2(b1Sigma_g+) excitation reference: M.-Y. Song et al., JPCRD (2026), doi:10.1063/5.0287254.'
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 1.627
-      evidence_tier: curated
-- id: e_O2_ionization
-  type: ionization
   products:
-  - species: e
-    n: 2
-  - species: O2+
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: O2_b1Sigma
   status: curated
-  energy_properties:
+  type: excitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 1.627
+        status: curated
+        tier: curated
+        unit: eV
+        value: 1.627
+    id: e_O2_excitation_O2_b1Sigma
+    notes:
+    - Numeric data are available through the explicit Song et al. workbook importer.
+    - 'O2(b1Sigma_g+) excitation reference: M.-Y. Song et al., JPCRD (2026), doi:10.1063/5.0287254.'
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O2_b1Sigma
+    status: curated
+    type: excitation
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 12.0697
       status: curated
+      tier: curated
       unit: eV
       value: 12.0697
-      evidence_tier: curated
+  id: e_O2_ionization
   notes:
   - 'O2 ionization references: Y. Itikawa (2009) and the NIST O2 ionization-energy
     declaration.'
-- id: e_O2_dissociation_O_O
-  type: dissociation
   products:
+  - n: 2
+    species: e
+  - n: 1
+    species: O2+
+  status: curated
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 12.0697
+        status: curated
+        tier: curated
+        unit: eV
+        value: 12.0697
+    id: e_O2_ionization
+    notes:
+    - 'O2 ionization references: Y. Itikawa (2009) and the NIST O2 ionization-energy
+      declaration.'
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: O2+
+    status: curated
+    type: ionization
+    source: {}
+  reactants:
   - species: e
-    n: 1
-  - species: O
-    n: 2
-  status: literature_supported
-  energy_properties:
+    n: 1.0
+  - species: O2
+    n: 1.0
+- energy_properties:
     delta_e_eV:
       definition: products_minus_reactants
       formation_reference:
@@ -124,11 +295,11 @@ channels:
           source_type: literature_mechanism
           url: https://doi.org/10.1007/s11090-013-9513-1
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.1
       unit: cm^-1
       value: 41269.19
-      evidence_tier: reviewed
     threshold_eV:
       method: unknown
       provenance:
@@ -141,30 +312,137 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R13
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 5.12
       status: literature_supported
+      tier: curated
       unit: eV
       value: 5.12
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R13
+  id: e_O2_dissociation_O_O
   notes:
   - 'Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886: the declared threshold
     is the ground-state dissociation limit.'
-- id: e_O2_dissociation_O_O1D
-  type: dissociation
   products:
-  - species: e
-    n: 1
-  - species: O
-    n: 1
-  - species: O_1D
-    n: 1
+  - n: 1
+    species: e
+  - n: 2
+    species: O
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R13
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: literature_supported
-  energy_properties:
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      delta_e_eV:
+        definition: products_minus_reactants
+        formation_reference:
+          temperature_K: 0.0
+        method: unknown
+        provenance:
+          citation: P. Wang, S. Gong, and Y. Mo, J. Chem. Phys. 160, 164302 (2024)
+          collection: JCP
+          provider: literature
+          record_id: Wang2024:O2:D0
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1063/5.0207288
+        review_scope:
+        - delta_e_eV
+        source: P. Wang, S. Gong, and Y. Mo, J. Chem. Phys. 160, 164302 (2024)
+        source_declaration:
+          scope: Ground X3Sigma_g- O2 to two O(3P2) ground atoms, nominal ground-isotopologue
+            endpoint energy.
+          snapshot_source:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R13
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+        status: reviewed
+        tier: reviewed
+        uncertainty:
+          absolute: 0.1
+        unit: cm^-1
+        value: 41269.19
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R13
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R13
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 5.12
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 5.12
+    id: e_O2_dissociation_O_O
+    notes:
+    - 'Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886: the declared threshold
+      is the ground-state dissociation limit.'
+    products:
+    - n: 1
+      species: e
+    - n: 2
+      species: O
+    provenance: &id001
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R13
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: literature_supported
+    type: dissociation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -177,42 +455,179 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R14
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 8.57
       status: literature_supported
+      tier: curated
       unit: eV
       value: 8.57
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R14
-- id: e_O2_attachment_Om_O
-  type: dissociative_attachment
+  id: e_O2_dissociation_O_O1D
   products:
-  - species: O-
-    n: 1
-  - species: O
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: O
+  - n: 1
+    species: O_1D
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R14
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: literature_supported
-  notes:
-  - 'Classification corrected from attachment: electron capture produces dissociation
-    fragments; parent-anion binding is not this channel''s condition.'
-  - 'Dissociative-attachment reference: Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886;
-    the declared onset is thermochemical.'
-  energy_properties:
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R14
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R14
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 8.57
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 8.57
+    id: e_O2_dissociation_O_O1D
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O
+    - n: 1
+      species: O_1D
+    provenance: &id002
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R14
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: literature_supported
+    type: dissociation
+    source: *id002
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 3.66
       status: literature_supported
+      tier: curated
       unit: eV
       value: 3.66
-      evidence_tier: curated
+  id: e_O2_attachment_Om_O
+  notes:
+  - 'Classification corrected from attachment: electron capture produces dissociation
+    fragments; parent-anion binding is not this channel''s condition.'
+  - 'Dissociative-attachment reference: Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886;
+    the declared onset is thermochemical.'
+  products:
+  - n: 1
+    species: O-
+  - n: 1
+    species: O
+  status: literature_supported
+  type: dissociative_attachment
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 3.66
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 3.66
+    id: e_O2_attachment_Om_O
+    notes:
+    - 'Classification corrected from attachment: electron capture produces dissociation
+      fragments; parent-anion binding is not this channel''s condition.'
+    - 'Dissociative-attachment reference: Y. Itikawa, JPCRD 38, 1-20 (2009), doi:10.1063/1.3025886;
+      the declared onset is thermochemical.'
+    products:
+    - n: 1
+      species: O-
+    - n: 1
+      species: O
+    status: literature_supported
+    type: dissociative_attachment
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2
+    n: 1.0
 metadata:
-  status: curated
   notes:
   - Reusable O2 electron-collision seed set; mixtures are assembled only from case
     input gases.
   - Numeric cross-section arrays are acquired only by an explicit site-local import.
+pair:
+  family: electron
+  projectile: e
+  target: O2

@@ -1,23 +1,18 @@
-schema_version: 1
-id: C_1S
-composition:
-  C: 1
 charge: 0
 classes:
 - neutral
 - atom
 - metastable
-state:
-  kind: excited
-  label: 1S
+composition:
+  C: 1
+id: C_1S
 metadata:
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed, which is what lets it accumulate.'
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +29,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -49,9 +44,9 @@ records:
         unit: eV
         value: 10.113879
       status: imported
+      tier: imported
       unit: eV
       value: 10.113879
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -61,9 +56,9 @@ records:
       source: registry:C_1S
       source_declaration: registry:C_1S
       status: literature_supported
+      tier: curated
       unit: eV
       value: 2.684014
-      evidence_tier: curated
     mass_amu:
       method: unknown
       provenance:
@@ -76,9 +71,9 @@ records:
         unit: amu
         value: 12.011
       status: imported
+      tier: imported
       unit: amu
       value: 12.011
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -97,10 +92,11 @@ records:
         unit: A3
         value: null
       status: imported
+      tier: imported
       unit: A3
-      evidence_tier: imported
   provenance:
     source_id: registry:C_1S
+  record_id: local-state:e6ab16cd57c53dcf6e70
   review_scope:
   - excitation_energy_eV
   source:
@@ -109,10 +105,16 @@ records:
     excitation_energy_eV: 2.684014
     kind: excited
     label: 1S
-  species: C@1s
-  state:
-    kind: resolved
-    label: 1s
-    resolution: resolved
+  species: C@1S
   status: literature_supported
-  record_id: local-state:e6ab16cd57c53dcf6e70
+  tier: curated
+  state:
+    kind: electronic
+    scope: level
+    label: 1S
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 1S
+  lifetime_class: unspecified

@@ -1,23 +1,19 @@
-schema_version: 1
-phase: gas
-id: CF2+
-composition:
-  C: 1
-  F: 2
 charge: 1
 classes:
 - positive_ion
 - molecular_ion
-state:
-  kind: ground
-  label: X
+composition:
+  C: 1
+  F: 2
+id: CF2+
 metadata:
   notes:
   - CF2+ appears in electron-impact dissociative ionization of CF4 and generated-pair
     ion reactions.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: estimated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -35,9 +31,9 @@ records:
         unit: eV
         value: 9.475702922560089
       status: imported
+      tier: estimated
       unit: eV
       value: 9.475702922560089
-      evidence_tier: estimated
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -47,9 +43,9 @@ records:
       source: registry:CF2+
       source_declaration: registry:CF2+
       status: estimated
+      tier: estimated
       unit: eV
       value: 0.0
-      evidence_tier: estimated
     mass_amu:
       method: unknown
       provenance:
@@ -62,11 +58,12 @@ records:
         unit: amu
         value: 50.0069514
       status: imported
+      tier: imported
       unit: amu
       value: 50.0069514
-      evidence_tier: imported
   provenance:
     source_id: registry:CF2+
+  record_id: local-state:aa83cbf6c80cbaf87542
   review_scope:
   - excitation_energy_eV
   source:
@@ -76,10 +73,6 @@ records:
     kind: ground
     label: X
   species: CF2+@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: estimated
   thermo:
     high:
@@ -129,10 +122,14 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: imported
-  record_id: local-state:aa83cbf6c80cbaf87542
-- evidence_tier: imported
-  existence: unknown
+    tier: imported
+  tier: estimated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -173,9 +170,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=714
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 908.38
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -231,8 +228,15 @@ records:
     status: imported
     tier: imported
   species: CF2+@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

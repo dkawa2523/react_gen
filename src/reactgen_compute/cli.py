@@ -5,16 +5,15 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import yaml
 
 from reactgen import yamlio
-from reactgen.data_requests import DataResult
+from reactgen.data_requests import DataAttempt
 from reactgen_compute import operations, prepare
 from reactgen_compute.archive import publish_new_files
 from reactgen_compute.psi4 import BackendError
-from reactgen_compute.resolver import resolve
+from reactgen_compute.resolver import prepare_jobs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,8 +28,6 @@ def main(argv: list[str] | None = None) -> int:
     preparation.add_argument("--using", type=Path, required=True, help="model and physical states")
     preparation.add_argument("--out", type=Path, required=True, help="path to the new endpoint job")
     for name, producer in operations.PRODUCERS.items():
-        if name == "prepare":
-            continue
         command = commands.add_parser(name, help=producer.DESCRIPTION)
         command.add_argument("job", type=Path)
         command.add_argument("--out", type=Path, required=True)
@@ -56,7 +53,15 @@ def main(argv: list[str] | None = None) -> int:
         result = operations.run_file(args.command, args.job, args.out, resources)
         if args.command in {"levels", "thermal"} and "report" in result.artifacts:
             print(result.artifacts["report"])
-        return _status(result)
+        code = _status(result.attempts)
+        if result.status == "failed":
+            if not code:
+                print(
+                    "unavailable: calculation operation failed; see its execution record",
+                    file=sys.stderr,
+                )
+            return 1
+        return code
     except (
         operations.CalculationProcessError,
         BackendError,
@@ -73,20 +78,19 @@ def _prepare(args: argparse.Namespace) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     requests, candidates = prepare.read_requests(yamlio.load(args.requests.read_bytes()))
     inputs = yamlio.load(args.using.read_bytes())
-    with TemporaryDirectory(prefix=".reactgen-prepare-", dir=output.parent) as directory:
-        result = resolve(
-            "prepare", requests, inputs, Path(directory) / "result", candidates=candidates
-        )
-        if "job" in result.artifacts:
-            publish_new_files(output.parent, {output.name: result.artifacts["job"].read_bytes()})
-        else:
-            return _status(result)
+    jobs, pending = prepare_jobs("endpoints", requests, inputs, candidates=candidates)
+    if not jobs:
+        return _status(pending)
+    (job,) = jobs
+    publish_new_files(
+        output.parent, {output.name: yamlio.dump(job.payload["job"], sort_keys=False).encode()}
+    )
     print(output)
-    return _status(result)
+    return _status(pending)
 
 
-def _status(result: DataResult) -> int:
-    pending = [item for item in result.attempts if item.status != "produced"]
+def _status(attempts: tuple[DataAttempt, ...]) -> int:
+    pending = [item for item in attempts if item.status != "produced"]
     for reason in dict.fromkeys(item.reason for item in pending if item.reason):
         print(f"unavailable: {reason}", file=sys.stderr)
     return int(bool(pending))

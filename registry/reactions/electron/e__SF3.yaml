@@ -1,20 +1,5 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: SF3
 channels:
-- id: e_SF3_dissociation_SF2_F
-  type: dissociation
-  products:
-  - species: e
-    n: 1
-  - species: SF2
-    n: 1
-  - species: F
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -28,40 +13,176 @@ channels:
       - threshold_eV
       source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
         (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R8
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 5.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 5.0
-      evidence_tier: curated
+  id: e_SF3_dissociation_SF2_F
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: SF2
+  - n: 1
+    species: F
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R8
-- id: e_SF3_ionization
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: SF3+
-    n: 1
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
-  energy_properties:
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          record_id: R8
+          source_id: doi:10.1116/1.4853675
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        review_scope:
+        - threshold_eV
+        source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            record_id: R8
+            source_id: doi:10.1116/1.4853675
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          review_scope:
+          - threshold_eV
+          source: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 5.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 5.0
+    id: e_SF3_dissociation_SF2_F
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: SF2
+    - n: 1
+      species: F
+    provenance: &id001
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R8
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: dissociation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF3
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 8.18
       status: literature_supported
+      tier: curated
       unit: eV
       value: 8.18
-      evidence_tier: curated
+  id: e_SF3_ionization
   notes:
   - 'NIST Electron-Impact Cross Section Database SRD 107: experimental IE 8.18 +/-
     0.07 eV. The BEB table starts at its calculated 11.08 eV outer-orbital input,
     represents total ionization, and does not resolve product branching.'
-metadata:
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: SF3+
   status: literature_supported
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 8.18
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 8.18
+    id: e_SF3_ionization
+    notes:
+    - 'NIST Electron-Impact Cross Section Database SRD 107: experimental IE 8.18 +/-
+      0.07 eV. The BEB table starts at its calculated 11.08 eV outer-orbital input,
+      represents total ionization, and does not resolve product branching.'
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: SF3+
+    status: literature_supported
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: SF3
+    n: 1.0
+metadata:
   notes:
   - Reusable parent-ionization channel for SF3 formed by SF6 dissociation.
+pair:
+  family: electron
+  projectile: e
+  target: SF3

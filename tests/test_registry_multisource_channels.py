@@ -6,12 +6,12 @@ from pathlib import Path
 import pytest
 
 from reactgen import yamlio
-from reactgen.case import Conditions
-from reactgen.evidence import EvidenceCatalog, registry_reaction_candidate
-from reactgen.numeric import data_use
-from reactgen.registry import Registry
+from reactgen.case import Conditions, RequestedReaction
+from reactgen.evidence import EvidenceCatalog
+from reactgen.numeric import assess_dataset, data_use
+from reactgen.registry import Registry, registry_reaction_candidate
 
-PAIR = {"family": "neutral_neutral", "projectile": "Ar", "target": "O2"}
+PAIR = {"family": "neutral", "projectile": "Ar", "target": "O2"}
 
 
 def _registry(root: Path) -> Path:
@@ -54,9 +54,15 @@ def _channel(identifier: str, value: float = 1e-16) -> dict:
 
 
 def _pair_file(root: Path, name: str, channels: list[dict], pair: dict | None = None) -> Path:
-    path = root / "reactions" / "neutral_neutral" / name
+    path = root / "reactions" / "catalog" / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yamlio.dump({"pair": pair or PAIR, "channels": channels}), encoding="utf-8")
+    pair = pair or PAIR
+    declared = deepcopy(channels)
+    for channel in declared:
+        channel.setdefault(
+            "reactants", [{"species": pair["projectile"]}, {"species": pair["target"]}]
+        )
+    path.write_text(yamlio.dump({"pair": pair, "channels": declared}), encoding="utf-8")
     return path
 
 
@@ -67,11 +73,11 @@ def test_multiple_files_retain_all_channels_and_source_records(tmp_path: Path) -
     _pair_file(root, "a.yaml", [declaration])
     _pair_file(root, "b.yaml", [_channel("source-a"), _channel("source-m")])
     registry = Registry.load(root)
-    group = registry.channels[("neutral_neutral", "Ar", "O2")]
+    group = registry.channels[("neutral", "Ar", "O2")]
     assert [record.id for record in group] == ["source-a", "source-m", "source-z"]
     candidate = registry_reaction_candidate(group[0], registry.species)
     assert candidate is not None
-    evidence = EvidenceCatalog.load(root).reaction(candidate)
+    evidence = EvidenceCatalog.load_paths((root,)).reaction(candidate)
     mapped = next(record for record in evidence.records if record.id == "source-z")
     assert mapped.transformation["target"] == "O2@ground"
     assert group[-1].transformation["target"] == "O2"
@@ -89,6 +95,88 @@ def test_multiple_files_retain_all_channels_and_source_records(tmp_path: Path) -
     assert data_use(candidate, evidence, Conditions(gas_temperature_K=350)).value == 1e-16
 
 
+def test_cid_ion_pair_registry_binds_records_and_coefficients_to_one_branch(tmp_path: Path) -> None:
+    root = _registry(tmp_path / "registry")
+    for name, composition, charge in (
+        ("Ar+", {"Ar": 1}, 1),
+        ("F2", {"F": 2}, 0),
+        ("F+", {"F": 1}, 1),
+        ("F-", {"F": 1}, -1),
+    ):
+        (root / "species" / f"{name}.yaml").write_text(
+            yamlio.dump({"id": name, "composition": composition, "charge": charge, "phase": "gas"}),
+            encoding="utf-8",
+        )
+    equation = "Ar+ + F2 -> Ar+ + F+ + F-"
+    channel = _channel("pair-source")
+    channel.update(
+        type="collision_induced_dissociation",
+        products=[{"species": name} for name in ("Ar+", "F+", "F-")],
+        records=[
+            {
+                "id": "independent-pair-claim",
+                "reaction": equation,
+                "type": "collision_induced_dissociation",
+                "status": "reviewed",
+                "review_scope": ["channel_assertion"],
+                "source": {"citation": "pair measurement"},
+            }
+        ],
+    )
+    channel["data"]["datasets"][0]["type"] = "collision_induced_dissociation"
+    _pair_file(
+        root,
+        "pair.yaml",
+        [channel],
+        {"family": "ion", "projectile": "Ar+", "target": "F2"},
+    )
+    registry = Registry.load(root)
+    stored = registry.channels[("ion", "Ar+", "F2")][0]
+    declared = registry_reaction_candidate(stored, registry.species)
+    assert declared is not None
+    assert declared.process == "collision_induced_dissociation"
+    from dataclasses import replace
+
+    from reactgen.chemistry import parse_state_id
+    from reactgen.model import reaction_id
+    from reactgen.process import canonical_event_reaction
+
+    candidate = canonical_event_reaction(
+        declared,
+        {
+            term.species: parse_state_id(term.species)
+            for term in (*declared.reactants, *declared.products)
+        },
+    )
+    candidate = replace(candidate, id=reaction_id(candidate.key))
+    assert candidate.id == RequestedReaction(equation, "ion_pair_formation").candidate.id
+    evidence = EvidenceCatalog.load_paths((root,)).reaction(candidate)
+    assert {record.process for record in evidence.exact_records} == {
+        "collision_induced_dissociation"
+    }
+    assert {record.id for record in evidence.exact_records} == {
+        "pair-source",
+        "independent-pair-claim",
+    }
+    assert stored.datasets[0].reaction_target == declared.id
+    assert stored.datasets[0].declared_target["type"] == "collision_induced_dissociation"
+    assert data_use(candidate, evidence, Conditions(gas_temperature_K=350)).value == 1e-16
+    direct = assess_dataset(
+        stored.datasets[0], candidate, evidence, Conditions(gas_temperature_K=350)
+    )
+    assert direct.status == "valid"
+    assert direct.value == 1e-16
+    assert stored.datasets[0].reaction_target == declared.id
+    assert stored.datasets[0].declared_target["type"] == "collision_induced_dissociation"
+    with pytest.raises(ValueError, match="physical reaction target"):
+        assess_dataset(
+            replace(stored.datasets[0], parameters={"value": 2e-16}),
+            candidate,
+            evidence,
+            Conditions(gas_temperature_K=350),
+        )
+
+
 def test_file_names_and_channel_order_do_not_select_a_source(tmp_path: Path) -> None:
     first = _registry(tmp_path / "first")
     second = _registry(tmp_path / "second")
@@ -100,10 +188,10 @@ def test_file_names_and_channel_order_do_not_select_a_source(tmp_path: Path) -> 
     held = Registry.load(first)
     reordered = Registry.load(second)
     assert held.channels == reordered.channels
-    channel = held.channels[("neutral_neutral", "Ar", "O2")][0]
+    channel = held.channels[("neutral", "Ar", "O2")][0]
     candidate = registry_reaction_candidate(channel, held.species)
     assert candidate is not None
-    evidence = [EvidenceCatalog.load(root).reaction(candidate) for root in (first, second)]
+    evidence = [EvidenceCatalog.load_paths((root,)).reaction(candidate) for root in (first, second)]
     assert evidence[0] == evidence[1]
     assert data_use(candidate, evidence[0], Conditions(gas_temperature_K=350)) == data_use(
         candidate, evidence[1], Conditions(gas_temperature_K=350)
@@ -120,10 +208,10 @@ def test_conflicting_sources_remain_unselected_after_reordering(tmp_path: Path) 
     held = Registry.load(first)
     reordered = Registry.load(second)
     assert held.channels == reordered.channels
-    channel = held.channels[("neutral_neutral", "Ar", "O2")][0]
+    channel = held.channels[("neutral", "Ar", "O2")][0]
     candidate = registry_reaction_candidate(channel, held.species)
     assert candidate is not None
-    evidence = [EvidenceCatalog.load(root).reaction(candidate) for root in (first, second)]
+    evidence = [EvidenceCatalog.load_paths((root,)).reaction(candidate) for root in (first, second)]
     assert evidence[0] == evidence[1]
     uses = [data_use(candidate, records, Conditions(gas_temperature_K=350)) for records in evidence]
     assert uses[0] == uses[1]
@@ -170,7 +258,7 @@ def test_same_id_for_another_pair_is_not_the_same_declaration(tmp_path: Path) ->
         root,
         "b.yaml",
         [_channel("duplicated")],
-        {"family": "neutral_neutral", "projectile": "O2", "target": "O2"},
+        {"family": "neutral", "projectile": "O2", "target": "O2"},
     )
     with pytest.raises(ValueError, match="duplicate channel id .*different declarations"):
         Registry.load(root)
@@ -184,10 +272,10 @@ def test_dataset_id_conflict_is_retained_for_numerical_assessment(tmp_path: Path
     _pair_file(root, "a.yaml", offered[:1])
     _pair_file(root, "b.yaml", offered[1:])
     registry = Registry.load(root)
-    group = registry.channels[("neutral_neutral", "Ar", "O2")]
+    group = registry.channels[("neutral", "Ar", "O2")]
     candidate = registry_reaction_candidate(group[0], registry.species)
     assert candidate is not None
-    evidence = EvidenceCatalog.load(root).reaction(candidate)
+    evidence = EvidenceCatalog.load_paths((root,)).reaction(candidate)
     assert [dataset.parameters["value"] for dataset in evidence.datasets] == [1e-16, 2e-16]
     use = data_use(candidate, evidence, Conditions(gas_temperature_K=350))
     assert use.status == "conflict"

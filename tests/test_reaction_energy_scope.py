@@ -21,7 +21,7 @@ from reactgen.evidence import (
 )
 from reactgen.model import CandidateSet, ReactionCandidate, StateCandidate, Term
 from reactgen.process import checked_balance, conservation_assessment, equation_assessment
-from reactgen.quantities import assess
+from reactgen.quantities import resolve
 from reactgen.records import (
     FormationReference,
     Property,
@@ -60,7 +60,7 @@ def _case(process: str):
     anion = candidate_state({"Ar": 1}, -1)
     target = candidate_state({"O": 2}, 0)
     product = candidate_state({"O": 2}, 1)
-    excited = candidate_state({"Ar": 1}, 0, "electronic", label="level", resolution="resolved")
+    excited = candidate_state({"Ar": 1}, 0, "electronic", label="level", scope="level")
     electron = electron_state()
     states = (atom, cation, anion, target, product, excited, electron)
     evidence = {
@@ -161,15 +161,13 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
         process=matched_process,
     )
     assert original.verdict == baseline
+    declared_value = record.energy_properties[quantity].value
+    assert declared_value is not None
     another = replace(
         record,
         id=record.id if same_id else "independent-declaration",
         energy_properties=record.energy_properties
-        | {
-            quantity: replace(
-                record.energy_properties[quantity], value=getattr(record, quantity) + 1.0
-            )
-        },
+        | {quantity: replace(record.energy_properties[quantity], value=declared_value + 1.0)},
     )
     results = []
     for ordered in ((record, another), (another, record)):
@@ -304,7 +302,7 @@ def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: 
     source = tmp_path / "snapshot.yaml"
     source.write_text(
         yamlio.dump(
-            {"records": [entry, other], "snapshot_version": 1, "kind": "scientific_records"}
+            {"records": [entry, other], "snapshot_version": 3, "kind": "scientific_records"}
         ),
         encoding="utf-8",
     )
@@ -403,13 +401,13 @@ def test_source_disagreement_preserves_independent_formation_and_gibbs_calculati
         )
         evaluation = evaluate(candidates, catalog, conditions)
         results = {
-            name: assess(
+            name: resolve(
                 DataRequest(reaction.id, name),
                 candidates=candidates,
                 evaluation=evaluation,
                 catalog=catalog,
                 conditions=conditions,
-            )
+            ).document()
             for name in (
                 "delta_h_eV",
                 "delta_g_eV",

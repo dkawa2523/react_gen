@@ -1,36 +1,41 @@
-schema_version: 1
-phase: gas
-id: SF5
-molecular_identity:
-  smiles: F[S](F)(F)(F)F
-  source:
-    provider: PubChem
-    collection: Compound
-    record_id: '517869'
-    citation: Sulfur pentafluoride radical; graph cross-checked against NIST Chemistry
-      WebBook CAS 10546-01-7
-    url: https://pubchem.ncbi.nlm.nih.gov/compound/517869
-composition:
-  S: 1
-  F: 5
 charge: 0
 classes:
 - neutral
 - radical
 - molecule
-state:
-  kind: ground
-  label: X2A1
+composition:
+  F: 5
+  S: 1
+id: SF5
 metadata:
   notes:
   - Major SF6 neutral dissociation fragment.
+  source_state_label: X2A1
+molecular_identity:
+  smiles: F[S](F)(F)(F)F
+  source:
+    citation: Sulfur pentafluoride radical; graph cross-checked against NIST Chemistry
+      WebBook CAS 10546-01-7
+    collection: Compound
+    provider: PubChem
+    record_id: '517869'
+    url: https://pubchem.ncbi.nlm.nih.gov/compound/517869
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase SF5 radical studied by Shuman et al., https://doi.org/10.1063/1.3520150;
     ground term supported by Grant et al., https://doi.org/10.1021/jp710373e
   members: []
   method: unknown
+  molecular_identity:
+    smiles: F[S](F)(F)(F)F
+    source:
+      citation: Sulfur pentafluoride radical; graph cross-checked against NIST Chemistry
+        WebBook CAS 10546-01-7
+      collection: Compound
+      provider: PubChem
+      record_id: '517869'
+      url: https://pubchem.ncbi.nlm.nih.gov/compound/517869
   phase: gas
   properties:
     electron_affinity_eV:
@@ -45,9 +50,9 @@ records:
         unit: eV
         value: 3.85
       status: imported
+      tier: imported
       unit: eV
       value: 3.85
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -63,9 +68,9 @@ records:
         unit: eV
         value: -9.415421
       status: imported
+      tier: imported
       unit: eV
       value: -9.415421
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -81,9 +86,9 @@ records:
         unit: J/mol/K
         value: 304.75
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 304.75
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -93,9 +98,9 @@ records:
       source: registry:SF5
       source_declaration: registry:SF5
       status: reviewed
+      tier: reviewed
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -108,9 +113,9 @@ records:
         unit: eV
         value: 9.6
       status: imported
+      tier: imported
       unit: eV
       value: 9.6
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -123,11 +128,12 @@ records:
         unit: amu
         value: 127.057
       status: imported
+      tier: imported
       unit: amu
       value: 127.057
-      evidence_tier: imported
   provenance:
     source_id: registry:SF5
+  record_id: local-state:8718ce31aaecf4d505b4
   review_scope:
   - state_existence
   - excitation_energy_eV
@@ -143,10 +149,6 @@ records:
     status: reviewed
     term: X2A1
   species: SF5@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X2A1
   thermo:
@@ -256,14 +258,15 @@ records:
     t_max: 5000.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: reviewed
-  record_id: local-state:8718ce31aaecf4d505b4
-  molecular_identity:
-    smiles: F[S](F)(F)(F)F
-    source:
-      citation: Sulfur pentafluoride radical; graph cross-checked against NIST Chemistry
-        WebBook CAS 10546-01-7
-      collection: Compound
-      provider: PubChem
-      record_id: '517869'
-      url: https://pubchem.ncbi.nlm.nih.gov/compound/517869
+    tier: reviewed
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

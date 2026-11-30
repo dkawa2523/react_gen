@@ -1,56 +1,167 @@
-schema_version: 1
+channels:
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_type: nist_asd
+      review_scope:
+      - threshold_eV
+      source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          source_type: nist_asd
+        review_scope:
+        - threshold_eV
+        source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        status: literature_supported
+        unit: eV
+        value: 0.0
+      status: literature_supported
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_S_1D_elastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: S_1D
+  provenance:
+    citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+    note: threshold is the 1D level energy; excitation costs exactly that
+    source_type: nist_asd
+  status: literature_supported
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          source_type: nist_asd
+        review_scope:
+        - threshold_eV
+        source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+            source_type: nist_asd
+          review_scope:
+          - threshold_eV
+          source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_S_1D_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: S_1D
+    provenance: &id001
+      citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      note: threshold is the 1D level energy; excitation costs exactly that
+      source_type: nist_asd
+    status: literature_supported
+    type: elastic
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: S_1D
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_type: nist_asd
+      review_scope:
+      - threshold_eV
+      source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          source_type: nist_asd
+        review_scope:
+        - threshold_eV
+        source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        status: literature_supported
+        unit: eV
+        value: 0.0
+      status: literature_supported
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_S_1D_superelastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: S
+  provenance:
+    citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+    note: threshold is the 1D level energy; excitation costs exactly that
+    source_type: nist_asd
+  status: literature_supported
+  type: deexcitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          source_type: nist_asd
+        review_scope:
+        - threshold_eV
+        source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+            source_type: nist_asd
+          review_scope:
+          - threshold_eV
+          source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_S_1D_superelastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: S
+    provenance: &id002
+      citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      note: threshold is the 1D level energy; excitation costs exactly that
+      source_type: nist_asd
+    status: literature_supported
+    type: deexcitation
+    source: *id002
+  reactants:
+  - species: e
+    n: 1.0
+  - species: S_1D
+    n: 1.0
 pair:
   family: electron
   projectile: e
   target: S_1D
-channels:
-- id: e_S_1D_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: S_1D
-    n: 1
-  status: literature_supported
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance:
-        citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
-        source_type: nist_asd
-      review_scope:
-      - threshold_eV
-      source: NIST Atomic Spectra Database, energy levels (energy1.pl)
-      status: literature_supported
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-  provenance:
-    source_type: nist_asd
-    citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
-    note: threshold is the 1D level energy; excitation costs exactly that
-- id: e_S_1D_superelastic
-  type: deexcitation
-  products:
-  - species: e
-    n: 1
-  - species: S
-    n: 1
-  status: literature_supported
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance:
-        citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
-        source_type: nist_asd
-      review_scope:
-      - threshold_eV
-      source: NIST Atomic Spectra Database, energy levels (energy1.pl)
-      status: literature_supported
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-  provenance:
-    source_type: nist_asd
-    citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
-    note: threshold is the 1D level energy; excitation costs exactly that

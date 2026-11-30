@@ -1,29 +1,34 @@
-phase: gas
-id: Ar+
-composition:
-  Ar: 1
 charge: 1
 classes:
 - positive_ion
 - atom
+composition:
+  Ar: 1
+id: Ar+
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
   properties: {}
   provenance:
     source_id: registry:Ar+
+  record_id: local-state:009e850e81a04e8e5f6a
   review_scope: []
   source:
     source_id: registry:Ar+
   source_declaration: {}
   species: Ar+@ground
+  status: curated
+  tier: curated
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: curated
-  record_id: local-state:009e850e81a04e8e5f6a
-state: {}
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

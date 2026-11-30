@@ -1,11 +1,12 @@
-"""Electronic-term model arithmetic and numerical use of its preserved originals."""
+"""Accept electronic-term quantities against their preserved originals."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from math import dist, fsum, isclose, pi, sqrt
+from math import dist, isclose
 from typing import cast
 
+from reactgen.calculation_inputs import model_matches
 from reactgen.calculation_originals import (
     check_endpoint_energy,
     endpoint_inventory_matches,
@@ -20,17 +21,20 @@ from reactgen.model import StateCandidate
 from reactgen.records import (
     StateRecord,
 )
+from reactgen.stationary_models import diatomic_minimum, electronic_term_problem, singlet_pi_scope
 from reactgen.structure import (
-    endpoint_structure_matches,
-    has_declared_stereo,
-    nuclear_connectivity,
     physical_state_key,
+    same_nuclear_system,
 )
-from reactgen.units import ATOMIC_MASS_KG, BOHR_M, JOULE_PER_EV, PLANCK_J_S, energy_eV
+from reactgen.units import BOHR_M, energy_eV
 
 
 def checked_electronic_quantity(
-    record: StateRecord, reports: Mapping[str, dict], assets: set[str]
+    record: StateRecord,
+    reports: Mapping[str, dict],
+    assets: set[str],
+    *,
+    state_aliases: Mapping[str, str] | None = None,
 ) -> frozenset[str]:
     report = original_report(record, reports, assets)
     declaration = cast(dict, record.source_declaration)
@@ -51,7 +55,7 @@ def checked_electronic_quantity(
         or prop.unit != "eV"
         or prop.definition != report["definition"]
         or prop.value != report.get("excitation_energy_eV")
-        or job.get("model") != report.get("model")
+        or not model_matches(job.get("model"), report.get("model"))
         or any(
             declaration.get(key) != report.get(key)
             for key in (
@@ -65,7 +69,16 @@ def checked_electronic_quantity(
         )
     ):
         return frozenset()
-    points = _term_points(record, prop.related_state, job, report, declaration, role, assets)
+    points = _term_points(
+        record,
+        prop.related_state,
+        job,
+        report,
+        declaration,
+        role,
+        assets,
+        state_aliases=state_aliases,
+    )
     if points is None:
         return frozenset()
     electronic = cast(
@@ -96,6 +109,8 @@ def _term_points(
     declaration: dict,
     role: str,
     assets: set[str],
+    *,
+    state_aliases: Mapping[str, str] | None = None,
 ) -> list[dict] | None:
     points = []
     for name, target, multiplicity in (
@@ -103,7 +118,15 @@ def _term_points(
         (role, record.candidate.id, 3 if role == "lowest_triplet" else 1),
     ):
         point = _term_point_matches(
-            name, target, multiplicity, job, report, declaration, role, assets
+            name,
+            target,
+            multiplicity,
+            job,
+            report,
+            declaration,
+            role,
+            assets,
+            state_aliases=state_aliases,
         )
         if point is None:
             return None
@@ -117,7 +140,7 @@ def _term_points(
     if (
         first_state is None
         or last_state is None
-        or not same_nuclear_system(first_state, last_state)
+        or not same_nuclear_system(first_state, last_state, state_aliases)
     ):
         return None
     if role == "lowest_singlet_pi" and job.get("bond_step_angstrom") != report.get(
@@ -125,29 +148,6 @@ def _term_points(
     ):
         return None
     return points
-
-
-def same_nuclear_system(first: StateCandidate, last: StateCandidate) -> bool:
-    """Compare nuclear adjacency without promoting Lewis assignments to identity.
-
-    Identical declared structures need no optional graph inference. Distinct
-    representations require the existing verified connectivity operation;
-    absent graph support leaves this numerical use unqualified.
-    """
-    if (first.composition, first.charge, first.phase) != (
-        last.composition,
-        last.charge,
-        last.phase,
-    ):
-        return False
-    if first.structure != last.structure:
-        initial = nuclear_connectivity(first, keep_nuclides=True)
-        final = nuclear_connectivity(last, keep_nuclides=True)
-        if initial is None or final is None or initial != final:
-            return False
-    return not (
-        has_declared_stereo(first) or has_declared_stereo(last)
-    ) or endpoint_structure_matches(physical_state_key(first), physical_state_key(last))
 
 
 def _term_point_matches(
@@ -159,16 +159,30 @@ def _term_point_matches(
     declaration: dict,
     role: str,
     assets: set[str],
+    *,
+    state_aliases: Mapping[str, str] | None = None,
 ) -> dict | None:
     point, geometry = report.get(name), job.get(name)
     if not isinstance(point, dict) or not isinstance(geometry, dict):
         return None
     written = geometry.get("state")
     parsed = parse_state_id(written) if isinstance(written, str) else None
-    if parsed is None or parsed.id != target or point.get("state") != target:
+    bound = parse_state_id(target) if isinstance(target, str) else None
+    if (
+        parsed is None
+        or bound is None
+        or point.get("state") != parsed.id
+        or (
+            parsed.key != bound.key
+            and physical_state_key(parsed, state_aliases)
+            != physical_state_key(bound, state_aliases)
+        )
+    ):
         return None
-    if not _term_scope(parsed, name) or not _checked_term_point(
-        point, geometry, parsed, multiplicity, assets
+    if (
+        electronic_term_problem(parsed, ground=name == "ground") is not None
+        or (role == "lowest_singlet_pi" and not singlet_pi_scope(parsed))
+        or not _checked_term_point(point, geometry, parsed, multiplicity, assets)
     ):
         return None
     if role == "lowest_triplet" and not reference_spin_matches(
@@ -194,27 +208,12 @@ def _term_point_matches(
     return point
 
 
-def _term_scope(state: StateCandidate, role: str) -> bool:
-    return (
-        state.phase == "gas"
-        and state.charge == 0
-        and sum(state.composition.values()) >= 2
-        and state.state.resolution == "resolved"
-        and (
-            state.state.kind == "ground"
-            if role == "ground"
-            else state.state.manifold == "electronic"
-            and state.state.kind != "resonant"
-            and bool(state.state.label)
-        )
-    )
-
-
 def _checked_term_point(
     point: dict, geometry: dict, state: StateCandidate, multiplicity: int, assets: set[str]
 ) -> bool:
     if (
         point.get("status") != "computed"
+        or type(geometry.get("multiplicity")) is not int
         or geometry.get("multiplicity") != multiplicity
         or point.get("electronic_state") != geometry.get("electronic_state")
     ):
@@ -243,71 +242,6 @@ def _checked_term_point(
     except (TypeError, ValueError):
         return False
     return True
-
-
-def diatomic_minimum(
-    radii: list[float], energies: list[float], masses: list[float], step: float
-) -> tuple[dict, dict]:
-    """Local parabolic 5-point model, shared by execution and original checking.
-
-    Curvature in Hartree/angstrom² and reduced mass in kg give omega in s⁻¹;
-    hbar*omega is converted to a harmonic wavenumber. This is a local model,
-    without an error estimate or independent electronic-term assignment.
-    """
-    if (
-        len(radii) != 5
-        or len(energies) != 5
-        or len(masses) != 2
-        or not all(finite_number(value) for value in (*radii, *energies, *masses, step))
-        or min(*radii, *masses, step) <= 0
-    ):
-        raise ValueError("radial minimum needs five finite samples, two positive masses and step")
-    if not all(
-        isclose(radius, radii[2] + step * index / 2, rel_tol=0, abs_tol=1e-12)
-        for radius, index in zip(radii, range(-2, 3), strict=True)
-    ):
-        raise ValueError("radial samples disagree with the declared step")
-    inner = _parabolic_minimum(energies[1], energies[2], energies[3], step / 2)
-    outer = _parabolic_minimum(energies[0], energies[2], energies[4], step)
-    reduced_mass = masses[0] * masses[1] / fsum(masses) * ATOMIC_MASS_KG
-
-    def wavenumber(curvature: float) -> float:
-        omega = sqrt(
-            curvature * cast(float, energy_eV(1, "Hartree")) * JOULE_PER_EV * 1e20 / reduced_mass
-        )
-        return PLANCK_J_S * omega / (2 * pi * JOULE_PER_EV * cast(float, energy_eV(1, "cm^-1")))
-
-    radius = radii[2] + inner[0]
-    point = {
-        "energy_hartree": inner[1],
-        "frequencies_cm": [wavenumber(inner[2])],
-        "geometry_bohr": [[0, 0, 0], [0, 0, radius / (BOHR_M * 1e10)]],
-        "masses_amu": masses,
-    }
-    fit = {
-        "bond_length_angstrom": radius,
-        "outer_fit": {
-            "bond_length_angstrom": radii[2] + outer[0],
-            "energy_hartree": outer[1],
-            "frequencies_cm": [wavenumber(outer[2])],
-        },
-    }
-    return point, fit
-
-
-def _parabolic_minimum(
-    left: float, center: float, right: float, step: float
-) -> tuple[float, float, float]:
-    forward, backward = right - center, left - center
-    change = forward + backward
-    if change <= 1e-6:
-        raise ValueError("the radial samples do not bracket a local minimum")
-    curvature = change / step**2
-    slope = (forward - backward) / (2 * step)
-    offset = -slope / curvature
-    if abs(offset) >= step:
-        raise ValueError("the radial samples do not bracket a local minimum")
-    return offset, center - 0.5 * slope**2 / curvature, curvature
 
 
 def _checked_radial_point(
@@ -340,16 +274,34 @@ def _checked_radial_point(
         )
         if not finite_number(radii[2]) or not isclose(radii[2], center, rel_tol=0, abs_tol=1e-12):
             return False
-        expected, fit = diatomic_minimum(
-            radii, energies, point["masses_amu"], cast(float, report.get("bond_step_angstrom"))
+        minimum = diatomic_minimum(
+            radii_angstrom=radii,
+            energies_hartree=energies,
+            masses_amu=point["masses_amu"],
+            step_angstrom=cast(float, report.get("bond_step_angstrom")),
         )
+        expected = {
+            "energy_hartree": minimum.inner.energy_hartree,
+            "frequencies_cm": [minimum.inner.frequency_cm],
+            "geometry_bohr": [
+                [0, 0, 0],
+                [0, 0, minimum.inner.bond_length_angstrom / (BOHR_M * 1e10)],
+            ],
+            "masses_amu": point["masses_amu"],
+            "bond_length_angstrom": minimum.inner.bond_length_angstrom,
+            "outer_fit": {
+                "bond_length_angstrom": minimum.outer.bond_length_angstrom,
+                "energy_hartree": minimum.outer.energy_hartree,
+                "frequencies_cm": [minimum.outer.frequency_cm],
+            },
+        }
     except (TypeError, ValueError):
         return False
     return (
         report.get("model", {}).get("method") == "eom-ccsd"
         and report.get("root_resolution_hartree") == 1e-6
         and len(geometry["atoms"]) == len(set(geometry["atoms"])) == 2
-        and all(numerically_equal(point.get(key), value) for key, value in (expected | fit).items())
+        and all(numerically_equal(point.get(key), value) for key, value in expected.items())
     )
 
 

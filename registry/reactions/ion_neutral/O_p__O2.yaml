@@ -1,64 +1,145 @@
-schema_version: 1
-pair:
-  family: ion_neutral
-  projectile: O+
-  target: O2
 channels:
-- id: Op_O2_charge_transfer
-  type: charge_transfer
-  products:
-  - species: O
-    n: 1
-  - species: O2+
-    n: 1
-  status: literature_supported
-  data:
+- data:
     datasets:
-    - id: ds_Op_O2_charge_transfer_rate_300K
-      kind: rate_coefficient
+    - form: constant
+      id: ds_Op_O2_charge_transfer_rate_300K
       independent_variable: gas_temperature
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      kind: rate_coefficient
       parameters:
         value: 2.1e-17
-        uncertainty: 2.0e-18
-        source_value: 2.1e-11
-        source_uncertainty: 2.0e-12
-        source_unit: cm3/s
-      validity:
-        minimum: 300.0
-        maximum: 300.0
-        unit: K
-      source:
-        source_type: literature
-        source_id: doi:10.1063/1.436917
-        citation: A. Chen, R. Johnsen, and M. A. Biondi, Journal of Chemical Physics
-          69, 2688 (1978).
-        url: https://doi.org/10.1063/1.436917
-      status: literature_supported
-      notes:
-      - Validated point value at 300 K; do not extrapolate as a temperature-independent
-        rate.
-      form: constant
       review_scope:
       - rate_coefficient
+      source:
+        citation: A. Chen, R. Johnsen, and M. A. Biondi, Journal of Chemical Physics
+          69, 2688 (1978).
+        source_id: doi:10.1063/1.436917
+        source_type: literature
+        url: https://doi.org/10.1063/1.436917
       source_declaration:
+        dependent_variable: rate_coefficient
         measurement_method: heated_drift_tube_mass_spectrometer
-  notes:
-  - Thermal charge-transfer rate measured by Fehsenfeld et al., Planetary and Space
-    Science 13 (1965), doi:10.1016/0032-0633(65)90176-5.
-  - Energy defect is derived from NIST O and O2 ionization energies.
+        notes:
+        - Validated point value at 300 K; do not extrapolate as a temperature-independent
+          rate.
+        parameters:
+          source_uncertainty: 2.0e-12
+          source_unit: cm3/s
+          source_value: 2.1e-11
+          uncertainty: 2.0e-18
+          value: 2.1e-17
+      status: literature_supported
+      unit: m3/s
+      validity:
+        maximum: 300.0
+        minimum: 300.0
+        unit: K
   energy_properties:
     delta_e_eV:
       method: unknown
       provenance: {}
       review_scope:
       - delta_e_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        status: literature_supported
+        unit: eV
+        value: -1.548355
       status: literature_supported
+      tier: curated
       unit: eV
       value: -1.548355
-      evidence_tier: curated
+  id: Op_O2_charge_transfer
+  notes:
+  - Thermal charge-transfer rate measured by Fehsenfeld et al., Planetary and Space
+    Science 13 (1965), doi:10.1016/0032-0633(65)90176-5.
+  - Energy defect is derived from NIST O and O2 ionization energies.
+  products:
+  - n: 1
+    species: O
+  - n: 1
+    species: O2+
+  status: literature_supported
+  type: charge_exchange
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_Op_O2_charge_transfer_rate_300K
+        independent_variable: gas_temperature
+        kind: rate_coefficient
+        parameters:
+          value: 2.1e-17
+        review_scope:
+        - rate_coefficient
+        source:
+          citation: A. Chen, R. Johnsen, and M. A. Biondi, Journal of Chemical Physics
+            69, 2688 (1978).
+          source_id: doi:10.1063/1.436917
+          source_type: literature
+          url: https://doi.org/10.1063/1.436917
+        source_declaration:
+          dependent_variable: rate_coefficient
+          measurement_method: heated_drift_tube_mass_spectrometer
+          notes:
+          - Validated point value at 300 K; do not extrapolate as a temperature-independent
+            rate.
+          parameters:
+            source_uncertainty: 2.0e-12
+            source_unit: cm3/s
+            source_value: 2.1e-11
+            uncertainty: 2.0e-18
+            value: 2.1e-17
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 300.0
+          minimum: 300.0
+          unit: K
+    energy_properties:
+      delta_e_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - delta_e_eV
+          status: literature_supported
+          unit: eV
+          value: -1.548355
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: -1.548355
+    id: Op_O2_charge_transfer
+    notes:
+    - Thermal charge-transfer rate measured by Fehsenfeld et al., Planetary and Space
+      Science 13 (1965), doi:10.1016/0032-0633(65)90176-5.
+    - Energy defect is derived from NIST O and O2 ionization energies.
+    products:
+    - n: 1
+      species: O
+    - n: 1
+      species: O2+
+    status: literature_supported
+    type: charge_transfer
+    source: {}
+  reactants:
+  - species: O+
+    n: 1.0
+  - species: O2
+    n: 1.0
 metadata:
-  status: curated
   notes:
   - Becomes reachable at later expansion depth after O+ is produced from oxygen chemistry.
+pair:
+  family: ion
+  projectile: O+
+  target: O2

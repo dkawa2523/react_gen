@@ -4,15 +4,17 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from quantity_helpers import required_run_quantities
 
 from acquire.snapshot import write as write_snapshot
 from reactgen import export, yamlio
 from reactgen.case import RequestedReaction
+from reactgen.cli import main
 from reactgen.reaction_selection import model_representation
 from reactgen_workflow import runner
 from reactgen_workflow.config import Config
 
-_GROUP = "O@3p;kind=electronic;resolution=lumped"
+_GROUP = "O@3P;scope=group"
 _REGISTRY = Path(__file__).resolve().parents[1] / "registry"
 
 
@@ -47,7 +49,7 @@ def rate(equation, process):
         "validity": {"quantity": "gas_temperature", "minimum": 300, "maximum": 1000, "unit": "K"},
         "method": "evaluated",
         "status": "reviewed",
-        "evidence_tier": "reviewed",
+        "tier": "reviewed",
         "review_scope": ["rate_coefficient"],
     }
 
@@ -69,10 +71,10 @@ def test_refuted_reaction_cannot_return_to_delivery_outside_the_requirement_scop
     saved = export.read(result.directory / "result", verify_views=True)
     row = next(row for row in saved["reactions"] if row["id"] == invalid.candidate.id)
     assert row["assessments"]["conservation"]["verdict"] == "fail"
-    assert invalid.candidate.id not in result.report["selection"]["reaction_ids"]
+    assert invalid.candidate.id not in export.read(result.directory)["delivery"]["reaction_ids"]
     assert not any(
         outcome["target"] == invalid.candidate.id
-        for outcome in result.report["requirements"].values()
+        for outcome in required_run_quantities(result).values()
     )
     assert not result.complete
 
@@ -83,7 +85,7 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
         tmp_path / "imported",
         "rate_coefficient",
         {"provider": "rate table"},
-        [rate(introduced.equation, introduced.process)],
+        [rate(introduced.equation, introduced.process) | {"candidate_scope": "nominate"}],
     )
     case = {
         "gases": ["He"],
@@ -107,11 +109,11 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
     assert result.report["providers"] == []
     value = next(
         outcome
-        for outcome in result.report["requirements"].values()
+        for outcome in required_run_quantities(result).values()
         if outcome["target"] == introduced.candidate.id
     )
     assert value["status"] == "available"
-    assert introduced.candidate.id in result.report["selection"]["reaction_ids"]
+    assert introduced.candidate.id in export.read(result.directory)["delivery"]["reaction_ids"]
     with pytest.raises(ValueError, match="bulk.*evidence"):
         configured(
             tmp_path / "old.yaml",
@@ -121,53 +123,70 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
                 {
                     "id": "table",
                     "operation": "acquire",
-                    "source": "umist",
+                    "source": "chemkin",
                     "when": "always",
-                    "inputs": {"file": "rate22.rates"},
+                    "inputs": {"file": "thermo.dat"},
                 }
             ],
         )
 
 
-def test_selection_of_a_disabled_layer_remains_not_run_and_incomplete(tmp_path):
-    result = runner.run(
-        configured(
-            tmp_path / "config.yaml",
-            {
-                "gases": ["Ar"],
-                "supplies": ["e"],
-                "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
-                "limits": {"max_atoms": 1, "max_depth": 1},
-            },
-            requirements={},
-            selection={"verdicts": {"kinetics": "pass"}},
-        )
+def test_selection_of_a_disabled_layer_is_rejected(tmp_path):
+    config = configured(
+        tmp_path / "config.yaml",
+        {
+            "gases": ["Ar"],
+            "supplies": ["e"],
+            "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
+            "limits": {"max_atoms": 1, "max_depth": 1},
+        },
+        requirements={},
+        selection={"verdicts": {"rate_coefficient_availability": "pass"}},
     )
-    assert result.report["status"] == "incomplete"
-    assert result.report["selection"]["reaction_ids"] == []
-    assert any(
-        row["judgment"] == "kinetics" and row["actual"] == "not_run"
-        for row in result.report["selection_pending"]
-    )
-    saved = export.read(result.directory / "result", verify_views=True)
-    assert saved["reactions"]
-    assert all("kinetics" not in row["assessments"] for row in saved["reactions"])
+    with pytest.raises(ValueError, match="rate_coefficient_availability.*not saved"):
+        runner.run(config)
 
 
-def test_empty_candidate_set_does_not_hide_an_unexecuted_selection(tmp_path):
-    result = runner.run(
-        configured(
-            tmp_path / "config.yaml",
-            {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
-            requirements={},
-            selection={"verdicts": {"energy": "pass"}},
-        )
+def test_empty_candidate_set_does_not_hide_an_invalid_proposition_selection(tmp_path):
+    config = configured(
+        tmp_path / "config.yaml",
+        {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
+        requirements={},
+        selection={"verdicts": {"collision_energy_necessary_condition": "pass"}},
     )
-    assert not result.complete
-    assert not result.report["completion"]["selection"]
-    assert result.report["excluded_from_delivery"] == [
-        {"reason": "judgments_not_run", "judgments": ["energy"]}
-    ]
+    with pytest.raises(ValueError, match="collision_energy_necessary_condition.*not saved"):
+        runner.run(config)
+
+
+@pytest.mark.parametrize(
+    ("requirements", "status"), [({}, 0), ({"reactions": ["rate_coefficient"]}, 1)]
+)
+def test_valid_predicates_on_empty_chemistry_publish_a_delivery_decision(
+    tmp_path, capsys, requirements, status
+):
+    config = configured(
+        tmp_path / "config.yaml",
+        {
+            "gases": ["Ar"],
+            "screening": {"families": [], "layers": ["state", "energy", "thermochemistry"]},
+        },
+        requirements=requirements,
+        selection={
+            "verdicts": {
+                "element_charge_conservation": "pass",
+                "ionization_threshold_lower_bound": "pass",
+                "collision_energy_condition_across_compared_evidence": "pass",
+            }
+        },
+    )
+    assert main(["run", "--config", str(config.path)]) == status
+    capsys.readouterr()
+    document = export.read(config.output, verify_views=True)
+    assert document["reactions"] == document["delivery"]["reaction_ids"] == []
+    assert main(["needs", str(config.output), "--format", "text"]) == 0
+    assert ("no_reactions_in_requested_scope" in capsys.readouterr().out) == bool(requirements)
+    assert main(["view", str(config.output), "--kind", "csv", "--judgment", "conservation"]) == 0
+    assert len(Path(capsys.readouterr().out.strip()).read_text(encoding="utf-8").splitlines()) == 1
 
 
 def test_removing_a_rate_deficient_producer_also_removes_its_downstream_reaction(tmp_path):
@@ -200,14 +219,14 @@ def test_removing_a_rate_deficient_producer_also_removes_its_downstream_reaction
     )
     saved = export.read(result.directory / "result", verify_views=True)
     assert downstream.candidate.id in saved["pathways"]["conditioned"]["reaction_layers"]
-    outcomes = {row["target"]: row for row in result.report["requirements"].values()}
+    outcomes = {row["target"]: row for row in required_run_quantities(result).values()}
     assert outcomes[upstream.candidate.id]["status"] != "available"
     assert outcomes[downstream.candidate.id]["status"] == "available"
-    assert downstream.candidate.id not in result.report["selection"]["reaction_ids"]
+    assert downstream.candidate.id not in export.read(result.directory)["delivery"]["reaction_ids"]
     assert {
         "target": downstream.candidate.id,
         "reason": "reactants_unreachable_in_delivered_set",
-    } in result.report["excluded_from_delivery"]
+    } in export.read(result.directory)["delivery"]["excluded"]
 
 
 @pytest.mark.parametrize(
@@ -215,14 +234,14 @@ def test_removing_a_rate_deficient_producer_also_removes_its_downstream_reaction
 )
 def test_requested_model_keeps_population_obligations(tmp_path, aggregate_feed, resolution):
     """Member coverage cannot redistribute a feed or remove an aggregate continuation."""
-    members = ("O@ground", "O@3p1", "O@3p0")
+    members = ("O@ground", "O@3P1", "O@3P0")
     if aggregate_feed:
-        transitions = [(initial, "O@1d2") for initial in (_GROUP, *members)]
+        transitions = [(initial, "O@1D2") for initial in (_GROUP, *members)]
         supplies = ["Ar+", _GROUP]
     else:
-        transitions = [("O@1d2", final) for final in (_GROUP, *members)]
-        transitions.append((_GROUP, "O@1s"))
-        supplies = ["Ar+", "O@1d2"]
+        transitions = [("O@1D2", final) for final in (_GROUP, *members)]
+        transitions.append((_GROUP, "O@1S"))
+        supplies = ["Ar+", "O@1D2"]
     reactions = [
         RequestedReaction(f"Ar+ + {initial} -> Ar+ + {final}", "level_transfer")
         for initial, final in transitions
@@ -268,62 +287,68 @@ def test_requested_model_keeps_population_obligations(tmp_path, aggregate_feed, 
         )
     )
     saved = export.read(result.directory / "result", verify_views=True)
-    wanted = {reaction.candidate.id for reaction in reactions}
+    aliases = saved["metadata"]["reaction_aliases"]
+    wanted = {aliases.get(reaction.candidate.id, reaction.candidate.id) for reaction in reactions}
     rows = {row["id"]: row for row in saved["reactions"] if row["id"] in wanted}
     assert rows.keys() == wanted
-    assert all(row["data_use"]["status"] == "coefficient" for row in rows.values())
+    from quantity_helpers import saved_quantities
+
+    assert all(
+        saved_quantities(saved, row["id"])["rate_coefficient"]["status"] == "available"
+        for row in rows.values()
+    )
     assert all(
         row["assessments"][name]["verdict"] == "pass"
         for row in rows.values()
         for name in ("conservation", "consistency", "state", "energy")
     )
-    representation = result.report["delivery"]["representation"]
+    representation = export.read(result.directory)["delivery"]["representation"]
     assert representation["status"] == "unresolved"
     assert all(issue["next_action"].strip() for issue in representation["issues"])
     assert not result.complete
-    assert saved["delivery"] == result.report["delivery"]
+    assert saved["delivery"] == export.read(result.directory)["delivery"]
     if resolution is None:
         assert any(
             issue["reason"] == "population_representation_not_selected"
             for issue in representation["issues"]
         )
-        assert not wanted.intersection(result.report["selection"]["reaction_ids"])
+        assert not wanted.intersection(export.read(result.directory)["delivery"]["reaction_ids"])
     elif aggregate_feed:
         assert any(
             issue["reason"] == "supplied_population_representation_incompatible"
             and issue["states"] == [_GROUP]
             for issue in representation["issues"]
         )
-        assert not wanted.intersection(result.report["selection"]["reaction_ids"])
+        assert not wanted.intersection(export.read(result.directory)["delivery"]["reaction_ids"])
     else:
-        continuation = reactions[-1].candidate.id
+        continuation = aliases.get(reactions[-1].candidate.id, reactions[-1].candidate.id)
         assert any(
             issue.get("target") == continuation
             and issue["reason"] == "aggregate_channel_has_no_complete_resolved_representation"
             for issue in representation["issues"]
         )
         assert continuation in representation["alternative_reaction_ids"]
-        assert continuation not in result.report["selection"]["reaction_ids"]
+        assert continuation not in export.read(result.directory)["delivery"]["reaction_ids"]
 
 
 @pytest.mark.parametrize("placement", ["same_reaction", "separate_reactions", "overlapping_groups"])
 def test_group_model_does_not_mix_overlapping_populations(placement):
     """A source group and its known members are overlapping model populations."""
-    second_group = "O@source_term;kind=electronic;resolution=lumped"
+    second_group = "O@source_term;scope=group"
     memberships = {
-        _GROUP: ("O@ground", "O@3p1", "O@3p0"),
-        second_group: ("O@3p1", "O@3p0"),
+        _GROUP: ("O@ground", "O@3P1", "O@3P0"),
+        second_group: ("O@3P1", "O@3P0"),
     }
-    identifiers = ("O@1d2", "O@1s", "O@ground", "O@3p1", "O@3p0", *memberships)
+    identifiers = ("O@1D2", "O@1S", "O@ground", "O@3P1", "O@3P0", *memberships)
     states = [
         {
             "id": identifier,
             "composition": {"O": 1},
             "charge": 0,
             "phase": "gas",
-            "state": {"resolution": "lumped" if identifier in memberships else "resolved"},
+            "state": {"scope": "group" if identifier in memberships else "level"},
             "members": memberships.get(identifier, ()),
-            "classes": ["feed"] if identifier in {"O@1d2", "O@1s"} else [],
+            "classes": ["feed"] if identifier in {"O@1D2", "O@1S"} else [],
         }
         for identifier in identifiers
     ]
@@ -333,7 +358,7 @@ def test_group_model_does_not_mix_overlapping_populations(placement):
             "composition": {"Ar": 1},
             "charge": 1,
             "phase": "gas",
-            "state": {"resolution": "resolved"},
+            "state": {"scope": "level"},
             "classes": ["feed"],
         }
     )
@@ -351,13 +376,13 @@ def test_group_model_does_not_mix_overlapping_populations(placement):
         }
 
     if placement == "same_reaction":
-        reactions = [reaction("mixed", ("O@1d2", "O@1s"), (_GROUP, "O@ground"))]
+        reactions = [reaction("mixed", ("O@1D2", "O@1S"), (_GROUP, "O@ground"))]
         expected = "component_channel_requires_population_resolution"
     else:
         other = second_group if placement == "overlapping_groups" else "O@ground"
         reactions = [
-            reaction("aggregate", ("O@1d2",), (_GROUP,)),
-            reaction("other", ("O@1s",), (other,)),
+            reaction("aggregate", ("O@1D2",), (_GROUP,)),
+            reaction("other", ("O@1S",), (other,)),
         ]
         expected = (
             "overlapping_aggregate_populations"

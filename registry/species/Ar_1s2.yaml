@@ -1,24 +1,19 @@
-schema_version: 1
-id: Ar_1s2
-composition:
-  Ar: 1
 charge: 0
-phase: gas
 classes:
 - neutral
 - atom
 - excited
-state:
-  kind: electronic
-  label: 1s2
+composition:
+  Ar: 1
+id: Ar_1s2
 metadata:
   notes:
   - The source uses the isotope-abundance-weighted level separation.
+phase: gas
 records:
 - J: '1'
   configuration: 3s2 3p5(2P°1/2) 4s
   degeneracy: 3.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar I level table.
   members: []
@@ -60,11 +55,11 @@ records:
         unit: cm-1
         value: 95399.8329
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.003
       unit: cm-1
       value: 95399.8329
-      evidence_tier: reviewed
   provenance:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, Ar I level table, VHU99.
@@ -73,6 +68,7 @@ records:
     release: 1.1.2
     source_id: registry:Ar_1s2
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
+  record_id: local-state:a8b054f5144db276850a
   review_scope:
   - state_existence
   source:
@@ -106,10 +102,16 @@ records:
     status: reviewed
     term: 2[1/2]
   species: Ar@1s2
-  state:
-    kind: resolved
-    label: 1s2
-    resolution: resolved
   status: reviewed
   term: 2[1/2]
-  record_id: local-state:a8b054f5144db276850a
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: level
+    label: 1s2
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 1s2
+  lifetime_class: unspecified

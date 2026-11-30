@@ -5,30 +5,37 @@ properties of the named species. Definitions/signs follow NIST ion chemistry:
 https://webbook.nist.gov/chemistry/ion/ .
 """
 
+import importlib.util
 import json
 import re
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
+from quantity_helpers import (
+    calculation_payloads,
+    consistency_claim,
+    quantity_payload,
+    saved_quantities,
+)
 
 from reactgen import needs
 from reactgen.assessment import evaluate
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
-from reactgen.chemistry import candidate_state, electron_state
+from reactgen.chemistry import candidate_state, electron_state, parse_state_id
 from reactgen.cli import main
-from reactgen.data_requests import DataRequest
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
 from reactgen.energy import EnergyDifference, _comparable_combinations
 from reactgen.evidence import EvidenceCatalog
 from reactgen.export import csv_views, document, read, validate, write
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
 from reactgen.presentation import registered_records
-from reactgen.process import assess_consistency
-from reactgen.quantities import assess as assess_quantity
+from reactgen.quantities import resolve as resolve_quantity
 from reactgen.records import (
     FormationReference,
     Property,
@@ -36,11 +43,14 @@ from reactgen.records import (
     SourceRef,
     StateRecord,
     Uncertainty,
+    calculation_record_reference,
 )
 from reactgen.selection import DataSelection, QuantitySelection
-from reactgen.structure import named_adiabatic_structure_matches, physical_state_id
+from reactgen.structure import bind_structure, named_adiabatic_structure_matches, physical_state_id
 from reactgen.units import energy_eV
 from reactgen.views import view
+from reactgen_compute import endpoints
+from reactgen_compute.psi4 import StationaryPoint
 
 
 def _reaction(name, left, right, family="electron", process="dissociation", **kwargs):
@@ -57,21 +67,25 @@ def _reaction(name, left, right, family="electron", process="dissociation", **kw
     )
 
 
-def _evaluate(reaction, states, records=(), relations=(), energy=3, *, quantities=()):
+def _evaluate(reaction, states, records=(), relations=(), energy=3, *, quantities=(), layers=None):
     states = {s.id: s for s in states}
     states["e"] = electron_state()
     candidates = CandidateSet(states, {reaction.id: reaction})
     catalog = EvidenceCatalog(tuple(records), tuple(relations))
     conditions = Conditions(collision_energy_eV=energy, collision_energy_frame="com")
-    result = evaluate(candidates, catalog, conditions)
-    for quantity in quantities:
-        assess_quantity(
+    result = evaluate(
+        candidates, catalog, conditions, layers=Screening().layers if layers is None else layers
+    )
+    # These endpoint tests explicitly ask for the reference difference as well
+    # as physical screening; an unused missing reference is no longer automatic.
+    for quantity in ("state_energy_difference_eV", *quantities):
+        resolve_quantity(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=result,
             catalog=catalog,
             conditions=conditions,
-        )
+        ).document()
     return result
 
 
@@ -79,8 +93,77 @@ def _prop(value, **kwargs):
     return Property(value, "eV", tier="reviewed", **kwargs)
 
 
+def _total_difference(evaluation, target):
+    request = DataRequest(
+        target, "state_energy_difference_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+    )
+    return evaluation.quantity_results[request.key].payload
+
+
+@pytest.mark.parametrize("extra_value", [1.0, 3.0])
+@pytest.mark.parametrize("full_id", ["a-full", "z-full"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_level_reference_routes_keep_a_complete_endpoint_when_other_references_are_added(
+    tmp_path, extra_value, full_id, reverse
+):
+    pytest.importorskip("rdkit.Chem")
+    structure = "smiles:[1H][1H]"
+    upper = candidate_state(
+        {"H": 2}, 0, "vibrational", label="v=1,J=0", scope="level", structure=structure
+    )
+    lower = candidate_state({"H": 2}, 0, "ground", label="v=0,J=0", structure=structure)
+    bare = candidate_state({"H": 2}, 0, structure=structure)
+    request = RequestedReaction(f"e + {lower.id} -> e + {upper.id}", "excitation")
+    case = Case(
+        "explicit level reference",
+        ("H2",),
+        supplies=("e", lower.id),
+        reactions=(request,),
+        screening=Screening(families=("electron",), processes=("excitation",)),
+        conditions=Conditions(collision_energy_eV=2, collision_energy_frame="com"),
+        limits=Limits(max_atoms=2, max_depth=1),
+    )
+
+    def declaration(identifier, reference, value):
+        return StateRecord(
+            identifier,
+            upper,
+            record_id=identifier,
+            properties={
+                "excitation_energy_eV": _prop(
+                    value,
+                    definition="level_energy_above_ground",
+                    related_state=reference.id,
+                    review_scope=("excitation_energy_eV",),
+                )
+            },
+        )
+
+    complete = declaration(full_id, lower, 1)
+    other_id = "z-bare" if full_id == "a-full" else "a-bare"
+    unrelated = declaration(other_id, bare, extra_value)
+    records = (unrelated, complete) if reverse else (complete, unrelated)
+    for selected in ((complete,), records):
+        result = analyze(case, EvidenceCatalog(state_records=selected))
+        quantity = result.query(DataRequest(request.candidate.id, "state_energy_difference_eV"))
+        payload = quantity.document()
+        assert payload["status"] == "available"
+        assert payload["value"] == 1
+        assert not payload["requirements"]
+        assert {item["record_id"] for item in payload["inputs"] if "record_id" in item} == {full_id}
+    saved = write(tmp_path, result)
+    assert read(tmp_path, verify_views=True) == saved
+    state = next(item for item in saved["states"] if item["id"] == upper.id)
+    assert len(state["evidence"]["records"]) == 2
+    conflict = declaration("same-reference-conflict", lower, 2)
+    result = analyze(case, EvidenceCatalog(state_records=(*records, conflict)))
+    quantity = result.query(DataRequest(request.candidate.id, "state_energy_difference_eV"))
+    assert quantity.document()["status"] != "available"
+    assert quantity.document()["value"] is None
+
+
 def test_catalog_reference_is_available_outside_bounded_candidate_search(tmp_path):
-    catalog = EvidenceCatalog.load(Path(__file__).resolve().parents[1] / "registry")
+    catalog = EvidenceCatalog.load_paths((Path(__file__).resolve().parents[1] / "registry",))
     requested = RequestedReaction("e + Ar@1s5 -> Ar+ + 2 e", "ionization")
     target = requested.candidate.id
     case = Case(
@@ -96,13 +179,13 @@ def test_catalog_reference_is_available_outside_bounded_candidate_search(tmp_pat
     assert "Ar@ground" in large.candidates.states
     assert "Ar@ground" not in small.metadata["supply_state_ids"]
     difference = "state_energy_difference_eV"
-    calculation = small.evaluation.thermochemical_calculations[target][difference]
-    assert calculation == large.evaluation.thermochemical_calculations[target][difference]
+    calculation = quantity_payload(small.evaluation, target, difference)
+    assert calculation == quantity_payload(large.evaluation, target, difference)
     # Registry Ar I ground IE minus the NIST ASD 1s5 excitation energy.
     assert calculation.value == pytest.approx(15.7596119 - 11.548355079770634)
 
-    saved = write(tmp_path, small)
-    restored = read(tmp_path / "result.yaml", verify_views=True)
+    saved = write(tmp_path / "baseline", small)
+    restored = read(tmp_path / "baseline" / "result.yaml", verify_views=True)
     assert restored == saved
     ground_term = next(term for term in calculation.inputs if term["target"] == "Ar@ground")
     record_id = ground_term["record_id"]
@@ -123,21 +206,21 @@ def test_catalog_reference_is_available_outside_bounded_candidate_search(tmp_pat
         }
     )
     reselected = analyze(replace(case, data_selection=targeted), catalog)
-    assert reselected.evaluation.thermochemical_calculations[target][difference] == calculation
-    write(tmp_path, reselected)
-    assert read(tmp_path, verify_views=True)["input"]["data_selection"] == targeted.document()
+    assert quantity_payload(reselected.evaluation, target, difference) == calculation
+    write(tmp_path / "selected", reselected)
+    assert (
+        read(tmp_path / "selected", verify_views=True)["input"]["data_selection"]
+        == targeted.document()
+    )
 
     excluded = replace(
         targeted,
         targets={"Ar@ground": {"ionization_energy_eV": QuantitySelection(record="absent")}},
     )
     uncomputed = analyze(replace(case, data_selection=excluded), catalog)
-    assert (
-        uncomputed.evaluation.thermochemical_calculations[target][difference].status
-        == "unavailable"
-    )
-    write(tmp_path, uncomputed)
-    saved_exclusion = read(tmp_path, verify_views=True)
+    assert quantity_payload(uncomputed.evaluation, target, difference).status == "unavailable"
+    write(tmp_path / "excluded", uncomputed)
+    saved_exclusion = read(tmp_path / "excluded", verify_views=True)
     assert registered_records(saved_exclusion, "Ar@ground", "ionization_energy_eV")["records"]
     unrelated = DataSelection(targets={"Ar@ground": {"mass_amu": QuantitySelection()}})
     with pytest.raises(ValueError, match="unsupported quantities for this target: mass_amu"):
@@ -148,7 +231,7 @@ def test_catalog_reference_is_available_outside_bounded_candidate_search(tmp_pat
 
     selection = DataSelection({"ionization_energy_eV": QuantitySelection(record="absent")})
     restricted = analyze(replace(case, data_selection=selection), catalog).evaluation
-    assert restricted.thermochemical_calculations[target][difference].status == "unavailable"
+    assert quantity_payload(restricted, target, difference).status == "unavailable"
     assert "Ar@ground" not in restricted.referenced_state_records
 
 
@@ -183,11 +266,16 @@ def test_saved_reference_role_is_stable_when_one_declaration_arrives_in_both_rol
     records = []
     for sources in (
         (
-            {"records": [ground, level], "snapshot_version": 1, "kind": "scientific_records"},
+            {
+                "candidate_scope": "nominate",
+                "records": [ground, level],
+                "snapshot_version": 3,
+                "kind": "scientific_records",
+            },
             {
                 "candidate_scope": "reference_only",
                 "records": [ground],
-                "snapshot_version": 1,
+                "snapshot_version": 3,
                 "kind": "scientific_records",
             },
         ),
@@ -195,22 +283,27 @@ def test_saved_reference_role_is_stable_when_one_declaration_arrives_in_both_rol
             {
                 "candidate_scope": "reference_only",
                 "records": [ground],
-                "snapshot_version": 1,
+                "snapshot_version": 3,
                 "kind": "scientific_records",
             },
-            {"records": [ground, level], "snapshot_version": 1, "kind": "scientific_records"},
+            {
+                "candidate_scope": "nominate",
+                "records": [ground, level],
+                "snapshot_version": 3,
+                "kind": "scientific_records",
+            },
         ),
     ):
         for path, source in zip(paths, sources, strict=True):
             path.write_text(yaml.safe_dump(source), encoding="utf-8")
         result = analyze(case, EvidenceCatalog.load_paths(paths))
         assert "Ar@ground" not in result.candidates.states
-        difference = result.evaluation.thermochemical_calculations[request.candidate.id][
-            "state_energy_difference_eV"
-        ]
+        difference = quantity_payload(
+            result.evaluation, request.candidate.id, "state_energy_difference_eV"
+        )
         assert difference.value == pytest.approx(15.76 - 11.55)
         (saved,) = document(result)["scientific_records"].values()
-        assert "candidate_scope" not in saved
+        assert saved["candidate_scope"] == "nominate"
         records.append(saved)
     assert records[0] == records[1]
 
@@ -225,6 +318,7 @@ def test_pending_endpoint_relation_is_saved_as_review_work_until_qualified(tmp_p
         reactions=(request,),
         conditions=Conditions(collision_energy_eV=3, collision_energy_frame="com"),
         limits=Limits(max_atoms=2, max_depth=1),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
     )
     energy = {
         "value": 3.75,
@@ -253,7 +347,7 @@ def test_pending_endpoint_relation_is_saved_as_review_work_until_qualified(tmp_p
                 {
                     "candidate_scope": "reference_only",
                     "records": list(records),
-                    "snapshot_version": 1,
+                    "snapshot_version": 3,
                     "kind": "scientific_records",
                 }
             ),
@@ -262,7 +356,7 @@ def test_pending_endpoint_relation_is_saved_as_review_work_until_qualified(tmp_p
         return EvidenceCatalog.load_paths((path,))
 
     def difference(result):
-        return result.evaluation.thermochemical_calculations[target]["state_energy_difference_eV"]
+        return quantity_payload(result.evaluation, target, "state_energy_difference_eV")
 
     baseline = analyze(case, EvidenceCatalog())
     assert difference(baseline).requirements[0].responsibility == "source_information"
@@ -276,7 +370,7 @@ def test_pending_endpoint_relation_is_saved_as_review_work_until_qualified(tmp_p
 
     write(tmp_path / "result", pending)
     saved = read(tmp_path / "result", verify_views=True)
-    (shown,) = registered_records(saved, target, "delta_e_eV")["records"]
+    (shown,) = registered_records(saved, target, "state_energy_difference_eV")["records"]
     assert shown["record_ref"] == review.target
     assert shown["energy_role"] == "declaration"
     assert not shown["energy_uses"]
@@ -296,11 +390,11 @@ def test_pending_endpoint_relation_is_saved_as_review_work_until_qualified(tmp_p
     assert result.candidates == baseline.candidates
     assert difference(result).value == 3.5
     assert not difference(result).requirements
-    assert result.evaluation.reaction_assessments[target]["energy"].verdict == "fail"
+    assert result.evaluation.reaction_assessments[target]["energy"].verdict == "unknown"
     assert result.evaluation.reaction_assessments[target]["reaction_evidence"].verdict == "unknown"
     for selector in (shown["record_ref"], shown["id"]):
         selected = DataSelection(
-            targets={target: {"delta_e_eV": QuantitySelection(record=selector)}}
+            targets={target: {"state_energy_difference_eV": QuantitySelection(record=selector)}}
         )
         chosen = analyze(replace(case, data_selection=selected), both)
         assert difference(chosen).value is None
@@ -361,7 +455,9 @@ def test_charge_step_work_keeps_the_actual_pair_through_review_and_selection(tmp
         data_selection=selection,
     )
     directory = tmp_path / cause
-    write(directory, analyze(case, EvidenceCatalog(records)))
+    analysis = analyze(case, EvidenceCatalog(records))
+    analysis.query(DataRequest(request.candidate.id, "state_energy_difference_eV"))
+    write(directory, analysis)
     saved = read(directory, verify_views=True)
     reaction = next(row for row in saved["reactions"] if row["id"] == request.candidate.id)
     needs_for_pair = [
@@ -369,7 +465,7 @@ def test_charge_step_work_keeps_the_actual_pair_through_review_and_selection(tmp
         for result in (
             reaction["assessments"]["energy"],
             reaction["assessments"]["thermochemistry"],
-            reaction["thermochemical_calculations"]["state_energy_difference_eV"],
+            saved_quantities(saved, reaction["id"])["state_energy_difference_eV"],
         )
         for requirement in result["requirements"]
         if requirement["target"] == atom.id and requirement["quantity"].startswith(quantity)
@@ -400,7 +496,7 @@ def test_charge_step_work_keeps_the_actual_pair_through_review_and_selection(tmp
 
 def test_saved_calculation_uses_exact_declaration_when_sources_reuse_ids(tmp_path, capsys):
     ground = candidate_state({"Ar": 1}, 0)
-    upper = candidate_state(ground.composition, 0, "resolved", label="upper")
+    upper = candidate_state(ground.composition, 0, "electronic", label="upper")
     shared_id = "shared-portable-id"
     records = [
         StateRecord(
@@ -454,7 +550,7 @@ def test_saved_calculation_uses_exact_declaration_when_sources_reuse_ids(tmp_pat
     assert read(tmp_path, verify_views=True) == saved
     target = request.candidate.id
     reaction = next(item for item in saved["reactions"] if item["id"] == target)
-    calculations = reaction["thermochemical_calculations"]
+    calculations = saved_quantities(saved, reaction["id"])
     difference = calculations["state_energy_difference_eV"]
     assert difference["value"] == 14
     assert {item["value"] for item in difference["alternatives"]} == {15}
@@ -477,7 +573,7 @@ def test_saved_calculation_uses_exact_declaration_when_sources_reuse_ids(tmp_pat
             if item.get("record_id") == shared_id
         ]
 
-    sources = listed("delta_e_eV")
+    sources = listed("state_energy_difference_eV")
     assert {
         (item["properties"]["ionization_energy_eV"]["value"], item["energy_uses"][0]["status"])
         for item in sources
@@ -497,31 +593,23 @@ def test_saved_calculation_uses_exact_declaration_when_sources_reuse_ids(tmp_pat
     reselected = analyze(
         replace(case, data_selection=explicit), EvidenceCatalog(tuple(reversed(records)))
     )
-    assert (
-        reselected.evaluation.thermochemical_calculations[target][
-            "state_energy_difference_eV"
-        ].value
-        == 15
-    )
+    assert quantity_payload(reselected.evaluation, target, "state_energy_difference_eV").value == 15
     mismatched = deepcopy(saved)
     reaction = next(item for item in mismatched["reactions"] if item["id"] == target)
-    inputs = reaction["thermochemical_calculations"]["state_energy_difference_eV"]["inputs"]
+    inputs = saved_quantities(mismatched, reaction["id"])["state_energy_difference_eV"]["inputs"]
     next(term for term in inputs if term.get("record_id") == shared_id)["record_ref"] = alternate[
         "record_ref"
     ]
     with pytest.raises(
         ValueError,
-        match=(
-            "absent scientific record, target or quantity|"
-            "quantity result contradicts its saved projection"
-        ),
+        match="absent scientific record|selected sources",
     ):
         validate(mismatched)
 
 
 def test_calculation_reference_does_not_borrow_a_different_phase():
     ground = candidate_state({"Ar": 1}, 0)
-    excited = candidate_state(ground.composition, 0, "resolved", label="upper")
+    excited = candidate_state(ground.composition, 0, "electronic", label="upper")
     ion = candidate_state(ground.composition, 1)
     solid = candidate_state(ground.composition, 0, phase="solid")
     reaction = _reaction("ionize", ["e", excited.id], ["e", "e", ion.id], process="ionization")
@@ -546,7 +634,7 @@ def test_calculation_reference_does_not_borrow_a_different_phase():
         ),
     )
     result = _evaluate(reaction, (excited, ion), records)
-    difference = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    difference = quantity_payload(result, reaction.id, "state_energy_difference_eV")
     assert difference.status == "unavailable"
     assert not result.referenced_state_records
 
@@ -642,7 +730,7 @@ def test_ionization_requirements_and_sensitivity_of_qualified_charge_step_values
         ((unreviewed,), "source_review"),
     ):
         result = _evaluate(reaction, (neutral, ion), records=data)
-        difference = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+        difference = quantity_payload(result, reaction.id, "state_energy_difference_eV")
         assert difference.value is None
         (requirement,) = difference.requirements
         assert (requirement.responsibility, requirement.target, requirement.quantity) == (
@@ -656,7 +744,7 @@ def test_ionization_requirements_and_sensitivity_of_qualified_charge_step_values
 
     for collision_energy, verdict in ((6, "fail"), (9, "unknown"), (12, "pass")):
         result = _evaluate(reaction, (neutral, ion), records=records, energy=collision_energy)
-        calculations = result.thermochemical_calculations[reaction.id]
+        calculations = calculation_payloads(result, reaction.id)
         difference = calculations["state_energy_difference_eV"]
         assert difference.value is None
         assert {alternative["value"] for alternative in difference.alternatives} == {8, 10}
@@ -686,7 +774,7 @@ def test_positive_charge_step_uses_only_the_uncancelled_adjacent_ionization_ener
         },
     )
     result = _evaluate(reaction, (first, second), records=(record,), energy=energy)
-    delta = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(result, reaction.id, "state_energy_difference_eV")
     assert delta.value == 27.62967
     (source,) = delta.inputs
     assert (source["target"], source["related_state"], source["coefficient"]) == (
@@ -706,7 +794,7 @@ def test_positive_charge_step_uses_only_the_uncancelled_adjacent_ionization_ener
     )
     unsupported = _evaluate(reaction, (first, second), records=(wrong,), energy=energy)
     assert unsupported.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
-    missing = unsupported.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    missing = quantity_payload(unsupported, reaction.id, "state_energy_difference_eV")
     (requirement,) = missing.requirements
     assert (requirement.responsibility, requirement.target, requirement.quantity) == (
         "identity",
@@ -759,7 +847,7 @@ def test_ion_charge_exchange_uses_signed_positive_stages_and_cancels_lower_refer
     } == {ar_plus.id, ne.id}
 
     result = _evaluate(reaction, states, records=records, energy=0)
-    delta = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(result, reaction.id, "state_energy_difference_eV")
     assert delta.value == -7
     assert {item["target"]: item["coefficient"] for item in delta.inputs} == {
         ar_plus.id: -1,
@@ -800,11 +888,11 @@ def test_charge_exchange_reuses_qualified_formation_endpoints_without_a_staged_i
         electron = _evaluate(ionization, states, records=recorded, energy=13)
         result = _evaluate(exchange, tuple(reversed(states)), records=(*recorded, ar_ie), energy=0)
         quantity = "state_energy_difference_eV"
-        electronic_delta = electron.thermochemical_calculations[ionization.id][quantity]
-        ionic_delta = result.thermochemical_calculations[exchange.id][quantity]
+        electronic_delta = quantity_payload(electron, ionization.id, quantity)
+        ionic_delta = quantity_payload(result, exchange.id, quantity)
         assert electronic_delta.value == 12
         assert ionic_delta.value == electronic_delta.value - 15.75
-        assert result.reaction_assessments[exchange.id]["energy"].verdict == "pass"
+        assert result.reaction_assessments[exchange.id]["energy"].verdict == "unknown"
         assert {term["record_ref"] for term in electronic_delta.inputs} <= {
             term["record_ref"] for term in ionic_delta.inputs
         }
@@ -823,7 +911,7 @@ def test_charge_exchange_reuses_qualified_formation_endpoints_without_a_staged_i
         for state, value in ((ar, 0), (ar_ion, 15.75))
     )
     duplicate_route = _evaluate(exchange, states, records=(*formation, *all_formations), energy=0)
-    assert duplicate_route.thermochemical_calculations[exchange.id][quantity].value == -3.75
+    assert quantity_payload(duplicate_route, exchange.id, quantity).value == -3.75
     assert "energy_comparison" not in duplicate_route.reaction_assessments[exchange.id]
 
     # A genuinely independent charge-step measurement remains a counterexample.
@@ -860,8 +948,8 @@ def test_charge_exchange_reuses_qualified_formation_endpoints_without_a_staged_i
             }
         ),
     )
-    assert selected.reaction_assessments[exchange.id]["energy"].verdict == "pass"
-    assert selected.thermochemical_calculations[exchange.id][quantity].value == -3.75
+    assert selected.reaction_assessments[exchange.id]["energy"].verdict == "unknown"
+    assert quantity_payload(selected, exchange.id, quantity).value == -3.75
 
     for change in (
         {"tier": "imported"},
@@ -878,15 +966,77 @@ def test_charge_exchange_reuses_qualified_formation_endpoints_without_a_staged_i
             exchange, states, records=(formation[0], incompatible, ar_ie), energy=0
         )
         assert (
-            unavailable.thermochemical_calculations[exchange.id]["state_energy_difference_eV"].value
-            is None
+            quantity_payload(unavailable, exchange.id, "state_energy_difference_eV").value is None
         )
         assert unavailable.reaction_assessments[exchange.id]["energy"].verdict == "unknown"
 
 
-@pytest.mark.parametrize("explicit_graph", [False, True], ids=["atom", "molecule"])
-def test_ground_ionization_order_applies_to_direct_and_derived_endpoint_differences(explicit_graph):
-    if explicit_graph:
+@pytest.mark.parametrize(
+    "representation",
+    [
+        "atom",
+        "molecule",
+        "assigned_ground",
+        "assigned_source_ground",
+        "assigned_R",
+        "source_other_term",
+        "source_other_charge",
+        "source_other_structure",
+        "source_other_isomer",
+        "source_incomplete",
+    ],
+)
+def test_ground_ionization_order_applies_to_direct_and_derived_endpoint_differences(representation):
+    assigned = representation not in {"atom", "molecule"}
+    declarations = ()
+    if assigned:
+        label = "X, v=0, J=0, e, +, hundb:Fi=1, hundb:N=0"
+        kind = "ground" if representation == "assigned_ground" else "rovibronic"
+        isomer = representation == "source_other_isomer"
+        composition = {"C": 2, "H": 6, "O": 1} if isomer else {"F": 2}
+        neutral, ion = (
+            candidate_state(
+                composition,
+                charge,
+                kind,
+                label=label,
+                scope="level",
+                structure=("smiles:CCO" if charge == 0 else "smiles:CC[OH+]") if isomer else None,
+            )
+            for charge in (0, 1)
+        )
+        if representation == "assigned_source_ground" or representation.startswith("source_"):
+            if representation in {"source_other_structure", "source_other_isomer"}:
+                pytest.importorskip("rdkit.Chem")
+            declared_label = (
+                label.replace("X,", "a,")
+                if representation == "source_other_term"
+                else "X, v=0, J=0"
+                if representation == "source_incomplete"
+                else label
+            )
+            declarations = tuple(
+                StateRecord(
+                    f"ground-role:{charge}",
+                    candidate_state(
+                        composition,
+                        charge + (2 if representation == "source_other_charge" else 0),
+                        "ground",
+                        label=declared_label,
+                        scope="level",
+                        structure=("smiles:COC" if charge == 0 else "smiles:C[O+]C")
+                        if isomer
+                        else (
+                            ("smiles:FF" if charge == 0 else "smiles:[F+]F")
+                            if representation == "source_other_structure"
+                            else None
+                        ),
+                    ),
+                    candidate_scope="reference_only",
+                )
+                for charge in (0, 1)
+            )
+    elif representation == "molecule":
         pytest.importorskip("rdkit.Chem")
         neutral = candidate_state({"N": 2}, 0, structure="smiles:N#N")
         ion = candidate_state(neutral.composition, 1, structure="smiles:[N+]#N")
@@ -921,15 +1071,40 @@ def test_ground_ionization_order_applies_to_direct_and_derived_endpoint_differen
         for state, value in ((neutral, 0), (ion, -1))
     )
     unsupported = _evaluate(
-        reaction, (neutral, ion), records=formation, relations=(invalid,), energy=1
+        reaction,
+        (neutral, ion),
+        records=(*formation, *declarations),
+        relations=(invalid,),
+        energy=2 if assigned else 1,
     )
-    delta = unsupported.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(unsupported, reaction.id, "state_energy_difference_eV")
+    ground_role = representation in {
+        "atom",
+        "molecule",
+        "assigned_ground",
+        "assigned_source_ground",
+    }
+    if not ground_role:
+        assert delta.value == -1
+        assert not delta.requirements
+        assert unsupported.reaction_assessments[reaction.id]["energy"].verdict != "fail"
+        return
     assert delta.value is None
     assert unsupported.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
     assert {
         item.target for item in delta.requirements if item.responsibility == "source_review"
     } == {invalid.id, neutral.id, ion.id}
-    assert unsupported.calculation_sources[invalid.id] == invalid
+    reference_request = DataRequest(reaction.id, "state_energy_difference_eV")
+    assert (
+        calculation_record_reference(invalid)
+        in unsupported.quantity_results[reference_request.key].record_refs
+    )
+    if assigned:
+        assert all(
+            record.candidate.id not in unsupported.reaction_context.candidates.states
+            for record in declarations
+        )
+        return
 
     independent = StateRecord(
         neutral.id,
@@ -947,10 +1122,12 @@ def test_ground_ionization_order_applies_to_direct_and_derived_endpoint_differen
     supported = _evaluate(
         reaction, (neutral, ion), records=(*formation, independent), relations=(invalid,), energy=1
     )
-    delta = supported.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(supported, reaction.id, "state_energy_difference_eV")
     assert delta.value == 15
     assert not delta.alternatives
-    assert supported.reaction_assessments[reaction.id]["energy"].verdict == "fail"
+    assert supported.reaction_assessments[reaction.id]["energy"].verdict == (
+        "unknown" if representation == "molecule" else "fail"
+    )
 
 
 @pytest.mark.parametrize("admissible_record", ["named", "anonymous", "unreviewed", "vertical"])
@@ -991,19 +1168,16 @@ def test_detachment_can_use_a_named_adiabatic_affinity_across_different_lewis_bo
         for r in result.candidates.reactions.values()
         if r.process == "detachment" and neutral.id in {term.species for term in r.products}
     )
-    delta = result.evaluation.thermochemical_calculations[found.id]["state_energy_difference_eV"]
+    delta = quantity_payload(result.evaluation, found.id, "state_energy_difference_eV")
     energy = result.evaluation.reaction_assessments[found.id]["energy"]
     actual_anion = next(term.species for term in found.reactants if term.species != "e")
     binding = result.evaluation.state_assessments[actual_anion]["electron_binding"]
     if admissible_record == "named":
-        assert energy.verdict == binding.verdict == "pass"
+        assert energy.verdict == "unknown"
+        assert binding.verdict == "pass"
         assert delta.value == pytest.approx(0.448)
-        assert (
-            result.evaluation.reaction_assessments[found.id]["energy_comparison"].verdict == "pass"
-        )
-        bounds = result.evaluation.thermochemical_calculations[found.id]
-        assert bounds["collision_energy_margin_declared_lower_eV"].value == pytest.approx(0.546)
-        assert bounds["collision_energy_margin_declared_upper_eV"].value == pytest.approx(0.558)
+        assert "energy_comparison" not in result.evaluation.reaction_assessments[found.id]
+        assert _total_difference(result.evaluation, found.id).value is None
         assert delta.inputs[0]["related_state"] == physical_state_id(anion.id)
         assert delta.inputs[0]["coefficient"] == 1
         saved = write(tmp_path, result)
@@ -1067,7 +1241,7 @@ def test_affinity_qualifier_only_blocks_its_ground_endpoint(named, same_endpoint
         if physical_state_id(term.species) == anion_key
         and any(physical_state_id(t.species) == neutral_key for t in item.products)
     )
-    delta = result.evaluation.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(result.evaluation, reaction.id, "state_energy_difference_eV")
     energy = result.evaluation.reaction_assessments[reaction.id]["energy"]
     binding = result.evaluation.state_assessments[anion_id]["electron_binding"]
     if same_endpoint:
@@ -1078,7 +1252,8 @@ def test_affinity_qualifier_only_blocks_its_ground_endpoint(named, same_endpoint
         assert binding.verdict == ("fail" if extra_endpoint else "unknown")
     else:
         assert delta.value == pytest.approx(0.448)
-        assert energy.verdict == binding.verdict == "pass"
+        assert energy.verdict == ("unknown" if named else "pass")
+        assert binding.verdict == "pass"
         assert physical_state_id(delta.inputs[0]["related_state"]) == anion_key
 
 
@@ -1166,22 +1341,25 @@ def test_charge_cycle_closes_on_the_named_reaction_endpoints(tmp_path):
             if branch["process"] == "mutual_neutralization"
             and {term["species"] for term in branch["products"]} == {ar.id, neutral.id}
         )
-        difference = row["thermochemical_calculations"]["state_energy_difference_eV"]
-        assert row["assessments"]["energy"]["verdict"] == "pass"
+        difference = saved_quantities(saved, row["id"])["state_energy_difference_eV"]
+        assert row["assessments"]["energy"]["verdict"] == "unknown"
         assert difference["value"] == pytest.approx(0.448 - 15.7596)
         assert {term["target"] for term in difference["inputs"]} == {neutral.id, ar.id}
         assert not difference.get("alternatives")
 
-    missing = document(
-        analyze(replace(case, supplies=(*feeds, other.id)), EvidenceCatalog((ar_source,)))
+    missing_analysis = analyze(
+        replace(case, supplies=(*feeds, other.id)), EvidenceCatalog((ar_source,))
     )
+    missing = document(missing_analysis)
     row = next(
         branch
         for branch in missing["reactions"]
         if branch["process"] == "mutual_neutralization"
         and {term["species"] for term in branch["products"]} == {ar.id, neutral.id}
     )
-    tasks = row["assessments"]["energy"]["requirements"]
+    tasks = missing_analysis.query(DataRequest(row["id"], "state_energy_difference_eV")).document()[
+        "requirements"
+    ]
     assert [
         (task["target"], task["related_state"])
         for task in tasks
@@ -1235,8 +1413,15 @@ def test_dissociative_attachment_uses_specific_d0_and_fragment_ea_without_absolu
         },
     )
     reaction = _reaction("DEA", ["e", f2.id], [fm.id, f.id], process="dissociative_attachment")
-    result = _evaluate(reaction, (f2, f, fm), (atom, parent), (d0,), energy=0)
-    calculations = result.thermochemical_calculations[reaction.id]
+    result = _evaluate(
+        reaction,
+        (f2, f, fm),
+        (atom, parent),
+        (d0,),
+        energy=0,
+        layers=("state", "thermochemistry", "energy", "reaction_evidence"),
+    )
+    calculations = calculation_payloads(result, reaction.id)
     delta = calculations["state_energy_difference_eV"]
     assert delta.value == -1
     assert {item["quantity"] for item in delta.inputs} == {"delta_e_eV", "electron_affinity_eV"}
@@ -1245,7 +1430,7 @@ def test_dissociative_attachment_uses_specific_d0_and_fragment_ea_without_absolu
         for item in delta.inputs
         if item["quantity"] == "electron_affinity_eV"
     )
-    assert result.reaction_assessments[reaction.id]["energy"].verdict == "pass"
+    assert result.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
     assert result.reaction_assessments[reaction.id]["reaction_evidence"].verdict == "unknown"
     assert "D0" in result.calculation_sources
 
@@ -1286,14 +1471,14 @@ def test_charged_fragment_transfer_can_use_association_written_endpoint_relation
         "transfer", [donor.id, acceptor.id], [base.id, adduct.id], "ion", "net_group_transfer"
     )
     result = _evaluate(transfer, (donor, base, acceptor, adduct), relations=records, energy=0)
-    delta = result.thermochemical_calculations[transfer.id]["state_energy_difference_eV"]
+    delta = quantity_payload(result, transfer.id, "state_energy_difference_eV")
     assert delta.value == -2
     assert delta.operation == "two_dissociation_transfer_cycle"
     assert {term["record_id"]: term["coefficient"] for term in delta.inputs} == {
         "donor_association": -1,
         "acceptor_association": 1,
     }
-    assert result.reaction_assessments[transfer.id]["energy"].verdict == "pass"
+    assert result.reaction_assessments[transfer.id]["energy"].verdict == "unknown"
 
     finite_temperature = replace(
         records[0],
@@ -1307,8 +1492,125 @@ def test_charged_fragment_transfer_can_use_association_written_endpoint_relation
     result = _evaluate(
         transfer, (donor, base, acceptor, adduct), relations=(finite_temperature, records[1])
     )
-    assert (
-        result.thermochemical_calculations[transfer.id]["state_energy_difference_eV"].value is None
+    assert quantity_payload(result, transfer.id, "state_energy_difference_eV").value is None
+
+
+@pytest.mark.parametrize(
+    ("parent_name", "parent_smiles", "fragment_name", "fragment_smiles", "atom", "count"),
+    [
+        ("NH2", "[NH2]", "NH", "[NH]", "N", 2),
+        ("NH3", "N", "NH2", "[NH2]", "N", 3),
+        ("CH4", "C", "CH3", "[CH3]", "C", 4),
+    ],
+)
+@pytest.mark.parametrize("reverse_sources", [False, True])
+def test_two_dissociation_cycle_accepts_finite_multifragment_relations(
+    parent_name, parent_smiles, fragment_name, fragment_smiles, atom, count, reverse_sources
+):
+    pytest.importorskip("rdkit.Chem")
+    parent = bind_structure(parse_state_id(parent_name), parent_smiles)
+    fragment = bind_structure(parse_state_id(fragment_name), fragment_smiles)
+    records = []
+    for state, hydrogens in ((parent, count), (fragment, count - 1)):
+        left, right = state.id, f"{atom} + {hydrogens} H"
+        if reverse_sources:
+            left, right = right, left
+        request = RequestedReaction(
+            f"{left} -> {right}", "net_association" if reverse_sources else "dissociation"
+        )
+        records.append(
+            ReactionRecord(
+                state.id,
+                request.candidate.equation_key,
+                request.candidate.family,
+                request.process,
+                request.states,
+                channel_scope="energy_relation",
+                energy_properties={
+                    "delta_e_eV": _prop(
+                        -hydrogens if reverse_sources else hydrogens,
+                        definition="products_minus_reactants",
+                        formation_reference=FormationReference(0),
+                        review_scope=("delta_e_eV",),
+                    )
+                },
+            )
+        )
+    requested = RequestedReaction(f"e + {parent.id} -> e + {fragment.id} + H", "dissociation")
+    result = analyze(
+        Case(
+            "finite two-cut endpoint cycle",
+            ("He",),
+            supplies=("e", parent.id),
+            reactions=(requested,),
+            limits=Limits(max_depth=1, max_atoms=count + 1),
+            screening=Screening(families=("electron",), processes=("dissociation",), layers=()),
+        ),
+        EvidenceCatalog(reaction_records=tuple(records)),
+    )
+    difference = result.query(
+        DataRequest(requested.candidate.id, "state_energy_difference_eV")
+    ).document()
+    assert difference["status"] == "available"
+    assert difference["value"] == pytest.approx(1.0)
+    assert difference["operation"] == "two_dissociation_transfer_cycle"
+    sign = -1 if reverse_sources else 1
+    assert {item["record_id"]: item["coefficient"] for item in difference["inputs"]} == {
+        parent.id: sign,
+        fragment.id: -sign,
+    }
+
+
+@pytest.mark.parametrize("mismatch", ["finite_temperature", "uncancelled_fragment"])
+def test_multifragment_cycle_requires_qualified_zero_k_and_exact_cancellation(mismatch):
+    pytest.importorskip("rdkit.Chem")
+    parent = bind_structure(parse_state_id("NH3"), "N")
+    fragment = bind_structure(parse_state_id("NH2"), "[NH2]")
+    records = []
+    for state, hydrogens in ((parent, 3), (fragment, 2)):
+        products = f"N + {hydrogens} H"
+        if state == fragment and mismatch == "uncancelled_fragment":
+            products = "N + H2"
+        request = RequestedReaction(f"{state.id} -> {products}", "dissociation")
+        records.append(
+            ReactionRecord(
+                state.id,
+                request.candidate.equation_key,
+                request.candidate.family,
+                request.process,
+                request.states,
+                channel_scope="energy_relation",
+                energy_properties={
+                    "delta_e_eV": _prop(
+                        hydrogens,
+                        definition="products_minus_reactants",
+                        formation_reference=FormationReference(
+                            298.15 if state == parent and mismatch == "finite_temperature" else 0
+                        ),
+                        review_scope=("delta_e_eV",),
+                    )
+                },
+            )
+        )
+    requested = RequestedReaction(f"e + {parent.id} -> e + {fragment.id} + H", "dissociation")
+    result = analyze(
+        Case(
+            "incomplete endpoint cycle",
+            ("He",),
+            supplies=("e", parent.id),
+            reactions=(requested,),
+            limits=Limits(max_depth=1, max_atoms=4),
+            screening=Screening(families=("electron",), processes=("dissociation",), layers=()),
+        ),
+        EvidenceCatalog(reaction_records=tuple(records)),
+    )
+    difference = result.query(
+        DataRequest(requested.candidate.id, "state_energy_difference_eV")
+    ).document()
+    assert difference["status"] == "unavailable"
+    assert difference["value"] is None
+    assert any(
+        item["responsibility"] == "source_information" for item in difference["requirements"]
     )
 
 
@@ -1361,10 +1663,12 @@ def test_zero_k_endpoint_difference_keeps_one_common_formation_reference(
             "limits": {"max_atoms": 2, "max_depth": 1},
         }
     )
-    write(tmp_path, analyze(case, EvidenceCatalog(state_records=records)))
+    analysis = analyze(case, EvidenceCatalog(state_records=records))
+    analysis.query(DataRequest(request.candidate.id, "state_energy_difference_eV"))
+    write(tmp_path, analysis)
     saved = read(tmp_path, verify_views=True)
     row = next(row for row in saved["reactions"] if row["id"] == request.candidate.id)
-    delta = row["thermochemical_calculations"]["state_energy_difference_eV"]
+    delta = saved_quantities(saved, row["id"])["state_energy_difference_eV"]
     if parent_pressure != fragment_pressure:
         assert row["assessments"]["energy"]["verdict"] == "unknown"
         assert delta["value"] is None
@@ -1372,7 +1676,7 @@ def test_zero_k_endpoint_difference_keeps_one_common_formation_reference(
             "enthalpy_formation_eV.formation_reference"
         }
         return
-    assert row["assessments"]["energy"]["verdict"] == "pass"
+    assert row["assessments"]["energy"]["verdict"] == "unknown"
     assert delta["value"] == 4
     assert delta["conditions"] == {"reference_temperature_K": 0}
     assert {item["record_id"]: item["coefficient"] for item in delta["inputs"]} == {
@@ -1387,7 +1691,9 @@ def test_zero_k_endpoint_difference_keeps_one_common_formation_reference(
 
 
 def test_collective_formation_value_does_not_identify_one_collision_state():
-    collective = candidate_state({"F": 2}, 0, "composition", resolution="lumped")
+    collective = candidate_state(
+        {"F": 2}, 0, "unspecified", scope="hypothesis", identity_scope="composition"
+    )
     atom = candidate_state({"F": 1}, 0)
     reference = FormationReference(0, "standard_elements", 100000)
     records = tuple(
@@ -1404,12 +1710,80 @@ def test_collective_formation_value_does_not_identify_one_collision_state():
     )
     reaction = _reaction("collective", ["e", collective.id], ["e", atom.id, atom.id])
     result = _evaluate(reaction, (collective, atom), records, energy=20, quantities=("delta_h_eV",))
-    calculated = result.thermochemical_calculations[reaction.id]
-    assert calculated["delta_h_eV"].value == 4
+    calculated = calculation_payloads(result, reaction.id)
+    assert calculated["delta_h_eV"].value is None
+    assert any(need.responsibility == "identity" for need in calculated["delta_h_eV"].requirements)
+    raw = result.state_evidence[collective.id].records[0].properties["enthalpy_formation_eV"]
+    assert raw.value == 0
+    context = result.reaction_context
+    assert context is not None
+    independent = resolve_quantity(
+        DataRequest(
+            atom.id,
+            "enthalpy_formation_eV",
+            reference={
+                "temperature_K": 0,
+                "basis": "standard_elements",
+                "standard_pressure_Pa": 100000,
+            },
+        ),
+        candidates=context.candidates,
+        evaluation=result,
+        catalog=context.catalog,
+        conditions=Conditions(),
+    )
+    assert independent.status == "available"
+    assert independent.document()["value"] == 2
     assert calculated["state_energy_difference_eV"].value is None
     assert {
         need.responsibility for need in calculated["state_energy_difference_eV"].requirements
     } >= {"identity"}
+
+
+def test_explicit_group_quantity_keeps_its_definition_and_reference_without_member_energies():
+    ground = candidate_state({"O": 1}, 0)
+    group = replace(
+        candidate_state({"O": 1}, 0, "electronic", label="3P", scope="group"),
+        members=(ground.id,),
+    )
+    reference = FormationReference(300, "standard_elements", 100000)
+    record = StateRecord(
+        "declared thermal group quantity",
+        group,
+        members=(ground.id,),
+        properties={
+            "enthalpy_formation_eV": _prop(
+                4,
+                definition="source_defined_group_thermal_value",
+                formation_reference=reference,
+                review_scope=("enthalpy_formation_eV",),
+            )
+        },
+    )
+    candidates = CandidateSet(states={state.id: state for state in (ground, group)})
+    catalog = EvidenceCatalog(state_records=(record,))
+    evaluation = evaluate(candidates, catalog, Conditions(), layers=())
+    outcome = resolve_quantity(
+        DataRequest(
+            group.id,
+            "enthalpy_formation_eV",
+            definition="source_defined_group_thermal_value",
+            reference={
+                "temperature_K": 300,
+                "basis": "standard_elements",
+                "standard_pressure_Pa": 100000,
+            },
+        ),
+        candidates=candidates,
+        evaluation=evaluation,
+        catalog=catalog,
+        conditions=Conditions(),
+    ).document()
+    assert outcome["status"] == "available"
+    assert outcome["value"] == 4
+    assert outcome["request"]["definition"] == "source_defined_group_thermal_value"
+    assert outcome["request"]["reference"]["temperature_K"] == 300
+    assert catalog.complete_group(group) is None
 
 
 def test_complete_formation_conflict_cannot_erase_a_direct_reaction_counterexample():
@@ -1446,79 +1820,224 @@ def test_complete_formation_conflict_cannot_erase_a_direct_reaction_counterexamp
     parent, other_parent = formation(f2, "parent", 0), formation(f2, "other-parent", 1)
     low, high = formation(f, "low", 2), formation(f, "high", 3)
     cases = (
-        ((low, high), "pass", set()),  # A missing parallel route cannot block a good value.
-        ((parent, high), "unknown", {4, 6}),
-        ((parent, high, low), "unknown", {4, 6}),
-        ((parent, other_parent, high, low), "unknown", {4}),  # No pairing for the sums.
+        ((low, high), set()),  # An incomplete parallel route cannot block the direct value.
+        ((parent, high), {4, 6}),
+        ((parent, high, low), {4, 6}),
+        ((parent, other_parent, high, low), {4}),  # No pairing for the sums.
     )
-    for records, verdict, alternatives in cases:
+    for records, alternatives in cases:
         result = _evaluate(reaction, (f2, f), records, (direct,), energy=5)
         claim = result.reaction_assessments[reaction.id]["energy"]
-        calculation = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
-        assert claim.verdict == verdict
+        calculation = quantity_payload(result, reaction.id, "state_energy_difference_eV")
+        assert claim.verdict == "unknown"
         assert {alternative["value"] for alternative in calculation.alternatives} == alternatives
         if len(records) == 4:
-            assert {(need.responsibility, need.target) for need in claim.requirements} == {
+            assert {(need.responsibility, need.target) for need in calculation.requirements} == {
                 ("source_selection", f.id),
                 ("source_selection", f2.id),
             }
-            assert result.reaction_assessments[reaction.id]["energy_comparison"].verdict == "pass"
-            margin = result.thermochemical_calculations[reaction.id]["collision_energy_margin_eV"]
-            assert [offer["value"] for offer in margin.alternatives] == [1]
+        assert "energy_comparison" not in result.reaction_assessments[reaction.id]
+        assert quantity_payload(result, reaction.id, "collision_energy_margin_eV").value is None
 
 
-def test_complete_linked_formation_estimates_exclude_hybrid_calculation_stages():
-    f2, f = candidate_state({"F": 2}, 0), candidate_state({"F": 1}, 0)
-    reaction = _reaction("split", ["e", f2.id], ["e", f.id, f.id])
+def test_complete_linked_formation_estimates_exclude_hybrid_calculation_stages(
+    tmp_path, monkeypatch
+):
+    if importlib.util.find_spec("rdkit") is None:
+        pytest.skip("optional RDKit is not installed")
+    parent_state, fragment_state = (
+        candidate_state({"H": 2, "O": 2}, 0, structure="smiles:OO"),
+        candidate_state({"H": 1, "O": 1}, 0),
+    )
+    reaction = _reaction(
+        "split", ["e", parent_state.id], ["e", fragment_state.id, fragment_state.id]
+    )
     quantity = "enthalpy_formation_eV"
     reference = FormationReference(0, "standard_elements", 100000)
 
+    class Backend:
+        engine = SimpleNamespace(__version__="stage-correlation-fixture")
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def options(self, geometry):
+            return {}
+
+        def minimum(self, geometry, log):
+            log.write_text("synthetic stationary result", encoding="utf-8")
+            size = len(geometry.atoms)
+            modes = (100.0,) * 6 if size == 4 else (1000.0,) if size == 2 else ()
+            atom_energy = sum(-0.5 if atom == "H" else -75 for atom in geometry.atoms)
+            formation = 2.0 if size == 2 else 0.0
+            energy = atom_energy + (formation - sum(modes) * energy_eV(0.5, "cm-1")) / energy_eV(
+                1, "Hartree"
+            )
+            spin = (geometry.multiplicity - 1) / 2
+            return StationaryPoint(
+                energy,
+                modes,
+                geometry.coordinates,
+                tuple(1.0 if atom == "H" else 16.0 for atom in geometry.atoms),
+                spin * (spin + 1),
+            )
+
+        def refine(self, geometry, minimum, log):
+            log.write_text("synthetic fixed-geometry result", encoding="utf-8")
+            correction = 1.0 / energy_eV(1, "Hartree") if len(geometry.atoms) > 1 else 0.0
+            return replace(minimum, energy_hartree=minimum.energy_hartree + correction)
+
+    monkeypatch.setattr(endpoints, "Psi4", Backend)
+    atomic_refs = [
+        {
+            "state": element,
+            "value": 0,
+            "unit": "eV",
+            "tier": "reviewed",
+            "review_scope": [quantity],
+            "formation_reference": {
+                "temperature_K": 0,
+                "basis": "standard_elements",
+                "standard_pressure_Pa": 100000,
+            },
+            "provenance": {"provider": "test_reference", "citation": "synthetic 0 K reference"},
+        }
+        for element in ("H", "O")
+    ]
+    job = tmp_path / "job.yaml"
+    job.write_text(
+        yaml.safe_dump(
+            {
+                "model": {"method": "hf", "basis": "baseline"},
+                "electronic_model": {"method": "hf", "basis": "refined"},
+                "states": {
+                    "H": {
+                        "atoms": ["H"],
+                        "geometry": [[0, 0, 0]],
+                        "multiplicity": 2,
+                        "units": "bohr",
+                        "electronic_state": "ground",
+                    },
+                    "O": {
+                        "atoms": ["O"],
+                        "geometry": [[0, 0, 0]],
+                        "multiplicity": 3,
+                        "units": "bohr",
+                        "electronic_state": "ground",
+                    },
+                    fragment_state.id: {
+                        "atoms": ["O", "H"],
+                        "geometry": [[0, 0, 0], [0, 0, 2]],
+                        "multiplicity": 2,
+                        "units": "bohr",
+                        "electronic_state": "ground",
+                    },
+                    parent_state.id: {
+                        "atoms": ["H", "O", "O", "H"],
+                        "geometry": [[-1, 1, 0], [0, 0, 0], [2.6, 0, 0], [3.6, 0, 1]],
+                        "multiplicity": 1,
+                        "units": "bohr",
+                        "electronic_state": "ground",
+                    },
+                },
+                "quantities": [
+                    {"quantity": quantity, "state": state.id, "atomic_references": atomic_refs}
+                    for state in (parent_state, fragment_state)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert endpoints.run_job(job, tmp_path / "computed") == 0
+    # Both stages retain complete producer originals. The fake backend chooses
+    # 0/2 and 1/3 eV formations to isolate stage correlation, not chemical accuracy.
+    catalog = EvidenceCatalog.load_paths((tmp_path / "computed" / "snapshot.yaml",))
+    linked = {
+        (record.candidate.id, record.source_declaration["calculation_stage"]): replace(
+            record,
+            properties={
+                quantity: replace(
+                    record.properties[quantity], tier="reviewed", review_scope=(quantity,)
+                )
+            },
+        )
+        for record in catalog.state_records
+    }
+
     def formation(state, stage, value):
+        if stage != "unlinked":
+            record = linked[state.id, stage]
+            assert record.properties[quantity].value == pytest.approx(value)
+            return record
         return StateRecord(
             state.id,
             state,
             record_id=f"{state.id}:{stage}",
             properties={
-                quantity: _prop(value, formation_reference=reference, review_scope=(quantity,))
+                quantity: _prop(
+                    value,
+                    formation_reference=reference,
+                    review_scope=(quantity,),
+                    method="evaluated",
+                )
             },
-            endpoint_series=(quantity, "a" * 64, stage) if stage != "unlinked" else None,
         )
 
-    parent, atom = formation(f2, "baseline", 0), formation(f, "baseline", 2)
-    refined_parent, refined_atom = formation(f2, "refined", 1), formation(f, "refined", 3)
-    four = (parent, atom, refined_parent, refined_atom)
-    for records, energy, expected, comparison in (
-        (four, 4.5, "unknown", "unknown"),
-        (tuple(reversed(four)), 5.5, "pass", "pass"),
-        ((*four, formation(f, "unlinked", 4)), 5.5, "unknown", "pass"),
+    parent, fragment = (
+        formation(parent_state, "baseline", 0),
+        formation(fragment_state, "baseline", 2),
+    )
+    refined_parent, refined_fragment = (
+        formation(parent_state, "refined", 1),
+        formation(fragment_state, "refined", 3),
+    )
+    four = (parent, fragment, refined_parent, refined_fragment)
+    for records, energy in (
+        (four, 4.5),
+        (tuple(reversed(four)), 5.5),
+        ((*four, formation(fragment_state, "unlinked", 4)), 5.5),
     ):
-        result = _evaluate(reaction, (f2, f), records=records, energy=energy)
+        result = _evaluate(reaction, (parent_state, fragment_state), records=records, energy=energy)
         assessed = result.reaction_assessments[reaction.id]
-        assert assessed["energy"].verdict == expected
-        assert assessed["energy_comparison"].verdict == comparison
-        difference = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
-        assert {offer["value"] for offer in difference.alternatives} == {4, 5}
+        assert assessed["energy"].verdict == "unknown"
+        assert "energy_comparison" not in assessed
+        difference = quantity_payload(result, reaction.id, "state_energy_difference_eV")
+        assert sorted(offer["value"] for offer in difference.alternatives) == pytest.approx([4, 5])
         for offer in difference.alternatives:
             assert len({term["calculation_stage"] for term in offer["inputs"]}) == 1
 
-    mixed = _evaluate(reaction, (f2, f), records=(parent, refined_atom), energy=7)
+    mixed = _evaluate(
+        reaction, (parent_state, fragment_state), records=(parent, refined_fragment), energy=7
+    )
     assessed = mixed.reaction_assessments[reaction.id]
     assert assessed["energy"].verdict == "unknown"
-    assert {need.responsibility for need in assessed["energy"].requirements} == {"source_selection"}
+    assert {
+        need.responsibility
+        for need in quantity_payload(mixed, reaction.id, "state_energy_difference_eV").requirements
+    } == {"source_selection"}
     assert "energy_comparison" not in assessed
 
     selected = evaluate(
-        CandidateSet({s.id: s for s in (f2, f, electron_state())}, {reaction.id: reaction}),
+        CandidateSet(
+            {s.id: s for s in (parent_state, fragment_state, electron_state())},
+            {reaction.id: reaction},
+        ),
         EvidenceCatalog(four),
         Conditions(collision_energy_eV=4.5, collision_energy_frame="com"),
-        DataSelection(targets={f2.id: {quantity: QuantitySelection(record=parent.record_id)}}),
+        DataSelection(
+            targets={
+                parent_state.id: {
+                    quantity: QuantitySelection(record=calculation_record_reference(parent))
+                }
+            }
+        ),
     )
     assessed = selected.reaction_assessments[reaction.id]
-    assert assessed["energy"].verdict == "pass"
+    assert assessed["energy"].verdict == "unknown"
     assert "energy_comparison" not in assessed
-    difference = selected.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
-    assert difference.value == 4
-    assert {offer["value"] for offer in difference.alternatives} == {5}
+    difference = quantity_payload(selected, reaction.id, "state_energy_difference_eV")
+    assert difference.value == pytest.approx(4)
+    assert [offer["value"] for offer in difference.alternatives] == pytest.approx([5])
 
 
 def test_equal_independent_value_can_complete_a_case_regardless_of_offer_order():
@@ -1580,7 +2099,7 @@ def test_direct_uncertainty_margin_leaves_nominal_verdict_unchanged(
         energy_properties={
             "delta_e_eV": _prop(
                 4,
-                definition="products_minus_reactants",
+                definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
                 uncertainty=Uncertainty(absolute=1),
                 review_scope=("delta_e_eV",),
             )
@@ -1593,7 +2112,7 @@ def test_direct_uncertainty_margin_leaves_nominal_verdict_unchanged(
     assert [item.responsibility for item in comparison.requirements] == (
         ["source_review"] if comparison.verdict == "unknown" else []
     )
-    calculations = result.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(result, reaction.id)
     lower = calculations["collision_energy_margin_declared_lower_eV"]
     upper = calculations["collision_energy_margin_declared_upper_eV"]
     assert lower.value == pytest.approx(incoming - 5)
@@ -1617,7 +2136,7 @@ def test_disjoint_declared_intervals_retain_each_source(tmp_path):
             energy_properties={
                 "delta_e_eV": _prop(
                     value,
-                    definition="products_minus_reactants",
+                    definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
                     uncertainty=Uncertainty(absolute=0.5),
                     review_scope=("delta_e_eV",),
                 )
@@ -1640,11 +2159,19 @@ def test_disjoint_declared_intervals_retain_each_source(tmp_path):
     assert "applicable declared intervals give different energy outcomes" in claim["message"]
     assert claim["requirements"] == row["assessments"]["energy"]["requirements"]
     tasks = needs.build(saved, detail=True, reactions=[row])["work_details"]
-    (selection,) = [task for task in tasks if task["responsibility"] == "source_selection"]
+    selection = next(
+        task
+        for task in tasks
+        if task["responsibility"] == "source_selection"
+        and {item["judgment"] for item in task["affected"]} >= {"energy", "energy_comparison"}
+    )
     assert {item["judgment"] for item in selection["affected"]} >= {"energy", "energy_comparison"}
     from reactgen.reaction_tables import saved_declared_collision_intervals
 
-    assert saved_declared_collision_intervals(row) == ((-2.0, -1.0), (1.0, 2.0))
+    assert saved_declared_collision_intervals(saved_quantities(saved, row["id"])) == (
+        (-2.0, -1.0),
+        (1.0, 2.0),
+    )
 
 
 def test_comparison_review_is_separate_from_missing_endpoint_data(tmp_path):
@@ -1661,7 +2188,7 @@ def test_comparison_review_is_separate_from_missing_endpoint_data(tmp_path):
         energy_properties={
             "delta_e_eV": _prop(
                 4,
-                definition="products_minus_reactants",
+                definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
                 uncertainty=Uncertainty(absolute=1),
                 review_scope=("delta_e_eV",),
             )
@@ -1706,10 +2233,14 @@ def test_lab_self_collision_cancels_equal_mass_and_com_pair_scope_precedes_missi
             target_state=ar.id,
         ),
         DataSelection(
-            quantities={"delta_e_eV": QuantitySelection(mode="only", providers=("selected",))}
+            quantities={
+                "state_energy_difference_eV": QuantitySelection(
+                    mode="only", providers=("selected",)
+                )
+            }
         ),
     )
-    calculations = result.thermochemical_calculations[elastic.id]
+    calculations = calculation_payloads(result, elastic.id)
     assert calculations["state_energy_difference_eV"].value == 0
     margin = calculations["collision_energy_margin_eV"]
     assert margin.value == 5
@@ -1734,7 +2265,7 @@ def test_lab_self_collision_cancels_equal_mass_and_com_pair_scope_precedes_missi
 
 def test_single_level_gap_uses_the_selected_equivalent_event_difference():
     ground = candidate_state({"Ar": 1}, 0)
-    excited = candidate_state(ground.composition, 0, "resolved", label="upper")
+    excited = candidate_state(ground.composition, 0, "electronic", label="upper")
     reaction = _reaction("excite", ["e", ground.id], ["e", excited.id], process="excitation")
     records = tuple(
         ReactionRecord(
@@ -1759,15 +2290,24 @@ def test_single_level_gap_uses_the_selected_equivalent_event_difference():
         ),
         EvidenceCatalog(reaction_records=records),
         Conditions(),
-        DataSelection(quantities={"delta_e_eV": QuantitySelection(record="selected")}),
+        DataSelection(
+            quantities={"state_energy_difference_eV": QuantitySelection(record="selected")}
+        ),
     )
-    calculations = result.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(result, reaction.id)
     event = calculations["state_energy_difference_eV"]
     gap = calculations["level_gap_1_eV"]
     assert gap.value == event.value == 2
     assert gap.inputs == (
         {"operation": "level_state_pair", "initial": ground.id, "final": excited.id},
-        {"calculation": "state_energy_difference_eV", "coefficient": 1.0},
+        {
+            "request_key": DataRequest(
+                reaction.id,
+                "state_energy_difference_eV",
+                definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+            ).key,
+            "coefficient": 1.0,
+        },
     )
     assert event.inputs[0]["record_id"] == "selected"
     assert any(item["value"] == 3 for item in event.alternatives)
@@ -1775,7 +2315,7 @@ def test_single_level_gap_uses_the_selected_equivalent_event_difference():
 
 def test_an_inverted_ground_level_order_cannot_support_excitation():
     ground = candidate_state({"Ar": 1}, 0)
-    upper = candidate_state(ground.composition, 0, "resolved", label="upper")
+    upper = candidate_state(ground.composition, 0, "electronic", label="upper")
     excitation = _reaction("excitation", ["e", ground.id], ["e", upper.id], process="excitation")
     declaration = ReactionRecord(
         "negative-gap",
@@ -1791,12 +2331,9 @@ def test_an_inverted_ground_level_order_cannot_support_excitation():
         },
     )
     result = _evaluate(excitation, (ground, upper), relations=(declaration,), energy=0)
-    assert (
-        result.thermochemical_calculations[excitation.id]["state_energy_difference_eV"].value
-        is None
-    )
+    assert quantity_payload(result, excitation.id, "state_energy_difference_eV").value is None
     assert result.reaction_assessments[excitation.id]["energy"].verdict == "unknown"
-    difference = result.thermochemical_calculations[excitation.id]["state_energy_difference_eV"]
+    difference = quantity_payload(result, excitation.id, "state_energy_difference_eV")
     assert any(
         item.target == declaration.id and item.responsibility == "source_review"
         for item in difference.requirements
@@ -1805,7 +2342,7 @@ def test_an_inverted_ground_level_order_cannot_support_excitation():
 
 
 def test_penning_interval_and_endpoint_use_the_same_scoped_relative_energy():
-    donor = candidate_state({"Ar": 1}, 0, "resolved", label="upper")
+    donor = candidate_state({"Ar": 1}, 0, "electronic", label="upper")
     relaxed = candidate_state(donor.composition, 0)
     target = candidate_state({"Ne": 1}, 0)
     ion = candidate_state(target.composition, 1)
@@ -1852,7 +2389,7 @@ def test_penning_interval_and_endpoint_use_the_same_scoped_relative_energy():
     explicit = evaluate(candidates, catalog, laboratory)
     verdicts = explicit.reaction_assessments[reaction.id]
     assert verdicts["thermochemistry"].verdict == verdicts["energy"].verdict == "fail"
-    margin = explicit.thermochemical_calculations[reaction.id]["collision_energy_margin_eV"]
+    margin = quantity_payload(explicit, reaction.id, "collision_energy_margin_eV")
     assert margin.value == pytest.approx(10 / 3 - 6)
     unframed = evaluate(candidates, catalog, replace(laboratory, collision_energy_frame=None))
     assert unframed.reaction_assessments[reaction.id]["thermochemistry"].verdict == "unknown"
@@ -1919,7 +2456,9 @@ def test_penning_budget_scope_is_independent_of_available_data(
             ),
         )
     )
-    write(tmp_path, analyze(case, catalog))
+    analysis = analyze(case, catalog)
+    analysis.query(DataRequest(requested.candidate.id, "state_energy_difference_eV"))
+    write(tmp_path, analysis)
     saved = read(tmp_path, verify_views=True)
     row = next(row for row in saved["reactions"] if row["id"] == requested.candidate.id)
     for key in ("energy", "thermochemistry"):
@@ -1928,7 +2467,7 @@ def test_penning_budget_scope_is_independent_of_available_data(
     assert {item["quantity"] for item in thermo["requirements"]} == (
         {"ionization_energy_eV"} if expected == "unknown" else set()
     )
-    assert row["thermochemical_calculations"]["state_energy_difference_eV"]["value"] == (
+    assert saved_quantities(saved, row["id"])["state_energy_difference_eV"]["value"] == (
         6 if qualified else None
     )
 
@@ -1948,12 +2487,12 @@ def test_single_collision_requires_whole_particles(equation, process):
     judgments = result.reaction_assessments[reaction.id]
     assert judgments["conservation"].verdict == "pass"
     assert judgments["consistency"].verdict == "fail"
-    assert "level_gap_1_eV" not in result.thermochemical_calculations[reaction.id]
+    assert "level_gap_1_eV" not in calculation_payloads(result, reaction.id)
 
 
 def test_exact_reverse_relation_can_be_selected_and_traced_after_save(tmp_path):
     ground = candidate_state({"Ar": 1}, 0)
-    upper = candidate_state(ground.composition, 0, "resolved", label="upper")
+    upper = candidate_state(ground.composition, 0, "electronic", label="upper")
     declarations = []
     for name, initial, final, value in (
         ("forward-source", ground, upper, 6),
@@ -1978,7 +2517,10 @@ def test_exact_reverse_relation_can_be_selected_and_traced_after_save(tmp_path):
                 },
             )
         )
-    catalog = EvidenceCatalog(reaction_records=tuple(declarations))
+    catalog = EvidenceCatalog(
+        state_records=(StateRecord(upper.id, upper, candidate_scope="nominate"),),
+        reaction_records=tuple(declarations),
+    )
     case = Case(
         "reverse-written state gap",
         ("Ar",),
@@ -1995,30 +2537,38 @@ def test_exact_reverse_relation_can_be_selected_and_traced_after_save(tmp_path):
     target = excitation["id"]
     assert excitation["assessments"]["energy"]["verdict"] == "unknown"
     reverse = "reverse-source"
-    for policy in (QuantitySelection(record=reverse), QuantitySelection(providers=(reverse,))):
+    for index, policy in enumerate(
+        (QuantitySelection(record=reverse), QuantitySelection(providers=(reverse,)))
+    ):
         picked = replace(
-            case, data_selection=DataSelection(targets={target: {"delta_e_eV": policy}})
+            case,
+            data_selection=DataSelection(targets={target: {"state_energy_difference_eV": policy}}),
         )
-        write(tmp_path, analyze(picked, catalog))
-        saved = read(tmp_path, verify_views=True)
+        write(tmp_path / str(index), analyze(picked, catalog))
+        saved = read(tmp_path / str(index), verify_views=True)
         row = next(row for row in saved["reactions"] if row["id"] == target)
-        gap = row["thermochemical_calculations"]["state_energy_difference_eV"]
+        gap = saved_quantities(saved, row["id"])["state_energy_difference_eV"]
         assert gap["value"] == 4
         assert row["assessments"]["energy"]["verdict"] == "pass"
         assert {offer["value"] for offer in gap["alternatives"]} == {6}
         selected = next(
             row
-            for row in registered_records(saved, target, "delta_e_eV")["records"]
+            for row in registered_records(saved, target, "state_energy_difference_eV")["records"]
             if row["id"] == reverse
         )
         assert selected["energy_properties"]["delta_e_eV"]["value"] == -4
         assert selected["energy_role"] == "direct"
-        (use,) = selected["energy_uses"]
-        assert (use["operation"], use["coefficient"]) == ("reversed_state_relation", -1)
+        assert selected["energy_uses"]
+        assert {(use["operation"], use["coefficient"]) for use in selected["energy_uses"]} == {
+            ("reversed_state_relation", -1)
+        }
 
     incompatible = QuantitySelection(mode="only", record=reverse, providers=("forward-source",))
     picked = replace(
-        case, data_selection=DataSelection(targets={target: {"delta_e_eV": incompatible}})
+        case,
+        data_selection=DataSelection(
+            targets={target: {"state_energy_difference_eV": incompatible}}
+        ),
     )
     with pytest.raises(ValueError, match="contradicts only restrictions"):
         analyze(picked, catalog)
@@ -2026,7 +2576,7 @@ def test_exact_reverse_relation_can_be_selected_and_traced_after_save(tmp_path):
 
 def test_saved_stepwise_ionization_lists_state_inputs_of_the_endpoint_difference():
     neutral = candidate_state({"Ar": 1}, 0)
-    excited = candidate_state(neutral.composition, 0, "resolved", label="upper")
+    excited = candidate_state(neutral.composition, 0, "electronic", label="upper")
     records = (
         StateRecord(
             neutral.id,
@@ -2064,8 +2614,8 @@ def test_saved_stepwise_ionization_lists_state_inputs_of_the_endpoint_difference
         if item["process"] == "ionization"
         and {term["species"] for term in item["reactants"]} == {"e", excited.id}
     )
-    assert reaction["thermochemical_calculations"]["state_energy_difference_eV"]["value"] == 6
-    listed = registered_records(saved, reaction["id"], "delta_e_eV")["records"]
+    assert saved_quantities(saved, reaction["id"])["state_energy_difference_eV"]["value"] == 6
+    listed = registered_records(saved, reaction["id"], "state_energy_difference_eV")["records"]
     assert all(item["energy_role"] == "derived" for item in listed)
     assert {
         item["record_id"]: (item["record_target"], set(item["properties"])) for item in listed
@@ -2152,14 +2702,15 @@ def test_electronic_level_definition_and_source_preference_are_shared_across_pro
     assert preferred.reaction_assessments[penning.candidate.id]["thermochemistry"].verdict == "pass"
     for reaction in (stepwise, penning):
         rid = reaction.candidate.id
-        assert preferred.thermochemical_calculations[rid]["state_energy_difference_eV"].value == 6
+        assert quantity_payload(preferred, rid, "state_energy_difference_eV").value == 6
         assert preferred.reaction_assessments[rid]["energy"].verdict == "pass"
 
 
 def test_close_spectroscopic_levels_cancel_before_energy_conversion():
     ground = candidate_state({"O": 2}, 0)
     lower, upper = (
-        candidate_state(ground.composition, 0, "resolved", label=label) for label in ("aJ2", "aJ3")
+        candidate_state(ground.composition, 0, "electronic", label=label, scope="level")
+        for label in ("aJ2", "aJ3")
     )
     records = tuple(
         StateRecord(
@@ -2171,6 +2722,7 @@ def test_close_spectroscopic_levels_cancel_before_energy_conversion():
                     unit,
                     tier="reviewed",
                     related_state=ground.id,
+                    definition="level_energy_above_ground",
                     review_scope=("excitation_energy_eV",),
                 )
             },
@@ -2184,7 +2736,7 @@ def test_close_spectroscopic_levels_cancel_before_energy_conversion():
     # Two actual SWYT levels have a nominal difference of 8.516026 cm^-1.
     expected = energy_eV(8.516026, "cm^-1")
     result = _evaluate(collision, (ground, lower, upper), records, energy=expected)
-    values = result.thermochemical_calculations[collision.id]
+    values = calculation_payloads(result, collision.id)
     assert values["collision_energy_margin_eV"].value == 0.0
     assert result.reaction_assessments[collision.id]["energy"].verdict == "pass"
 
@@ -2192,11 +2744,11 @@ def test_close_spectroscopic_levels_cancel_before_energy_conversion():
 def test_two_level_changes_keep_signed_gaps_independent_of_event_total():
     ground = candidate_state({"Ar": 1}, 1)
     lower, upper = (
-        candidate_state(ground.composition, 1, "resolved", label=label, resolution="resolved")
+        candidate_state(ground.composition, 1, "electronic", label=label, scope="level")
         for label in ("lower", "upper")
     )
     rotor = candidate_state({"H": 2}, 0)
-    j1 = candidate_state(rotor.composition, 0, "rotational", label="J1", resolution="resolved")
+    j1 = candidate_state(rotor.composition, 0, "rotational", label="J1", scope="level")
     states = (ground, lower, upper, rotor, j1)
     records = tuple(
         StateRecord(
@@ -2223,12 +2775,13 @@ def test_two_level_changes_keep_signed_gaps_independent_of_event_total():
         },
     )
     result = _evaluate(reaction, states, records)
-    calculations = result.thermochemical_calculations[reaction.id]
-    # Ar+'s two offsets have the same reference. Its neutral ground and IE
-    # are absent, while H2 moves in the opposite direction.
+    calculations = calculation_payloads(result, reaction.id)
+    # Ar+'s fixed levels have a common reference without its neutral IE.
+    # H2's reference offset does not identify a full initial rovibrational state.
     assert calculations["state_energy_difference_eV"].value == -2
+    assert result.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
     assert calculations["level_gap_1_eV"].value == -3
-    assert calculations["level_gap_2_eV"].value == 1
+    assert calculations["level_gap_2_eV"].value is None
     assert calculations["level_gap_1_eV"].inputs[0] == {
         "operation": "level_state_pair",
         "initial": upper.id,
@@ -2240,7 +2793,7 @@ def test_two_level_changes_keep_signed_gaps_independent_of_event_total():
     partial = _evaluate(with_collider, states, records)
     assert partial.reaction_assessments[reaction.id]["consistency"].verdict == "unknown"
     assert partial.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
-    partial_calculations = partial.thermochemical_calculations[reaction.id]
+    partial_calculations = calculation_payloads(partial, reaction.id)
     for quantity in ("level_gap_1_eV", "level_gap_2_eV"):
         assert partial_calculations[quantity] == calculations[quantity]
 
@@ -2263,17 +2816,19 @@ def test_two_level_changes_keep_signed_gaps_independent_of_event_total():
         CandidateSet({state.id: state for state in states}, {reaction.id: reaction}),
         EvidenceCatalog(records[1:], (direct,)),
         Conditions(collision_energy_eV=3, collision_energy_frame="com"),
-        DataSelection(quantities={"delta_e_eV": QuantitySelection(record=direct.id)}),
+        DataSelection(
+            quantities={"state_energy_difference_eV": QuantitySelection(record=direct.id)}
+        ),
     )
-    calculations = selected.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(selected, reaction.id)
     assert calculations["state_energy_difference_eV"].value == 4
     assert calculations["level_gap_1_eV"].value is None
-    assert calculations["level_gap_2_eV"].value == 1
+    assert calculations["level_gap_2_eV"].value is None
 
 
 def test_collision_ionization_distinguishes_unique_and_ambiguous_collider_gaps():
     ground = candidate_state({"Ar": 1}, 0)
-    upper = candidate_state(ground.composition, 0, "resolved", label="upper")
+    upper = candidate_state(ground.composition, 0, "electronic", label="upper")
     ion = candidate_state(ground.composition, 1)
     gap = _reaction("argon-gap", [upper.id], [ground.id], "neutral", "level_transfer")
     relation = ReactionRecord(
@@ -2322,7 +2877,7 @@ def test_collision_ionization_distinguishes_unique_and_ambiguous_collider_gaps()
             relations=(relation,),
         )
         assert evaluated.reaction_assessments[reaction.id]["consistency"].verdict == "pass"
-        local_gap = evaluated.thermochemical_calculations[reaction.id].get("level_gap_1_eV")
+        local_gap = calculation_payloads(evaluated, reaction.id).get("level_gap_1_eV")
         if expected is None:
             assert local_gap is None
         else:
@@ -2333,7 +2888,7 @@ def test_collision_ionization_distinguishes_unique_and_ambiguous_collider_gaps()
 @pytest.mark.parametrize("with_mapping", [True, False])
 def test_dissociative_quench_combines_a_direct_level_gap_and_d0(tmp_path, with_mapping):
     ground = candidate_state({"Ar": 1}, 0)
-    excited = candidate_state(ground.composition, 0, "resolved", label="upper")
+    excited = candidate_state(ground.composition, 0, "electronic", label="upper")
     h2, h = candidate_state({"H": 2}, 0), candidate_state({"H": 1}, 0)
     states = (ground, excited, h2, h)
     gap = _reaction("argon-gap", [excited.id], [ground.id], "neutral", "level_transfer")
@@ -2380,20 +2935,22 @@ def test_dissociative_quench_combines_a_direct_level_gap_and_d0(tmp_path, with_m
             case.conditions,
         )
         assert evaluation.reaction_assessments[explicit.id]["consistency"].verdict == "pass"
-        assert (
-            evaluation.thermochemical_calculations[explicit.id]
-            == (analysis.evaluation.thermochemical_calculations[explicit.id])
+        assert calculation_payloads(evaluation, explicit.id) == (
+            calculation_payloads(analysis.evaluation, explicit.id)
         )
         return
 
-    calculations = row["thermochemical_calculations"]
+    calculations = saved_quantities(saved, row["id"])
     assert calculations["level_gap_1_eV"]["value"] == -10
     event = calculations["state_energy_difference_eV"]
     assert event["value"] == -6
-    assert event["inputs"][0] == {"calculation": "level_gap_1_eV", "coefficient": 1.0}
+    assert event["inputs"][0] == {
+        "request_key": DataRequest(row["id"], "level_gap_1_eV").key,
+        "coefficient": 1.0,
+    }
     assert event["inputs"][1]["record_id"] == cut.id
-    assert row["assessments"]["energy"]["verdict"] == "pass"
-    listed = registered_records(saved, row["id"], "delta_e_eV")["records"]
+    assert row["assessments"]["energy"]["verdict"] == "unknown"
+    listed = registered_records(saved, row["id"], "state_energy_difference_eV")["records"]
     assert {item["id"]: item["energy_role"] for item in listed} == {
         gap.id: "derived",
         cut.id: "derived",
@@ -2407,8 +2964,7 @@ def test_dissociative_quench_combines_a_direct_level_gap_and_d0(tmp_path, with_m
     assert {item["record_id"] for item in channel["calculation_uses"]} == {gap.id, cut.id}
     cut_ref = event["inputs"][1]["record_ref"]
     assert (
-        embedded["calculation_sources"][cut.id][cut_ref]["energy_properties"]["delta_e_eV"]["value"]
-        == 4
+        embedded["source_records"][cut.id][cut_ref]["energy_properties"]["delta_e_eV"]["value"] == 4
     )
 
     event["inputs"][1]["quantity"] = "mass_amu"
@@ -2417,10 +2973,7 @@ def test_dissociative_quench_combines_a_direct_level_gap_and_d0(tmp_path, with_m
     }
     with pytest.raises(
         ValueError,
-        match=(
-            "absent scientific record, target or quantity|"
-            "quantity result contradicts its saved projection"
-        ),
+        match="calculated quantity|selected sources",
     ):
         validate(saved)
 
@@ -2440,7 +2993,8 @@ def test_dissociative_quench_combines_a_direct_level_gap_and_d0(tmp_path, with_m
         analyze(case, EvidenceCatalog(reaction_records=(*relations, measured_difference)))
     )
     by_id = {
-        item["id"]: item for item in registered_records(rerun, row["id"], "delta_e_eV")["records"]
+        item["id"]: item
+        for item in registered_records(rerun, row["id"], "state_energy_difference_eV")["records"]
     }
     assert by_id[measured_difference.id]["energy_role"] == "direct"
     assert by_id[measured_difference.id]["energy_properties"]["delta_e_eV"]["value"] == -6
@@ -2463,7 +3017,7 @@ def test_dissociative_quench_combines_a_direct_level_gap_and_d0(tmp_path, with_m
         reaction, transformation={"kind": "alternatives", "alternatives": [wrong, valid]}
     )
     conflict = _evaluate(reaction, states, relations=(*relations, conflicting_d0), energy=0)
-    calculations = conflict.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(conflict, reaction.id)
     assert calculations["level_gap_1_eV"].value == -10
     event = calculations["state_energy_difference_eV"]
     assert event.value is None
@@ -2495,8 +3049,8 @@ def test_vertical_ie_does_not_replace_adiabatic_state_difference():
         },
     )
     result = _evaluate(reaction, (neutral, ion), (adiabatic,), energy=11)
-    assert result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"].value == 10
-    assert result.reaction_assessments[reaction.id]["energy"].verdict == "pass"
+    assert quantity_payload(result, reaction.id, "state_energy_difference_eV").value == 10
+    assert result.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
     wrong_pair = replace(
         adiabatic,
         properties={
@@ -2542,7 +3096,7 @@ def test_preferred_input_is_used_and_unselected_complete_value_remains_visible(n
             }
         ),
     )
-    difference = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    difference = quantity_payload(result, reaction.id, "state_energy_difference_eV")
     assert difference.value == 10
     assert difference.inputs[0]["method"] == "measured"
     assert any(item["value"] == 12 for item in difference.alternatives)
@@ -2568,10 +3122,7 @@ def test_scaled_net_equation_is_not_compared_to_one_collision_energy(scale):
         },
     )
     result = _evaluate(reaction, (neutral, ion), (record,), energy=15)
-    assert (
-        result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"].value
-        == 10 * scale
-    )
+    assert quantity_payload(result, reaction.id, "state_energy_difference_eV").value == 10 * scale
     assert result.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
 
 
@@ -2605,32 +3156,31 @@ def test_direct_reaction_value_does_not_hide_a_complete_transfer_cycle():
         for rr, v in raw
     )
     result = _evaluate(reaction, states, relations=relations, energy=20)
-    delta = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(result, reaction.id, "state_energy_difference_eV")
     assert delta.value is None
     assert {entry["value"] for entry in delta.alternatives} == {0, 9}
-    margin = result.thermochemical_calculations[reaction.id]["collision_energy_margin_eV"]
+    margin = quantity_payload(result, reaction.id, "collision_energy_margin_eV")
     assert margin.value is None
-    assert {entry["value"] for entry in margin.alternatives} == {11, 20}
-    assert not margin.requirements
+    assert not margin.alternatives
+    assert margin.requirements
     for policy in (QuantitySelection(), QuantitySelection(providers=("absent",))):
         unresolved = evaluate(
             CandidateSet({s.id: s for s in states}, {reaction.id: reaction}),
             EvidenceCatalog(reaction_records=relations),
             Conditions(collision_energy_eV=20, collision_energy_frame="com"),
-            DataSelection(quantities={"delta_e_eV": policy}),
+            DataSelection(quantities={"state_energy_difference_eV": policy}),
         )
-        assert (
-            unresolved.thermochemical_calculations[reaction.id]["state_energy_difference_eV"].value
-            is None
-        )
-        assert unresolved.reaction_assessments[reaction.id]["energy"].verdict == "pass"
+        assert quantity_payload(unresolved, reaction.id, "state_energy_difference_eV").value is None
+        assert unresolved.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
     selected = evaluate(
         CandidateSet({s.id: s for s in states}, {reaction.id: reaction}),
         EvidenceCatalog(reaction_records=relations),
         Conditions(collision_energy_eV=20, collision_energy_frame="com"),
-        DataSelection(quantities={"delta_e_eV": QuantitySelection(record="transfer")}),
+        DataSelection(
+            quantities={"state_energy_difference_eV": QuantitySelection(record="transfer")}
+        ),
     )
-    delta = selected.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    delta = quantity_payload(selected, reaction.id, "state_energy_difference_eV")
     assert delta.value == 0
     assert any(entry["value"] == 9 for entry in delta.alternatives)
 
@@ -2655,10 +3205,14 @@ def test_direct_reaction_value_does_not_hide_a_complete_transfer_cycle():
             EvidenceCatalog(reaction_records=direct),
             Conditions(collision_energy_eV=20, collision_energy_frame="com"),
             DataSelection(
-                quantities={"delta_e_eV": QuantitySelection(mode="only", providers=providers)}
+                quantities={
+                    "state_energy_difference_eV": QuantitySelection(
+                        mode="only", providers=providers
+                    )
+                }
             ),
         )
-        comparison = allowed.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+        comparison = quantity_payload(allowed, reaction.id, "state_energy_difference_eV")
         assert comparison.value is None
         assert {entry["value"] for entry in comparison.alternatives} == {0, 9}
 
@@ -2689,7 +3243,7 @@ def test_endpoint_alternatives_decide_collision_without_a_point_value(
             energy_properties={
                 "delta_e_eV": _prop(
                     value,
-                    definition="products_minus_reactants",
+                    definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
                     method=method,
                     provenance=SourceRef(provider=source),
                     review_scope=("delta_e_eV",),
@@ -2707,7 +3261,9 @@ def test_endpoint_alternatives_decide_collision_without_a_point_value(
         reactions=(request,),
         data_selection=DataSelection(
             quantities={
-                "delta_e_eV": QuantitySelection(mode="only", providers=("model-a", "model-b"))
+                "state_energy_difference_eV": QuantitySelection(
+                    mode="only", providers=("model-a", "model-b")
+                )
             }
         ),
     )
@@ -2722,8 +3278,12 @@ def test_endpoint_alternatives_decide_collision_without_a_point_value(
     if verdict == "unknown":
         assert energy["requirements"][0]["responsibility"] == "source_selection"
     assert f"[{min(margins):g}, {max(margins):g}] eV" in energy["message"]
-    calculations = reaction["thermochemical_calculations"]
-    difference = calculations["state_energy_difference_eV"]
+    calculations = saved_quantities(saved, reaction["id"])
+    difference = saved["quantity_results"][
+        DataRequest(
+            reaction["id"], "state_energy_difference_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+        ).key
+    ]
     margin = calculations["collision_energy_margin_eV"]
     assert difference["value"] is None
     assert margin["value"] is None
@@ -2733,7 +3293,9 @@ def test_endpoint_alternatives_decide_collision_without_a_point_value(
         "model-a",
         "model-b",
     }
-    offers = registered_records(saved, reaction["id"], "delta_e_eV", detail=True)["records"]
+    offers = registered_records(saved, reaction["id"], "state_energy_difference_eV", detail=True)[
+        "records"
+    ]
     assert {record["id"] for record in offers} == {"model-a", "model-b", "experimental"}
 
 
@@ -2760,7 +3322,9 @@ def test_nearby_endpoint_estimates_cannot_choose_collision_side_by_source_id(
                 (f2, f),
                 energy_properties={
                     "delta_e_eV": _prop(
-                        value, definition="products_minus_reactants", review_scope=("delta_e_eV",)
+                        value,
+                        definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+                        review_scope=("delta_e_eV",),
                     )
                 },
             )
@@ -2768,8 +3332,8 @@ def test_nearby_endpoint_estimates_cannot_choose_collision_side_by_source_id(
         )
         result = _evaluate(reaction, (f2, f), relations=relations, energy=energy)
         assert result.reaction_assessments[reaction.id]["energy"].verdict == verdict
-        calculations = result.thermochemical_calculations[reaction.id]
-        assert calculations["state_energy_difference_eV"].value in values
+        calculations = calculation_payloads(result, reaction.id)
+        assert _total_difference(result, reaction.id).value in values
         margin = calculations["collision_energy_margin_eV"]
         if verdict == "unknown":
             assert margin.value is None
@@ -2806,7 +3370,7 @@ def test_fixed_single_product_compares_exact_balance_for_each_estimate(energy, v
             stabilization="isolated",
             energy_properties={
                 "delta_e_eV": _prop(
-                    value, definition="products_minus_reactants", review_scope=("delta_e_eV",)
+                    value, definition=TOTAL_INTERNAL_STATE_DIFFERENCE, review_scope=("delta_e_eV",)
                 )
             },
         )
@@ -2860,9 +3424,9 @@ def test_collision_mass_keeps_selection_review_and_missing_responsibilities():
         (known, DataSelection(), None),
     ):
         result = analyze(replace(case, data_selection=selection), EvidenceCatalog((record,)))
-        margin = result.evaluation.thermochemical_calculations[request.candidate.id][
-            "collision_energy_margin_eV"
-        ]
+        margin = quantity_payload(
+            result.evaluation, request.candidate.id, "collision_energy_margin_eV"
+        )
         if responsibility is None:
             assert margin.status == "computed"
         else:
@@ -2902,7 +3466,7 @@ def test_pa_and_gb_are_separate_finite_temperature_outputs_not_collision_inputs(
     reaction = _reaction("PT", [h3.id, nh3.id], [h2.id, nh4.id], "ion", "net_group_transfer")
     requested = ("proton_transfer_delta_h_eV", "proton_transfer_delta_g_eV")
     result = _evaluate(reaction, (h2, h3, nh3, nh4), records, energy=0, quantities=requested)
-    calculations = result.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(result, reaction.id)
     assert calculations["proton_transfer_delta_h_eV"].value == -4
     assert calculations["proton_transfer_delta_g_eV"].value == -3
     assert calculations["state_energy_difference_eV"].value is None
@@ -2924,8 +3488,8 @@ def test_pa_and_gb_are_separate_finite_temperature_outputs_not_collision_inputs(
     result = _evaluate(
         reaction, (h2, h3, nh3, nh4), missing_pressure, energy=0, quantities=requested
     )
-    assert result.thermochemical_calculations[reaction.id]["proton_transfer_delta_h_eV"].value == -4
-    gb = result.thermochemical_calculations[reaction.id]["proton_transfer_delta_g_eV"]
+    assert quantity_payload(result, reaction.id, "proton_transfer_delta_h_eV").value == -4
+    gb = quantity_payload(result, reaction.id, "proton_transfer_delta_g_eV")
     assert gb.value is None
     assert gb.requirements[0].quantity.endswith("standard_pressure_Pa")
 
@@ -2936,7 +3500,7 @@ def test_pa_and_gb_are_separate_finite_temperature_outputs_not_collision_inputs(
         energy=0,
         quantities=("proton_transfer_delta_h_eV",),
     )
-    pa = partial.thermochemical_calculations[reaction.id]["proton_transfer_delta_h_eV"]
+    pa = quantity_payload(partial, reaction.id, "proton_transfer_delta_h_eV")
     assert pa.status == "unavailable"
     (missing,) = pa.requirements
     assert (missing.responsibility, missing.target, missing.quantity) == (
@@ -2945,6 +3509,50 @@ def test_pa_and_gb_are_separate_finite_temperature_outputs_not_collision_inputs(
         "proton_affinity_eV",
     )
     assert nh4.id in missing.reason
+
+
+def test_missing_affinities_remain_actionable_after_public_save_and_projection(tmp_path):
+    request = RequestedReaction("H3+ + NH3 -> H2 + NH4+", "net_group_transfer")
+    case = Case(
+        "missing conjugate-pair quantities",
+        ("H2", "NH3"),
+        supplies=("H3+",),
+        reactions=(request,),
+        screening=Screening(families=("ion",), processes=("net_group_transfer",)),
+        limits=Limits(max_atoms=5, max_depth=1),
+    )
+    analysis = analyze(case, EvidenceCatalog())
+    expected_pairs = {"H2@ground": "H3+@ground", "H3N@ground": "H4N+@ground"}
+    for output, quantity in (
+        ("proton_transfer_delta_h_eV", "proton_affinity_eV"),
+        ("proton_transfer_delta_g_eV", "gas_basicity_eV"),
+    ):
+        result = analysis.query(DataRequest(request.candidate.id, output)).document()
+        assert result["status"] == "unavailable"
+        assert {
+            item["target"]: item["related_state"] for item in result["requirements"]
+        } == expected_pairs
+        assert all(
+            DataRequest(**item["data_request"])
+            == DataRequest(item["target"], quantity, related_state=item["related_state"])
+            for item in result["requirements"]
+        )
+
+    write(tmp_path, analysis)
+    saved = read(tmp_path, verify_views=True)
+    reaction = next(row for row in saved["reactions"] if row["id"] == request.candidate.id)
+    assert reaction["assessments"]["conservation"]["verdict"] == "pass"
+    assert reaction["assessments"]["consistency"]["verdict"] == "pass"
+    work = needs.build(saved, detail=True)["work_details"]
+    assert {
+        (item["target"], item["quantity"], item.get("related_state"))
+        for item in work
+        if item["quantity"] in {"proton_affinity_eV", "gas_basicity_eV"}
+    } == {
+        (base, quantity, acid)
+        for base, acid in expected_pairs.items()
+        for quantity in ("proton_affinity_eV", "gas_basicity_eV")
+    }
 
 
 def test_proton_transfer_preserves_conflicting_records_and_independent_conditions():
@@ -2982,7 +3590,15 @@ def test_proton_transfer_preserves_conflicting_records_and_independent_condition
         supplies=(h3.id,),
         limits=Limits(max_depth=1, max_atoms=5),
     )
-    catalog = EvidenceCatalog(state_records=records)
+    catalog = EvidenceCatalog(
+        state_records=(
+            *records,
+            *(
+                StateRecord(state.id, state, candidate_scope="nominate")
+                for state in (h2, h3, nh3, nh4)
+            ),
+        )
+    )
 
     def transfer(request):
         analysis = analyze(request, catalog)
@@ -2993,15 +3609,19 @@ def test_proton_transfer_preserves_conflicting_records_and_independent_condition
             and {term.species for term in channel.reactants} == {h3.id, nh3.id}
             and {term.species for term in channel.products} == {h2.id, nh4.id}
         )
-        for quantity in ("proton_transfer_delta_h_eV", "proton_transfer_delta_g_eV"):
-            assess_quantity(
+        for quantity in (
+            "proton_transfer_delta_h_eV",
+            "proton_transfer_delta_g_eV",
+            "state_energy_difference_eV",
+        ):
+            resolve_quantity(
                 DataRequest(target, quantity),
                 candidates=analysis.candidates,
                 evaluation=analysis.evaluation,
                 catalog=catalog,
                 conditions=Conditions.from_document(analysis.input["conditions"]),
                 selection=request.data_selection,
-            )
+            ).document()
         payload = document(analysis)
         row = next(
             row
@@ -3013,7 +3633,7 @@ def test_proton_transfer_preserves_conflicting_records_and_independent_condition
         return payload, row
 
     saved, row = transfer(case)
-    result = row["thermochemical_calculations"]
+    result = saved_quantities(saved, row["id"])
     pa = result["proton_transfer_delta_h_eV"]
     assert pa["status"] == "unavailable"
     assert pa["requirements"][0]["responsibility"] == "source_selection"
@@ -3035,8 +3655,8 @@ def test_proton_transfer_preserves_conflicting_records_and_independent_condition
     selection = DataSelection(
         targets={nh3.id: {"proton_affinity_eV": QuantitySelection(record="ammonia-first")}}
     )
-    _, row = transfer(replace(case, data_selection=selection))
-    result = row["thermochemical_calculations"]
+    saved, row = transfer(replace(case, data_selection=selection))
+    result = saved_quantities(saved, row["id"])
     pa = result["proton_transfer_delta_h_eV"]
     assert pa["value"] == -4
     assert [item["value"] for item in pa["alternatives"]] == [-5]
@@ -3086,7 +3706,7 @@ def test_capture_distinguishes_declared_exchange_from_an_unsupported_model(
         stabilization=stabilization,
     )
     result = _evaluate(reaction, (fluorine, anion), (record,), energy=5)
-    calculations = result.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(result, reaction.id)
     assert calculations["state_energy_difference_eV"].value == -3
     margin = calculations["collision_energy_margin_eV"]
     energy = result.reaction_assessments[reaction.id]["energy"]
@@ -3142,10 +3762,7 @@ def test_nonbinding_or_zero_ea_does_not_create_a_ground_anion_energy_anchor():
         ),
     ):
         result = _evaluate(reaction, (neutral, anion), records, energy=0)
-        assert (
-            result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"].value
-            is None
-        )
+        assert quantity_payload(result, reaction.id, "state_energy_difference_eV").value is None
         assert result.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
 
 
@@ -3208,42 +3825,51 @@ def test_formal_energy_does_not_establish_a_bound_capture_endpoint(
             )
         },
     )
-    unbound_state = StateRecord(
+    qualitative_nonbinding = replace(
+        negative_ea,
+        record_id="electron_nonbinding",
+        properties={
+            "electron_affinity_eV": _prop(
+                None,
+                qualifier="unbound",
+                definition="atomic",
+                review_scope=("electron_affinity_eV",),
+            )
+        },
+    )
+    confirmed_state = StateRecord(
         anion.id,
         anion,
-        record_id="unbound_identity",
-        existence="unbound",
-        existence_source="explicit ground-state nonbinding evidence",
+        existence="confirmed",
+        existence_source="observed identity, independent of electron binding",
         tier="reviewed",
         review_scope=("state_existence",),
     )
-    confirmed_state = replace(unbound_state, existence="confirmed")
-    for assertions in ((negative_ea,), (unbound_state,), (negative_ea, confirmed_state), ()):
+    for assertions in (
+        (negative_ea,),
+        (qualitative_nonbinding,),
+        (negative_ea, confirmed_state),
+        (),
+    ):
         result = _evaluate(
             capture, (neutral, anion), (*formation, *assertions), direct, energy=allowed_input
         )
-        calculations = result.thermochemical_calculations[capture.id]
+        calculations = calculation_payloads(result, capture.id)
         assert calculations["state_energy_difference_eV"].value == 0
         assert calculations["collision_energy_margin_eV"].value == allowed_input
         energy = result.reaction_assessments[capture.id]["energy"]
         assert energy.verdict == "unknown"
         assert energy.dependencies
         claims = result.state_assessments[anion.id]
-        binding_key = (
-            "state"
-            if claims["state"].proposition == "ground_anion_electron_binding"
-            else "electron_binding"
-        )
-        assert claims[binding_key].verdict != "pass"
-        if binding_key == "state":
-            assert "electron_binding" not in claims
+        assert claims["state"].proposition == "state_existence_support"
+        assert claims["electron_binding"].verdict != "pass"
         assert all(key in result.state_assessments[state] for state, key in energy.dependencies)
         if assertions:
             assert {need.responsibility for need in energy.requirements} == {"external_models"}
     # A decisive energy mismatch remains a failure, irrespective of missing binding.
     result = _evaluate(capture, (neutral, anion), formation, direct, energy=1 - allowed_input)
     assert (
-        result.thermochemical_calculations[capture.id]["collision_energy_margin_eV"].value
+        quantity_payload(result, capture.id, "collision_energy_margin_eV").value
         == 1 - allowed_input
     )
     assert result.reaction_assessments[capture.id]["energy"].verdict == "fail"
@@ -3265,10 +3891,8 @@ def test_bound_endpoint_applicability_is_not_a_global_existence_gate():
         )
         for state, value in ((neutral, 1), (anion, 0))
     )
-    transient = StateRecord(
-        anion.id, anion, existence="transient", review_scope=("state_existence",)
-    )
-    for assertions in ((), (transient,)):
+    lifetime = StateRecord(anion.id, anion, lifetime_s=1e-9, review_scope=("state_existence",))
+    for assertions in ((), (lifetime,)):
         result = _evaluate(detachment, (neutral, anion), (*formation, *assertions), energy=2)
         assert result.reaction_assessments[detachment.id]["energy"].verdict == "pass"
     negative_ea = StateRecord(
@@ -3281,12 +3905,8 @@ def test_bound_endpoint_applicability_is_not_a_global_existence_gate():
         },
     )
     result = _evaluate(detachment, (neutral, anion), (*formation, negative_ea), energy=2)
-    assert (
-        result.thermochemical_calculations[detachment.id]["state_energy_difference_eV"].value == 1
-    )
-    assert (
-        result.thermochemical_calculations[detachment.id]["collision_energy_margin_eV"].value == 1
-    )
+    assert quantity_payload(result, detachment.id, "state_energy_difference_eV").value == 1
+    assert quantity_payload(result, detachment.id, "collision_energy_margin_eV").value == 1
     assert result.reaction_assessments[detachment.id]["energy"].verdict == "unknown"
     # A canceled spectator does not demand its binding to decide energy identity.
     elastic = _reaction("identity", ["e", anion.id], ["e", anion.id], process="elastic")
@@ -3304,9 +3924,9 @@ def test_detachment_and_cid_do_not_pass_from_particle_counts_alone():
     )
     # The anion is unchanged; another particle loses an electron. Even a
     # separately balanced variant must not acquire the detachment label.
-    assert assess_consistency(wrong, candidates).verdict == "fail"
+    assert consistency_claim(wrong, candidates).verdict == "fail"
     single = _reaction("elastic", [ar.id], [ar.id], "neutral", "elastic")
-    assert assess_consistency(single, candidates).verdict == "fail"
+    assert consistency_claim(single, candidates).verdict == "fail"
 
 
 @pytest.mark.parametrize(("unit", "value"), [("cm-1", 1000.0), ("Hz", 299792458.0 * 100000.0)])
@@ -3314,3 +3934,554 @@ def test_energy_units_keep_wavenumber_and_frequency_distinct(unit, value):
     from reactgen.units import energy_eV
 
     assert energy_eV(value, unit) == pytest.approx(0.12398419843320026)
+
+
+@pytest.mark.parametrize("source_quantity", ["excitation_energy_eV", "enthalpy_formation_eV"])
+def test_term_reference_origin_is_retained_without_becoming_an_actual_level_gap(
+    tmp_path, source_quantity
+):
+    base = parse_state_id("N2")
+    term = parse_state_id("N2(A)")
+    component = parse_state_id("N2(A, v=1, J=1, e, +, hundb:Fi=1, hundb:N=1)")
+    upper = parse_state_id("N2(B, v=0, J=1, e, +, hundb:Fi=1, hundb:N=1)")
+    records = tuple(
+        StateRecord(
+            state.id,
+            state,
+            properties={
+                source_quantity: _prop(
+                    value,
+                    definition=(
+                        "adiabatic_0k_term_gap" if state == term else "level_energy_above_ground"
+                    )
+                    if source_quantity == "excitation_energy_eV"
+                    else None,
+                    related_state=base.id if source_quantity == "excitation_energy_eV" else None,
+                    formation_reference=FormationReference(0, "standard_elements"),
+                    review_scope=(source_quantity,),
+                )
+            },
+        )
+        for state, value in ((term, 1.0), (component, 1.75), (upper, 2.0))
+    )
+    for initial, expected_reference, expected_actual, verdict in (
+        (term, 1.0, None, "unknown"),
+        (component, 0.25, 0.25, "pass"),
+    ):
+        requested = RequestedReaction(f"e + {initial.id} -> e + {upper.id}", "level_transfer")
+        result = analyze(
+            Case(
+                "reference origin and actual level energy",
+                ("N2",),
+                supplies=("e", initial.id),
+                reactions=(requested,),
+                conditions=Conditions(collision_energy_eV=0.5, collision_energy_frame="com"),
+                limits=Limits(max_depth=1, max_atoms=2),
+                screening=Screening(
+                    families=("electron",), processes=("level_transfer",), layers=("energy",)
+                ),
+            ),
+            EvidenceCatalog(state_records=records),
+        )
+        reference = result.query(DataRequest(requested.candidate.id, "state_energy_difference_eV"))
+        actual = result.query(
+            DataRequest(
+                requested.candidate.id,
+                "state_energy_difference_eV",
+                definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+            )
+        )
+        assert reference.document()["value"] == pytest.approx(expected_reference)
+        assert actual.document()["value"] == (
+            None if expected_actual is None else pytest.approx(expected_actual)
+        )
+        assert (
+            result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict
+            == verdict
+        )
+        saved = write(tmp_path / initial.state.scope, result)
+        assert read(tmp_path / initial.state.scope, verify_views=True) == saved
+        margin_request = DataRequest(
+            requested.candidate.id,
+            "collision_energy_margin_eV",
+            conditions={"collision_energy_eV": 0.5, "collision_energy_frame": "com"},
+        )
+        margin = result.query(margin_request).document()
+        assert {
+            row["definition"]
+            for row in margin["dependency_requests"]
+            if row["quantity"] == "state_energy_difference_eV"
+        } == {TOTAL_INTERNAL_STATE_DIFFERENCE}
+
+
+@pytest.mark.parametrize("include_origin", [False, True])
+@pytest.mark.parametrize("reverse_records", [False, True])
+def test_explicit_full_term_event_is_independent_of_reference_origins_and_input_order(
+    tmp_path, include_origin, reverse_records
+):
+    base, term = parse_state_id("N2"), parse_state_id("N2(A)")
+    upper = parse_state_id("N2(B, v=0, J=1, e, +, hundb:Fi=1, hundb:N=1)")
+    requested = RequestedReaction(f"e + {term.id} -> e + {upper.id}", "level_transfer")
+    full = ReactionRecord(
+        "complete event difference",
+        requested.candidate.equation_key,
+        requested.candidate.family,
+        requested.process,
+        requested.states,
+        channel_scope="energy_relation",
+        energy_properties={
+            "delta_e_eV": _prop(
+                0.25, definition=TOTAL_INTERNAL_STATE_DIFFERENCE, review_scope=("delta_e_eV",)
+            )
+        },
+    )
+    states = []
+    if include_origin:
+        for state, value, definition in (
+            (term, 1, "adiabatic_0k_term_gap"),
+            (upper, 2, "level_energy_above_ground"),
+        ):
+            states.append(
+                StateRecord(
+                    state.id,
+                    state,
+                    properties={
+                        "excitation_energy_eV": _prop(
+                            value,
+                            definition=definition,
+                            related_state=base.id,
+                            formation_reference=FormationReference(0),
+                            review_scope=("excitation_energy_eV",),
+                        )
+                    },
+                )
+            )
+    if reverse_records:
+        unrelated = parse_state_id("N2(C)")
+        states.append(
+            StateRecord(
+                unrelated.id,
+                unrelated,
+                properties={
+                    "excitation_energy_eV": _prop(
+                        9,
+                        definition="adiabatic_0k_term_gap",
+                        related_state=base.id,
+                        formation_reference=FormationReference(0),
+                        review_scope=("excitation_energy_eV",),
+                    )
+                },
+            )
+        )
+        states.reverse()
+    result = analyze(
+        Case(
+            "independent full event declaration",
+            ("N2",),
+            supplies=("e", term.id),
+            reactions=(requested,),
+            conditions=Conditions(collision_energy_eV=0.5, collision_energy_frame="com"),
+            limits=Limits(max_depth=1, max_atoms=2),
+            screening=Screening(
+                families=("electron",), processes=("level_transfer",), layers=("energy",)
+            ),
+        ),
+        EvidenceCatalog(state_records=tuple(states), reaction_records=(full,)),
+    )
+    actual = result.query(
+        DataRequest(
+            requested.candidate.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+        )
+    )
+    assert actual.document()["value"] == 0.25
+    assert not actual.document()["alternatives"]
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+    reference_request = DataRequest(requested.candidate.id, "state_energy_difference_eV")
+    before_reference_query = document(result)
+    row = next(
+        item for item in before_reference_query["reactions"] if item["id"] == requested.candidate.id
+    )
+    unrequested_work = needs.build(before_reference_query, detail=True, reactions=[row])
+    assert not any(
+        affected["id"] == reference_request.key
+        for task in unrequested_work["data_completion"]
+        for affected in task["affected"]
+    )
+    reference = result.query(reference_request)
+    assert reference.document()["value"] == (1.0 if include_origin else None)
+    saved = write(tmp_path / "result", result)
+    assert read(tmp_path / "result", verify_views=True) == saved
+    saved_actual = saved["quantity_results"][actual.request.key]
+    assert saved_actual["request"]["definition"] == TOTAL_INTERNAL_STATE_DIFFERENCE
+    assert saved["quantity_results"][reference.request.key]["request"].get("definition") is None
+
+
+@pytest.mark.parametrize("both_internal", [False, True])
+def test_two_term_internal_changes_do_not_become_a_reference_origin_cycle(both_internal):
+    n2, n2_upper = parse_state_id("N2"), parse_state_id("N2(A)")
+    co, co_upper = parse_state_id("CO"), parse_state_id("CO(B)")
+    records = []
+    for initial, final, value, definition in (
+        (n2_upper, n2, -0.2, TOTAL_INTERNAL_STATE_DIFFERENCE),
+        (
+            co_upper,
+            co,
+            -0.3,
+            TOTAL_INTERNAL_STATE_DIFFERENCE if both_internal else "products_minus_reactants",
+        ),
+    ):
+        source = RequestedReaction(f"{initial.id} -> {final.id}", "level_transfer")
+        records.append(
+            ReactionRecord(
+                initial.id,
+                source.candidate.equation_key,
+                source.candidate.family,
+                source.process,
+                source.states,
+                channel_scope="energy_relation",
+                energy_properties={
+                    "delta_e_eV": _prop(
+                        value,
+                        definition=definition,
+                        formation_reference=FormationReference(0),
+                        review_scope=("delta_e_eV",),
+                    )
+                },
+            )
+        )
+    requested = RequestedReaction(
+        f"{n2_upper.id} + {co_upper.id} -> {n2.id} + {co.id}", "level_transfer"
+    )
+    result = analyze(
+        Case(
+            "two internal changes",
+            ("N2", "CO"),
+            supplies=(n2_upper.id, co_upper.id),
+            reactions=(requested,),
+            conditions=Conditions(collision_energy_eV=0.5, collision_energy_frame="com"),
+            limits=Limits(max_depth=1, max_atoms=2),
+            screening=Screening(
+                families=("neutral",), processes=("level_transfer",), layers=("energy",)
+            ),
+        ),
+        EvidenceCatalog(reaction_records=tuple(records)),
+    )
+    reference = result.query(DataRequest(requested.candidate.id, "state_energy_difference_eV"))
+    internal = result.query(
+        DataRequest(
+            requested.candidate.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+        )
+    )
+    assert reference.document()["value"] is None
+    assert internal.document()["value"] == (pytest.approx(-0.5) if both_internal else None)
+    assert result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == (
+        "pass" if both_internal else "unknown"
+    )
+
+
+@pytest.mark.parametrize("exhaustive", [False, True])
+def test_term_members_bound_actual_energy_only_with_reviewed_exhaustive_membership(exhaustive):
+    from reactgen.model import GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER
+
+    base, term = parse_state_id("N2"), parse_state_id("N2(A)")
+    members = tuple(
+        parse_state_id(f"N2(A, v={v}, J=1, e, +, hundb:Fi=1, hundb:N=1)") for v in (0, 1)
+    )
+    upper = parse_state_id("N2(B, v=0, J=1, e, +, hundb:Fi=1, hundb:N=1)")
+    records = [
+        StateRecord(
+            "membership",
+            term,
+            members=tuple(s.id for s in members),
+            tier="reviewed",
+            review_scope=("state_membership_complete",) if exhaustive else (),
+        )
+    ]
+    for state, value in ((term, 1.0), (members[0], 1.5), (members[1], 1.75), (upper, 2.0)):
+        records.append(
+            StateRecord(
+                state.id,
+                state,
+                properties={
+                    "excitation_energy_eV": _prop(
+                        value,
+                        definition="adiabatic_0k_term_gap"
+                        if state == term
+                        else "level_energy_above_ground",
+                        related_state=base.id,
+                        formation_reference=FormationReference(0),
+                        review_scope=("excitation_energy_eV",),
+                    )
+                },
+            )
+        )
+    requested = RequestedReaction(f"e + {term.id} -> e + {upper.id}", "level_transfer")
+    result = analyze(
+        Case(
+            "term membership bounds",
+            ("N2",),
+            supplies=("e", term.id),
+            reactions=(requested,),
+            conditions=Conditions(collision_energy_eV=0.6, collision_energy_frame="com"),
+            limits=Limits(max_depth=1, max_atoms=2),
+            screening=Screening(
+                families=("electron",), processes=("level_transfer",), layers=("energy",)
+            ),
+        ),
+        EvidenceCatalog(state_records=tuple(records)),
+    )
+    assert result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == (
+        "pass" if exhaustive else "unknown"
+    )
+    reference = result.query(DataRequest(requested.candidate.id, "state_energy_difference_eV"))
+    assert reference.document()["value"] == 1.0
+    for quantity, expected in ((GROUP_ENERGY_LOWER, 0.25), (GROUP_ENERGY_UPPER, 0.5)):
+        bound = result.query(DataRequest(requested.candidate.id, quantity)).document()
+        if exhaustive:
+            assert bound["status"] == "available"
+            assert bound["value"] == pytest.approx(expected)
+        else:
+            assert bound["status"] != "available"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_atomic_reference_names_with_optional_graphs_keep_all_sources(tmp_path, reverse):
+    pytest.importorskip("rdkit.Chem")
+    ground = candidate_state({"Ar": 1}, 0)
+    graph = candidate_state({"Ar": 1}, 0, structure="smiles:[Ar]")
+    upper = candidate_state({"Ar": 1}, 0, "electronic", label="3P1")
+    isotope_ground = candidate_state({"Ar": 1}, 0, structure="smiles:[40Ar]")
+    isotope_upper = candidate_state(
+        {"Ar": 1}, 0, "electronic", label="3P1", structure="smiles:[40Ar]"
+    )
+    records = tuple(
+        StateRecord(
+            identifier,
+            state,
+            record_id=identifier,
+            candidate_scope="reference_only",
+            properties={
+                "excitation_energy_eV": _prop(
+                    value,
+                    definition="level_energy_above_ground",
+                    related_state=reference.id,
+                    review_scope=("excitation_energy_eV",),
+                )
+            },
+        )
+        for identifier, state, reference, value in (
+            ("bare-reference", upper, ground, 1),
+            ("graph-reference", upper, graph, 1),
+            ("specified-isotope", isotope_upper, isotope_ground, 7),
+        )
+    )
+    requested = RequestedReaction(f"e + {ground.id} -> e + {upper.id}", "excitation")
+    case = Case(
+        "atomic reference spellings",
+        ("Ar",),
+        supplies=("e",),
+        reactions=(requested,),
+        screening=Screening(families=("electron",), processes=("excitation",), layers=("energy",)),
+        conditions=Conditions(collision_energy_eV=2, collision_energy_frame="com"),
+        limits=Limits(max_atoms=1, max_depth=1),
+    )
+    offered = tuple(reversed(records)) if reverse else records
+    result = analyze(case, EvidenceCatalog(state_records=offered))
+    for reference in (ground, graph):
+        source = result.query(
+            DataRequest(upper.id, "excitation_energy_eV", related_state=reference.id)
+        ).document()
+        assert (source["status"], source["value"]) == ("available", 1)
+    point = result.query(
+        DataRequest(requested.candidate.id, "state_energy_difference_eV")
+    ).document()
+    assert (point["status"], point["value"]) == ("available", 1)
+    assert calculation_record_reference(records[-1]) not in point["selected_record_refs"]
+    assert isotope_upper.id not in result.candidates.states
+    assert (
+        result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
+    )
+    saved = write(tmp_path, result)
+    assert read(tmp_path, verify_views=True) == saved
+    state = next(row for row in saved["states"] if row["id"] == upper.id)
+    declared = {
+        record["record_id"]: record["properties"]["excitation_energy_eV"]
+        for record in state["evidence"]["records"]
+    }
+    assert set(declared) == {"bare-reference", "graph-reference"}
+    assert {prop["related_state"] for prop in declared.values()} == {ground.id, graph.id}
+    assert {prop["value"] for prop in declared.values()} == {1}
+
+
+@pytest.mark.parametrize("layers", [("energy",), ("state", "energy"), ("energy", "state")])
+@pytest.mark.parametrize("mode", ["unassigned_transfer", "elastic", "fixed_point"])
+def test_equal_state_domain_names_need_internal_preservation_for_actual_zero(
+    tmp_path, layers, mode
+):
+    state = parse_state_id(
+        "CO(X1Sigma+, v=0, J=0, e, +, hundb:Fi=1, hundb:N=0)" if mode == "fixed_point" else "CO"
+    )
+    process = "elastic" if mode == "elastic" else "level_transfer"
+    requested = RequestedReaction(f"e + {state.id} -> e + {state.id}", process)
+    result = analyze(
+        Case(
+            "same domain is not an internal-state correlation",
+            ("CO",),
+            supplies=("e", state.id),
+            reactions=(requested,),
+            conditions=Conditions(collision_energy_eV=1, collision_energy_frame="com"),
+            limits=Limits(max_depth=1, max_atoms=2),
+            screening=Screening(families=("electron",), processes=(process,), layers=layers),
+        ),
+        EvidenceCatalog(),
+    )
+    reference = result.query(DataRequest(requested.candidate.id, "state_energy_difference_eV"))
+    actual = result.query(
+        DataRequest(
+            requested.candidate.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+        )
+    ).document()
+    margin = result.query(
+        DataRequest(
+            requested.candidate.id,
+            "collision_energy_margin_eV",
+            conditions={"collision_energy_eV": 1, "collision_energy_frame": "com"},
+        )
+    ).document()
+    assert (reference.document()["status"], reference.document()["value"]) == ("available", 0)
+    claim = result.evaluation.reaction_assessments[requested.candidate.id]["energy"]
+    if mode == "unassigned_transfer":
+        assert actual["value"] is None
+        assert margin["value"] is None
+        assert claim.verdict == "unknown"
+        assert {(need.responsibility, need.quantity) for need in claim.requirements} == {
+            ("external_models", "internal_state_preservation")
+        }
+    else:
+        assert (actual["status"], actual["value"]) == ("available", 0)
+        assert (margin["status"], margin["value"]) == ("available", 1)
+        assert claim.verdict == "pass"
+    saved = write(tmp_path, result)
+    assert read(tmp_path, verify_views=True) == saved
+
+
+@pytest.mark.parametrize("holds_collider", [False, True])
+def test_changing_event_needs_a_role_to_cancel_its_coarse_internal_spectator(holds_collider):
+    helium, ion, collider = (parse_state_id(name) for name in ("He", "He+", "CO"))
+    reaction = _reaction(
+        "ionization with an unassigned molecular spectator",
+        (helium.id, collider.id),
+        (ion.id, collider.id, "e"),
+        "neutral",
+        "collision_ionization",
+        transformation={
+            "kind": "collision_ionization",
+            "parent": helium.id,
+            "product": ion.id,
+            "collider": collider.id,
+            "collider_product": collider.id,
+        }
+        if holds_collider
+        else {},
+    )
+    record = StateRecord(
+        "synthetic ionization",
+        helium,
+        properties={"ionization_energy_eV": _prop(1, review_scope=("ionization_energy_eV",))},
+    )
+    result = _evaluate(reaction, (helium, ion, collider), (record,), energy=2, layers=("energy",))
+    assert quantity_payload(result, reaction.id, "state_energy_difference_eV").value == 1
+    actual = _total_difference(result, reaction.id)
+    claim = result.reaction_assessments[reaction.id]["energy"]
+    if holds_collider:
+        assert actual.value == 1
+        assert claim.verdict == "pass"
+    else:
+        assert actual.value is None
+        assert claim.verdict == "unknown"
+        assert {need.target for need in claim.requirements} == {collider.id}
+
+
+def test_elastic_holding_preserves_both_identical_coarse_participants():
+    molecule = parse_state_id("CO")
+    reaction = _reaction(
+        "identical coarse elastic partners",
+        (molecule.id, molecule.id),
+        (molecule.id, molecule.id),
+        "neutral",
+        "elastic",
+    )
+    result = _evaluate(reaction, (molecule,), energy=1, layers=("energy",))
+    assert _total_difference(result, reaction.id).value == 0
+    assert result.reaction_assessments[reaction.id]["energy"].verdict == "pass"
+
+
+@pytest.mark.parametrize("layers", [("energy",), ("state", "energy"), ("energy", "state")])
+def test_known_particle_gap_is_independent_of_an_unproved_coarse_collider(tmp_path, layers):
+    ground, lower, upper, collider = (
+        parse_state_id(name) for name in ("Ne", "Ne@lower", "Ne@upper", "H2")
+    )
+    records = tuple(
+        StateRecord(
+            state.id,
+            state,
+            properties={
+                "excitation_energy_eV": _prop(
+                    value,
+                    definition="level_energy_above_ground",
+                    related_state=ground.id,
+                    review_scope=("excitation_energy_eV",),
+                )
+            },
+        )
+        for state, value in ((lower, 1), (upper, 2))
+    )
+    requested = RequestedReaction(
+        f"{upper.id} + {collider.id} -> {lower.id} + {collider.id}", "quenching"
+    )
+    result = analyze(
+        Case(
+            "particle gap without an event's spectator correlation",
+            ("Ne", "H2"),
+            supplies=(upper.id,),
+            reactions=(requested,),
+            conditions=Conditions(collision_energy_eV=2, collision_energy_frame="com"),
+            limits=Limits(max_depth=1, max_atoms=2),
+            screening=Screening(families=("neutral",), processes=("quenching",), layers=layers),
+        ),
+        EvidenceCatalog(state_records=records),
+    )
+    gap = result.query(DataRequest(requested.candidate.id, "level_gap_1_eV")).document()
+    assert (gap["status"], gap["value"]) == ("available", -1)
+    reference = result.query(
+        DataRequest(requested.candidate.id, "state_energy_difference_eV")
+    ).document()
+    assert (reference["status"], reference["value"]) == ("available", -1)
+    actual = result.query(
+        DataRequest(
+            requested.candidate.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+        )
+    ).document()
+    assert actual["value"] is None
+    claims = result.evaluation.reaction_assessments[requested.candidate.id]
+    assert claims["consistency"].verdict == "pass"
+    assert claims["energy"].verdict == "unknown"
+    assert {(need.target, need.responsibility) for need in claims["energy"].requirements} == {
+        (collider.id, "external_models")
+    }
+    assert not any(
+        dependency["quantity"] == "state_energy_difference_eV"
+        for dependency in gap.get("dependency_requests", ())
+    )
+    saved = write(tmp_path, result)
+    assert read(tmp_path, verify_views=True) == saved

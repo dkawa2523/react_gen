@@ -63,7 +63,9 @@ def pathway_png(
     state_names: dict[str, str],
     reactions: list[dict],
     pathways: dict,
+    quantities: dict[str, dict[str, dict]],
     selection: str = "",
+    reaction_scope: str = "candidates",
     screening: dict | None = None,
     exploration_status: str = "",
     exploration_complete: bool | None = None,
@@ -106,6 +108,7 @@ def pathway_png(
         reactions, state_by_id, target or pathway.target, scope, analysis[mode]["excluded"]
     )
     query_notes: dict[str, object] = {
+        "reaction_scope": reaction_scope,
         "unconfirmed_states": unconfirmed,
         "state_claims": state_claims,
         "skipped_requested_expansions": skipped,
@@ -121,6 +124,7 @@ def pathway_png(
         reachability,
         state_by_id,
         state_names,
+        quantities,
         requested_target=target,
         case_name=case_name,
         scope=f"{view_label} · Selected reactions" if selection else view_label,
@@ -238,6 +242,7 @@ def _render_pathway(
     reachability: Reachability,
     states: dict[str, dict],
     names: dict[str, str],
+    quantities: dict[str, dict[str, dict]],
     *,
     requested_target: str | None,
     case_name: str,
@@ -252,7 +257,10 @@ def _render_pathway(
     fonts = _Fonts()
     measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     by_id = {reaction["id"]: reaction for reaction in reactions}
-    labels = {key: _node_labels(node, by_id, names, measure, fonts) for key, node in nodes.items()}
+    labels = {
+        key: _node_labels(node, by_id, names, measure, fonts, quantities)
+        for key, node in nodes.items()
+    }
     node_height = _node_height(labels, edges)
     positions, lanes = _node_positions(nodes, edges, node_height)
     width = max(760, 96 + max((x for x, _ in positions.values()), default=0) + REACTION_WIDTH)
@@ -275,6 +283,7 @@ def _node_labels(
     names: dict[str, str],
     draw: ImageDraw.ImageDraw,
     fonts: _Fonts,
+    quantities: dict[str, dict[str, dict]],
 ) -> tuple[list[str], list[str]]:
     primary = names.get(node.subject, node.subject)
     detail = {
@@ -286,8 +295,8 @@ def _node_labels(
     }.get(node.role, "")
     if node.role == "reaction":
         reaction = reactions[node.subject]
-        primary = reaction["reaction_type"].capitalize()
-        energy = energy_values(reaction)
+        primary = reaction["process"].replace("_", " ").capitalize()
+        energy = energy_values(reaction, quantities.get(reaction["id"], {}))
         value, frame = energy["relative_collision_energy_eV"], "COM"
         if value is None:
             value = energy["incident_energy_eV"]

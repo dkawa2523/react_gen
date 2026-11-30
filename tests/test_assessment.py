@@ -6,26 +6,27 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import consistency_claim, expand_case, quantity_payload
 
 from reactgen.assessment import (
     assess_reaction_evidence,
-    assess_state,
     assess_thermochemistry,
     evaluate,
     kinetics_assessment,
 )
-from reactgen.case import Case, Conditions, Limits, RequestedReaction
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
-from reactgen.generate import candidates
+from reactgen.fragmentation import canonical_fragment_reaction
 from reactgen.model import CandidateSet, ReactionCandidate, Term, reaction_id
 from reactgen.numeric import data_use
 from reactgen.pipeline import analyze
 from reactgen.process import (
-    assess_consistency,
     checked_balance,
     conservation_assessment,
     equation_assessment,
+    reaction_declaration_matches,
 )
 from reactgen.records import (
     NumericDataset,
@@ -35,6 +36,7 @@ from reactgen.records import (
     Uncertainty,
     normalized_dataset,
 )
+from reactgen.state_support import assess_state_support
 from reactgen.units import EV_PER_K, JOULE_PER_EV
 
 
@@ -71,10 +73,10 @@ def test_mapped_cid_requires_the_declared_collider_to_remain_unchanged() -> None
     )
     # The equation permits a CID interpretation but the declared map changes
     # the collider. That map belongs to the level-transfer interpretation.
-    assert assess_consistency(replace(reaction, transformation={}), states).verdict == "pass"
-    assert assess_consistency(reaction, states).verdict == "fail"
+    assert consistency_claim(replace(reaction, transformation={}), states).verdict == "pass"
+    assert consistency_claim(reaction, states).verdict == "fail"
     changed = replace(reaction, process="dissociation_with_level_transfer")
-    assert assess_consistency(changed, states).verdict == "pass"
+    assert consistency_claim(changed, states).verdict == "pass"
 
 
 @pytest.mark.parametrize(
@@ -98,8 +100,8 @@ def test_heavy_electron_release_checks_charge_and_inventory(
         (Term(product.id), Term(collider.id), Term(electron.id)),
         "ion",
     )
-    assert assess_consistency(reaction, states).verdict == "pass"
-    assert assess_consistency(replace(reaction, process=wrong), states).verdict == "fail"
+    assert consistency_claim(reaction, states).verdict == "pass"
+    assert consistency_claim(replace(reaction, process=wrong), states).verdict == "fail"
 
 
 @pytest.mark.parametrize(
@@ -133,6 +135,87 @@ def test_distinct_fragment_exit_classes_share_equation_accounting(
     assert all(assessments["conservation"].verdict == "pass" for assessments in claims.values())
 
 
+@pytest.mark.parametrize("selected", ["ion_pair_formation", "collision_induced_dissociation"])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_ion_pair_and_cid_share_one_proved_branch(selected, explicit):
+    pair = RequestedReaction("Ar+ + F2 -> Ar+ + F+ + F-", "ion_pair_formation")
+    cid = RequestedReaction("F2 + Ar+ -> F- + Ar+ + F+", "collision_induced_dissociation")
+    assert cid.candidate.id != pair.candidate.id
+    assert cid.candidate.process == "collision_induced_dissociation"
+    result = analyze(
+        Case(
+            "ion pair",
+            ("F2",),
+            supplies=("Ar+",),
+            limits=Limits(max_depth=1),
+            reactions=(cid,) if explicit else (),
+            screening=Screening(families=("ion",), processes=("ion:" + selected,)),
+        ),
+        EvidenceCatalog(),
+    )
+    matches = [
+        reaction
+        for reaction in result.candidates.reactions.values()
+        if reaction.equation_key == pair.candidate.equation_key
+    ]
+    assert [reaction.id for reaction in matches] == [pair.candidate.id]
+    if explicit:
+        assert (
+            result.bind_request(DataRequest(cid.candidate.id, "state_energy_difference_eV")).target
+            == pair.candidate.id
+        )
+        assert result.metadata["reaction_aliases"][cid.candidate.id] == pair.candidate.id
+        assert cid.candidate.process == "collision_induced_dissociation"
+    if selected == "ion_pair_formation":
+        assert all(r.process == "ion_pair_formation" for r in result.candidates.reactions.values())
+    assert (
+        result.evaluation.reaction_assessments[pair.candidate.id]["consistency"].verdict == "pass"
+    )
+    assert reaction_declaration_matches(
+        {"reaction": cid.equation, "family": "ion", "type": "collision_induced_dissociation"},
+        matches[0],
+    )
+    assert not reaction_declaration_matches({"type": "dissociative_charge_transfer"}, matches[0])
+
+
+def test_capture_ion_pair_keeps_its_recombination_process():
+    requested = RequestedReaction("e + F2+ -> F+ + F-", "dissociative_recombination")
+    generated = expand_case(
+        Case(
+            "generation",
+            ("F2",),
+            limits=Limits(max_depth=1),
+            supplies=("e", "F2+"),
+            screening=Screening(processes=("electron:dissociative_recombination",)),
+        )
+    )
+    reaction = generated.reactions[requested.candidate.id]
+    assert reaction.process == "dissociative_recombination"
+    assert consistency_claim(reaction, generated).verdict == "pass"
+
+
+def test_ion_pair_classification_does_not_repair_wrong_roles_or_charge_transfer():
+    requested = RequestedReaction("Ar+ + F2 -> Ar+ + F+ + F-", "ion_pair_formation")
+    states = {state.id: state for state in requested.states}
+    wrong = replace(
+        requested.candidate,
+        process="collision_induced_dissociation",
+        transformation={
+            "kind": "collision_partition",
+            "parent": "Ar+@ground",
+            "collider": "F2@ground",
+            "collider_product": "Ar+@ground",
+            "fragments": ["F+@ground", "F-@ground"],
+            "outgoing_electrons": 0,
+        },
+    )
+    assert canonical_fragment_reaction(wrong, states).process == "collision_induced_dissociation"
+    assert consistency_claim(wrong, CandidateSet(states)).verdict == "fail"
+    transfer = RequestedReaction("Ar+ + F2 -> Ar + F+ + F", "ion_pair_formation")
+    transfer_states = CandidateSet({state.id: state for state in transfer.states})
+    assert consistency_claim(transfer.candidate, transfer_states).verdict == "fail"
+
+
 def test_explicit_atomic_structure_preserves_electron_charge_change_candidates() -> None:
     result = analyze(
         Case(
@@ -162,9 +245,9 @@ def test_charge_change_compares_nuclear_connectivity_across_electronic_structure
     isomer = candidate_state(composition, 1, structure="smiles:C[O+]C")
     states = CandidateSet(states={s.id: s for s in (parent, ion, isomer, electron_state())})
     reaction = _reaction("ionization", (Term("e"), Term(parent.id)), (Term("e", 2), Term(ion.id)))
-    assert assess_consistency(reaction, states).verdict == "pass"
+    assert consistency_claim(reaction, states).verdict == "pass"
     changed = replace(reaction, products=(Term("e", 2), Term(isomer.id)))
-    assert assess_consistency(changed, states).verdict == "fail"
+    assert consistency_claim(changed, states).verdict == "fail"
 
 
 def test_charge_exchange_preserves_formula_candidates_from_explicit_structures() -> None:
@@ -209,12 +292,12 @@ def test_charge_exchange_checks_isotope_identity_per_partner() -> None:
                 "charge_change": -1,
             },
         )
-        assert assess_consistency(reaction, states).verdict == expected
+        assert consistency_claim(reaction, states).verdict == expected
 
 
 def test_unbalanced_explicit_electron_relation_cannot_supply_a_state_gap() -> None:
     ground = candidate_state({"Ar": 1}, 0)
-    upper = candidate_state({"Ar": 1}, 0, "resolved", label="upper", resolution="resolved")
+    upper = candidate_state({"Ar": 1}, 0, "electronic", label="upper", scope="level")
     reaction = _reaction(
         "excitation",
         (Term("e"), Term(ground.id)),
@@ -256,7 +339,7 @@ def test_unbalanced_explicit_electron_relation_cannot_supply_a_state_gap() -> No
     result = evaluate(
         generated, EvidenceCatalog(reaction_records=(record, malformed)), Conditions()
     )
-    difference = result.thermochemical_calculations[reaction.id]["state_energy_difference_eV"]
+    difference = quantity_payload(result, reaction.id, "state_energy_difference_eV")
     assert difference.value == 2
     assert [term["record_id"] for term in difference.inputs] == [record.id]
 
@@ -289,13 +372,14 @@ def test_only_a_pure_energy_relation_can_omit_the_zero_reference_electron() -> N
         (replace(relation, channel_scope="product_resolved"), None),
     ):
         evaluation = evaluate(generated, EvidenceCatalog(reaction_records=(record,)), Conditions())
-        difference = evaluation.thermochemical_calculations[reaction.id][
-            "state_energy_difference_eV"
-        ]
+        difference = quantity_payload(evaluation, reaction.id, "state_energy_difference_eV")
         assert difference.value == expected
 
 
-def test_element_imbalance_cannot_cancel_between_source_relations() -> None:
+@pytest.mark.parametrize(
+    "definition", ["products_minus_reactants", TOTAL_INTERNAL_STATE_DIFFERENCE]
+)
+def test_element_imbalance_cannot_cancel_between_source_relations(definition) -> None:
     hydrogen, chlorine, bromine, fluorine = (
         candidate_state({symbol: 1}, 0) for symbol in ("H", "Cl", "Br", "F")
     )
@@ -327,7 +411,7 @@ def test_element_imbalance_cannot_cancel_between_source_relations() -> None:
                             value,
                             "eV",
                             tier="reviewed",
-                            definition="products_minus_reactants",
+                            definition=definition,
                             review_scope=("delta_e_eV",),
                         )
                     },
@@ -338,12 +422,23 @@ def test_element_imbalance_cannot_cancel_between_source_relations() -> None:
             EvidenceCatalog(reaction_records=tuple(records)),
             Conditions(collision_energy_eV=0, collision_energy_frame="com"),
         )
-        difference = evaluation.thermochemical_calculations[transfer.id][
-            "state_energy_difference_eV"
-        ]
+        request = DataRequest(
+            transfer.id,
+            "state_energy_difference_eV",
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+            if definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+            else None,
+        )
+        difference = (
+            evaluation.quantity_results[request.key].payload
+            if definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+            else quantity_payload(evaluation, transfer.id, "state_energy_difference_eV")
+        )
         assert difference.value == expected
         assert evaluation.reaction_assessments[transfer.id]["energy"].verdict == (
-            "unknown" if expected is None else "pass"
+            "pass"
+            if expected is not None and definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+            else "unknown"
         )
 
 
@@ -426,7 +521,10 @@ def test_reviewed_mass_does_not_establish_anion_existence() -> None:
 
 
 def test_self_collision_quenching_preserves_classification() -> None:
-    ground, metastable = (candidate_state({"Ar": 1}, 0, kind) for kind in ("ground", "metastable"))
+    ground = candidate_state({"Ar": 1}, 0)
+    metastable = candidate_state(
+        {"Ar": 1}, 0, "electronic", scope="hypothesis", lifetime_class="metastable"
+    )
     states = CandidateSet({state.id: state for state in (ground, metastable)})
     reaction = _reaction(
         "quenching",
@@ -434,7 +532,7 @@ def test_self_collision_quenching_preserves_classification() -> None:
         (Term(ground.id), Term(metastable.id)),
         "neutral",
     )
-    assert assess_consistency(reaction, states).verdict == "pass"
+    assert consistency_claim(reaction, states).verdict == "pass"
 
 
 def test_surface_charge_reservoir_is_explicit_in_the_conclusion() -> None:
@@ -447,23 +545,21 @@ def test_surface_charge_reservoir_is_explicit_in_the_conclusion() -> None:
         "surface",
         surface="wall",
     )
-    result = assess_consistency(reaction, states)
+    result = consistency_claim(reaction, states)
     assert result.verdict == "pass"
     assert "surface charge reservoir:wall" in result.basis
     assert "charge conservation" not in result.basis
 
 
 def test_state_existence_does_not_depend_on_unrelated_resolved_candidates() -> None:
-    generated = candidates(("Ar",))
-    state = generated.states["Ar@metastable"]
+    generated = expand_case(Case("generation", ("Ar",)))
+    state = candidate_state({"Ar": 1}, 0, "electronic", label="4s", scope="level")
     evidence = _state_evidence(state)
-    before = assess_state(state, evidence, generated)
-    four_p = candidate_state(
-        {"Ar": 1}, charge=0, kind="resolved", label="4p", resolution="resolved"
-    )
+    before = assess_state_support(state, generated.states, {state.id: evidence})["state"]
+    four_p = candidate_state({"Ar": 1}, charge=0, kind="electronic", label="4p", scope="level")
     changed = replace(generated, states=generated.states | {four_p.id: four_p})
     assert before.verdict == "pass"
-    assert assess_state(state, evidence, changed) == before
+    assert assess_state_support(state, changed.states, {state.id: evidence})["state"] == before
 
 
 @pytest.mark.parametrize(
@@ -479,18 +575,21 @@ def test_state_existence_does_not_depend_on_unrelated_resolved_candidates() -> N
 def test_affinity_inference_uses_declared_units_and_strictly_positive_binding(
     unit: str, value: float, expected: str
 ) -> None:
-    generated = candidates(("Ar",))
+    generated = expand_case(Case("generation", ("Ar",)))
     state = generated.states["Ar-@ground"]
     parent = generated.states["Ar@ground"]
     prop = Property(value, unit, tier="reviewed", review_scope=("electron_affinity_eV",))
     all_evidence = {parent.id: _state_evidence(parent, properties={"electron_affinity_eV": prop})}
     assert (
-        assess_state(state, StateEvidence("none", ()), generated, all_evidence).verdict == expected
+        assess_state_support(
+            state, generated.states, {**all_evidence, state.id: StateEvidence("none", ())}
+        )["electron_binding"].verdict
+        == expected
     )
 
 
 def test_conflicting_state_properties_are_not_selected_by_input_order() -> None:
-    generated = candidates(("Ar",))
+    generated = expand_case(Case("generation", ("Ar",)))
     state, parent = generated.states["Ar-@ground"], generated.states["Ar@ground"]
     records = tuple(
         _state_evidence(
@@ -506,16 +605,52 @@ def test_conflicting_state_properties_are_not_selected_by_input_order() -> None:
     for ordering in (records, tuple(reversed(records))):
         evidence = {parent.id: StateEvidence("exact", ordering)}
         assert (
-            assess_state(state, StateEvidence("none", ()), generated, evidence).verdict == "unknown"
+            assess_state_support(
+                state, generated.states, {**evidence, state.id: StateEvidence("none", ())}
+            )["electron_binding"].verdict
+            == "unknown"
         )
 
 
+def test_identity_existence_and_binding_are_fixed_independent_propositions() -> None:
+    neutral, anion = (candidate_state({"F": 1}, charge) for charge in (0, -1))
+    affinity = Property(-0.5, "eV", tier="reviewed", review_scope=("electron_affinity_eV",))
+    neutral_record = _state_evidence(
+        neutral, properties={"electron_affinity_eV": affinity}
+    ).records[0]
+    states = {state.id: state for state in (neutral, anion, electron_state())}
+    catalog = EvidenceCatalog(state_records=(neutral_record,))
+    evidence = {name: catalog.state(state) for name, state in states.items()}
+    claims = assess_state_support(anion, states, evidence)
+    assert claims["identity"].proposition == "state_identity_resolution"
+    assert claims["identity"].verdict == "pass"
+    assert claims["state"].proposition == "state_existence_support"
+    assert claims["state"].verdict == "unknown"
+    assert claims["electron_binding"].proposition == "ground_anion_electron_binding"
+    assert claims["electron_binding"].verdict == "fail"
+
+    reaction = _reaction("attachment", (Term("e"), Term(neutral.id)), (Term(anion.id),))
+    observed = EvidenceCatalog(state_records=(neutral_record, _state_evidence(anion).records[0]))
+    result = evaluate(
+        CandidateSet(states, {reaction.id: reaction}), observed, Conditions(), layers=("state",)
+    )
+    participant = result.reaction_assessments[reaction.id]
+    assert participant["identity"].proposition == "participant_state_identity"
+    assert participant["identity"].verdict == "pass"
+    assert participant["state"].proposition == "participant_state_support"
+    assert participant["state"].verdict == "pass"
+    assert (
+        participant["electron_binding"].proposition == "participant_ground_anion_electron_binding"
+    )
+    assert participant["electron_binding"].verdict == "fail"
+
+
 @pytest.mark.parametrize(
-    ("tier", "resolution"),
-    [("imported", "resolved"), ("reviewed", "lumped"), ("reviewed", "resolved")],
+    ("tier", "scope"),
+    [("imported", "level"), ("reviewed", "group"), ("reviewed", "level")],
 )
-def test_penning_deficit_is_not_an_unconditional_prohibition(tier: str, resolution: str) -> None:
-    excited = candidate_state({"Ar": 1}, 0, kind="electronic", label="level", resolution=resolution)
+def test_penning_deficit_is_not_an_unconditional_prohibition(tier: str, scope: str) -> None:
+    excited = candidate_state({"Ar": 1}, 0, kind="electronic", label="level", scope=scope)
     target = candidate_state({"O": 2}, 0)
     ion = candidate_state({"O": 2}, charge=1)
     ground = candidate_state({"Ar": 1}, 0)
@@ -720,7 +855,7 @@ def test_zero_measurement_absolute_uncertainty_is_converted_with_its_unit() -> N
 
 
 def test_affinity_uncertainty_crossing_zero_cannot_decide_binding() -> None:
-    generated = candidates(("Ar",))
+    generated = expand_case(Case("generation", ("Ar",)))
     state, parent = generated.states["Ar-@ground"], generated.states["Ar@ground"]
     affinity = Property(
         0.5,
@@ -730,7 +865,12 @@ def test_affinity_uncertainty_crossing_zero_cannot_decide_binding() -> None:
         review_scope=("electron_affinity_eV",),
     )
     evidence = {parent.id: _state_evidence(parent, properties={"electron_affinity_eV": affinity})}
-    assert assess_state(state, StateEvidence("none", ()), generated, evidence).verdict == "unknown"
+    assert (
+        assess_state_support(
+            state, generated.states, {**evidence, state.id: StateEvidence("none", ())}
+        )["electron_binding"].verdict
+        == "unknown"
+    )
 
 
 @pytest.mark.parametrize(
@@ -753,13 +893,18 @@ def test_affinity_uncertainty_crossing_zero_cannot_decide_binding() -> None:
 def test_invalid_uncertainty_cannot_change_binding_or_support_a_rate(
     uncertainty: Uncertainty,
 ) -> None:
-    generated = candidates(("Ar",))
+    generated = expand_case(Case("generation", ("Ar",)))
     state, parent = generated.states["Ar-@ground"], generated.states["Ar@ground"]
     affinity = Property(
         0.5, "eV", tier="reviewed", uncertainty=uncertainty, review_scope=("electron_affinity_eV",)
     )
     evidence = {parent.id: _state_evidence(parent, properties={"electron_affinity_eV": affinity})}
-    assert assess_state(state, StateEvidence("none", ()), generated, evidence).verdict == "unknown"
+    assert (
+        assess_state_support(
+            state, generated.states, {**evidence, state.id: StateEvidence("none", ())}
+        )["electron_binding"].verdict
+        == "unknown"
+    )
     result, use = _use(replace(_rate(), uncertainty=uncertainty))
     assert result.verdict == "fail"
     assert use.datasets[0].status == "invalid"
@@ -803,6 +948,7 @@ def test_table_and_arrhenius_values_are_compared_at_the_supplied_condition(tmp_p
     table = replace(
         _rate(id="table"),
         form="table",
+        parameters={},
         asset=normalized_dataset({"asset": path.name}, base=tmp_path).asset,
     )
     arrhenius = replace(
@@ -827,7 +973,10 @@ def test_table_numeric_errors_are_not_silently_skipped(tmp_path: Path) -> None:
     path = tmp_path / "bad.csv"
     path.write_text("T,k\n300,1e-15\n400,bad\n1000,2e-15\n", encoding="utf-8")
     dataset = replace(
-        _rate(), form="table", asset=normalized_dataset({"asset": path.name}, base=tmp_path).asset
+        _rate(),
+        form="table",
+        parameters={},
+        asset=normalized_dataset({"asset": path.name}, base=tmp_path).asset,
     )
     result, use = _use(dataset)
     assert result.verdict == "fail"
@@ -886,10 +1035,10 @@ def test_nonfinite_threshold_is_rejected_at_the_quantity_boundary(value: float) 
 def test_multivalent_step_ionization_is_a_valid_attested_process() -> None:
     first = candidate_state({"Ar": 1}, 1)
     second = candidate_state({"Ar": 1}, 2)
-    electron = candidates(("Ar",)).states["e"]
+    electron = expand_case(Case("generation", ("Ar",))).states["e"]
     reaction = _reaction("ionization", (Term("e"), Term(first.id)), (Term("e", 2), Term(second.id)))
     generated = CandidateSet({state.id: state for state in (first, second, electron)}, {})
-    assert assess_consistency(reaction, generated).verdict == "pass"
+    assert consistency_claim(reaction, generated).verdict == "pass"
 
 
 def test_state_excitation_is_not_charge_exchange() -> None:
@@ -903,7 +1052,7 @@ def test_state_excitation_is_not_charge_exchange() -> None:
         "ion",
     )
     generated = CandidateSet({state.id: state for state in (ion, excited_ion, target)}, {})
-    assert assess_consistency(reaction, generated).verdict == "fail"
+    assert consistency_claim(reaction, generated).verdict == "fail"
 
 
 @pytest.mark.parametrize(
@@ -921,7 +1070,7 @@ def test_state_excitation_is_not_charge_exchange() -> None:
 def test_named_binary_process_requires_its_participant_pattern(equation, process, verdict):
     requested = RequestedReaction(equation, process)
     states = CandidateSet({state.id: state for state in requested.states})
-    assert assess_consistency(requested.candidate, states).verdict == verdict
+    assert consistency_claim(requested.candidate, states).verdict == verdict
 
 
 @pytest.mark.parametrize("process", ["radical_recombination", "substitution", "net_group_transfer"])
@@ -939,7 +1088,7 @@ def test_group_role_map_cannot_approve_an_unrelated_or_empty_transformation(proc
             "group_charge": 0,
         },
     )
-    assert assess_consistency(mapped, states).verdict == "fail"
+    assert consistency_claim(mapped, states).verdict == "fail"
 
 
 @pytest.mark.parametrize(
@@ -954,7 +1103,7 @@ def test_group_transfer_preserves_the_retained_nuclides(fluoro_silicon, chloro_s
         "net_group_transfer",
     )
     states = CandidateSet({state.id: state for state in requested.states})
-    assert assess_consistency(requested.candidate, states).verdict == verdict
+    assert consistency_claim(requested.candidate, states).verdict == verdict
 
 
 @pytest.mark.parametrize(
@@ -985,4 +1134,4 @@ def test_group_exchange_preserves_nuclides_outside_the_declared_groups(
     }
     for declared in (role_map, role_map | {"partner_products": [first.id, second.id]}):
         reaction = replace(requested.candidate, transformation=declared)
-        assert assess_consistency(reaction, states).verdict == verdict
+        assert consistency_claim(reaction, states).verdict == verdict

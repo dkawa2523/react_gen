@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import calculation_payloads, quantity_payload
 
 from reactgen import export, yamlio
 from reactgen.assessment import evaluate
@@ -13,7 +14,7 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess
+from reactgen.quantities import resolve
 from reactgen.records import FormationReference, Property, SourceRef, StateRecord, Thermo
 from reactgen.selection import STATE_QUANTITIES, DataSelection
 
@@ -81,14 +82,14 @@ def run(records, selection=None, temperature=300, quantities=("delta_h_eV", "del
     conditions = Conditions(gas_temperature_K=temperature)
     result = evaluate(candidates, catalog, conditions, selection)
     for quantity in quantities:
-        assess(
+        resolve(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=result,
             catalog=catalog,
             conditions=conditions,
             selection=selection,
-        )
+        ).document()
     return result
 
 
@@ -123,9 +124,9 @@ def test_hf_selection_resolves_one_quantity_and_keeps_all_raw_records(reverse):
     if reverse:
         records.reverse()
     unselected = run(records)
-    assert unselected.thermochemical_calculations["split"]["delta_h_eV"].status == "unavailable"
+    assert quantity_payload(unselected, "split", "delta_h_eV").status == "unavailable"
     selected = run(records, policy(providers=["local_lab", "external"]))
-    calculations = selected.thermochemical_calculations["split"]
+    calculations = calculation_payloads(selected, "split")
     assert calculations["delta_h_eV"].value == -3.0
     assert calculations["delta_g_eV"].status == "computed"
     evidence = selected.state_evidence[molecule.candidate.id]
@@ -143,7 +144,7 @@ def test_only_requests_allow_switching_between_external_and_local_records():
     records = (atom, molecule, local, local_atom)
     for provider, expected in (("external", -1.0), ("local_lab", -3.0)):
         selected = run(records, policy(mode="only", providers=[provider]))
-        assert selected.thermochemical_calculations["split"]["delta_h_eV"].value == expected
+        assert quantity_payload(selected, "split", "delta_h_eV").value == expected
 
 
 def test_prefer_does_not_choose_a_different_hf_reference_condition():
@@ -152,7 +153,7 @@ def test_prefer_does_not_choose_a_different_hf_reference_condition():
         molecule, formation_reference=FormationReference(500, "standard_elements", 100000)
     )
     selected = run((atom, molecule, local), policy(providers=["local_lab", "external"]))
-    calculation = selected.thermochemical_calculations["split"]["delta_h_eV"]
+    calculation = quantity_payload(selected, "split", "delta_h_eV")
     assert calculation.value == -1.0
     assert calculation.conditions["delta_h_reference_temperature_K"] == 298.15
     assert {item["record_id"] for item in calculation.inputs} == {
@@ -166,16 +167,16 @@ def test_preferred_unreviewed_or_invalid_value_cannot_hide_a_qualified_value():
     for changes in ({"tier": "imported"}, {"unit": "unsupported"}, {"status": "rejected"}):
         local = alternative(molecule, **changes)
         selected = run((atom, molecule, local), policy(providers=["local_lab", "external"]))
-        assert selected.thermochemical_calculations["split"]["delta_h_eV"].value == -1.0
+        assert quantity_payload(selected, "split", "delta_h_eV").value == -1.0
 
 
 def test_missing_requested_provider_is_a_selection_action_with_existing_values():
     _, records = inputs()
     selected = run(records, policy(mode="only", providers=["not_loaded"]))
-    calculation = selected.thermochemical_calculations["split"]["delta_h_eV"]
+    calculation = quantity_payload(selected, "split", "delta_h_eV")
     assert calculation.status == "unavailable"
     assert {item.responsibility for item in calculation.requirements} == {"source_selection"}
-    assert selected.thermochemical_calculations["split"]["delta_g_eV"].status == "computed"
+    assert quantity_payload(selected, "split", "delta_g_eV").status == "computed"
 
 
 @pytest.mark.parametrize(
@@ -198,7 +199,7 @@ def test_target_only_source_keeps_its_actual_missing_metadata(change, missing_qu
         }
     )
     selected = run((atom, molecule, local), request)
-    calculation = selected.thermochemical_calculations["split"]["delta_h_eV"]
+    calculation = quantity_payload(selected, "split", "delta_h_eV")
     assert calculation.status == "unavailable"
     assert {item.responsibility for item in calculation.requirements} == {"source_information"}
     assert missing_quantity in {item.quantity for item in calculation.requirements}
@@ -208,14 +209,14 @@ def test_fixed_state_record_is_explicit_and_does_not_qualify_unreviewed_values()
     _, (atom, molecule) = inputs()
     local = alternative(molecule, tier="imported")
     selected = run((atom, molecule, local), policy(record=local.record_id))
-    calculation = selected.thermochemical_calculations["split"]["delta_h_eV"]
+    calculation = quantity_payload(selected, "split", "delta_h_eV")
     assert calculation.value is None
     assert all(
         record.properties["enthalpy_formation_eV"].tier == "imported"
         for record in selected.state_evidence[molecule.candidate.id].records
         if record.record_id == local.record_id
     )
-    assert selected.thermochemical_calculations["split"]["delta_g_eV"].status == "computed"
+    assert quantity_payload(selected, "split", "delta_g_eV").status == "computed"
 
 
 def test_fixed_state_record_for_another_quantity_is_an_input_error():
@@ -238,15 +239,15 @@ def test_thermal_model_selection_uses_query_domain_and_preserves_hf():
         ),
     )
     selected = run((atom, molecule, local), policy("thermochemical_model", providers=["local_lab"]))
-    calculations = selected.thermochemical_calculations["split"]
+    calculations = calculation_payloads(selected, "split")
     assert calculations["delta_h_eV"].value == -1.0
     assert calculations["delta_g_eV"].value == pytest.approx(0, abs=1e-12)
     outside = replace(local, thermo=replace(local.thermo, t_min=500))
     fallback = run(
         (atom, molecule, outside), policy("thermochemical_model", providers=["local_lab"])
     )
-    assert fallback.thermochemical_calculations["split"]["delta_g_eV"].status == "computed"
-    assert fallback.thermochemical_calculations["split"]["delta_g_eV"].value != pytest.approx(0)
+    assert quantity_payload(fallback, "split", "delta_g_eV").status == "computed"
+    assert quantity_payload(fallback, "split", "delta_g_eV").value != pytest.approx(0)
 
 
 def test_nasa_standard_pressure_is_resolved_for_the_whole_reaction():
@@ -261,8 +262,8 @@ def test_nasa_standard_pressure_is_resolved_for_the_whole_reaction():
         ),
     )
     preference = policy("thermochemical_model", providers=["local_lab"])
-    selected = run((atom, molecule, local), preference).thermochemical_calculations["split"]
-    baseline = run((atom, molecule)).thermochemical_calculations["split"]
+    selected = calculation_payloads(run((atom, molecule, local), preference), "split")
+    baseline = calculation_payloads(run((atom, molecule)), "split")
     assert selected["delta_g_eV"] == baseline["delta_g_eV"]
     assert selected["delta_g_eV"].conditions["standard_pressure_Pa"] == 100000
     assert selected["delta_h_eV"].status == "computed"
@@ -273,7 +274,7 @@ def test_nasa_standard_pressure_is_resolved_for_the_whole_reaction():
         thermo=replace(atom.thermo, standard_pressure_Pa=101325),
     )
     with_two_references = run((atom_local, local, atom, molecule), preference)
-    gibbs = with_two_references.thermochemical_calculations["split"]["delta_g_eV"]
+    gibbs = quantity_payload(with_two_references, "split", "delta_g_eV")
     assert gibbs.status == "unavailable"
     assert gibbs.requirements[0].quantity == "thermochemical_model.standard_pressure_Pa"
     assert gibbs.requirements[0].responsibility == "source_selection"
@@ -282,9 +283,9 @@ def test_nasa_standard_pressure_is_resolved_for_the_whole_reaction():
         {"targets": {molecule.candidate.id: {"thermochemical_model": {"record": local.record_id}}}}
     )
     incomplete = run((atom, molecule, local), fixed)
-    assert incomplete.thermochemical_calculations["split"]["delta_g_eV"].status == "unavailable"
+    assert quantity_payload(incomplete, "split", "delta_g_eV").status == "unavailable"
     complete = run((atom, molecule, local, atom_local), fixed)
-    chosen = complete.thermochemical_calculations["split"]["delta_g_eV"]
+    chosen = quantity_payload(complete, "split", "delta_g_eV")
     assert chosen.status == "computed"
     assert chosen.conditions["standard_pressure_Pa"] == 101325
 
@@ -349,8 +350,8 @@ def test_target_record_override_preserves_other_species_global_fallback():
         }
     )
     selected = run((atom, molecule, local), request)
-    assert selected.thermochemical_calculations["split"]["delta_h_eV"].value == -3.0
-    assert selected.thermochemical_calculations["split"]["delta_g_eV"].status == "computed"
+    assert quantity_payload(selected, "split", "delta_h_eV").value == -3.0
+    assert quantity_payload(selected, "split", "delta_g_eV").status == "computed"
     assert request.for_quantity("enthalpy_formation_eV", atom.candidate.id).providers == (
         "external",
     )
@@ -421,33 +422,34 @@ def test_reaction_target_selection_keeps_other_reaction_candidates_independent()
     other = replace(dataset, id="external:other-reaction-rate")
     catalog = EvidenceCatalog(overlay_datasets={first: (dataset, local), second: (other,)})
     selected = analyze(replace(case, data_selection=request), catalog)
-    assert selected.evaluation.data_use[first].dataset_id == local.id
-    assert selected.evaluation.data_use[second].dataset_id == other.id
-    outcome = assess(
+    selected.query(DataRequest(first, "rate_coefficient"))
+    selected.query(DataRequest(second, "rate_coefficient"))
+    assert quantity_payload(selected.evaluation, first, "rate_coefficient").dataset_id == local.id
+    assert quantity_payload(selected.evaluation, second, "rate_coefficient").dataset_id == other.id
+    outcome = resolve(
         DataRequest(first, "rate_coefficient"),
         candidates=selected.candidates,
         evaluation=selected.evaluation,
         catalog=catalog,
         conditions=case.conditions,
         selection=request,
-    )
+    ).document()
     assert outcome["selection_policy"] == request.for_quantity("rate_coefficient", first).document()
     assert outcome["selected_record_refs"] == [local.id]
 
 
-@pytest.mark.parametrize("quantity", ["delta_h_standard_eV", "delta_g_standard_eV"])
+@pytest.mark.parametrize("quantity", ["delta_h_standard_eV", "delta_g_eV"])
 def test_standard_quantity_only_uses_the_actual_model_source_ancestry(quantity):
     _, records = inputs()
-    key = "delta_g_eV" if quantity == "delta_g_standard_eV" else quantity
-    baseline = run(records, quantities=(key,)).thermochemical_calculations["split"]
+    baseline = calculation_payloads(run(records, quantities=(quantity,)), "split")
     selected = run(
-        records, policy(quantity, mode="only", providers=["external"]), quantities=(key,)
+        records, policy(quantity, mode="only", providers=["external"]), quantities=(quantity,)
     )
-    assert selected.thermochemical_calculations["split"][key].value == baseline[key].value
+    assert quantity_payload(selected, "split", quantity).value == baseline[quantity].value
     excluded = run(
-        records, policy(quantity, mode="only", providers=["not_loaded"]), quantities=(key,)
+        records, policy(quantity, mode="only", providers=["not_loaded"]), quantities=(quantity,)
     )
-    assert excluded.thermochemical_calculations["split"][key].value is None
+    assert quantity_payload(excluded, "split", quantity).value is None
 
 
 def test_standard_quantity_only_requires_every_contributing_model_source():
@@ -458,6 +460,6 @@ def test_standard_quantity_only_requires_every_contributing_model_source():
         policy("delta_h_standard_eV", mode="only", providers=["external"]),
         quantities=("delta_h_standard_eV",),
     )
-    result = selected.thermochemical_calculations["split"]["delta_h_standard_eV"]
+    result = quantity_payload(selected, "split", "delta_h_standard_eV")
     assert result.value is None
     assert result.alternatives[0]["value"] is not None

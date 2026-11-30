@@ -11,18 +11,17 @@ range and once for the high one.
      ...                                                                       3
      ...                                                                       4
 
-The download is manual — Burcat's host rejects programmatic requests, measured
-2026-08-16 — but the file itself is stable, and that is what stopped these
-species being usable rather than the fetching.
+Phase and the common midpoint temperature are part of the original format:
+https://ansyshelp.ansys.com/public/Views/Secured/corp/v251/en/chemkin_in/ckin_therm_sec_defaut.html
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
 
-from acquire import download
-from acquire.results import Acquired
+from acquire.results import Acquired, read_thermochemistry_input
 from reactgen.data_requests import DataRequest
 
 WIDTH = 15  # each coefficient occupies fifteen columns
@@ -41,32 +40,43 @@ class Entry:
     t_min: float
     t_mid: float
     t_max: float
-
-
-def parse(path: str | Path) -> list[Entry]:
-    return parse_text(Path(path).read_text(encoding="utf-8", errors="replace"))
+    phase: str
+    charge: int
 
 
 def parse_text(text: str) -> list[Entry]:
     """Convert the same captured bytes that the acquisition operation archives."""
     lines = text.splitlines()
-    blocks = _blocks(lines)
-    return [entry for block in blocks if (entry := _entry(block)) is not None]
+    midpoint = None
+    for index, line in enumerate(lines):
+        if line.strip().split()[:1] not in (["THERMO"], ["THER"]):
+            continue
+        for following in lines[index + 1 :]:
+            if not following.strip() or following.lstrip().startswith("!"):
+                continue
+            temperatures = _fixed_fields(following, (10, 10, 10))
+            if len(temperatures) == 3:
+                midpoint = temperatures[1]
+            break
+        break
+    return [entry for block in _blocks(lines) if (entry := _entry(block, midpoint)) is not None]
 
 
 def _blocks(lines: list[str]) -> list[list[str]]:
     """Group the file into the four-line records the format is written in.
 
-    The line number sits in column 80 by the standard, but real files pad
-    differently, so the last non-space character is what is read.
+    The standard marker is in column 80. Shorter records can place that marker
+    at their last non-space character; extended compositions are rejected.
     """
 
     blocks: list[list[str]] = []
     current: list[str] = []
     for line in lines:
         stripped = line.rstrip()
-        marker = stripped[-1:] if stripped else ""
+        marker = line[79:80] if len(line) >= 80 else stripped[-1:]
         if marker == "1":
+            if stripped[80:]:
+                raise ValueError("CHEMKIN extended compositions after column 80 are not supported")
             current = [line]
         elif current and marker in {"2", "3", "4"}:
             current.append(line)
@@ -76,17 +86,23 @@ def _blocks(lines: list[str]) -> list[list[str]]:
     return blocks
 
 
-def _entry(block: list[str]) -> Entry | None:
+def _entry(block: list[str], default_midpoint: float | None = None) -> Entry | None:
     if len(block) != 4:
         return None
     head = block[0]
-    composition = _composition(head[ELEMENT_FIELD])
-    temperatures = _floats(head[TEMPERATURE_FIELD], 3)
-    coefficients = [value for line in block[1:] for value in _floats(line[:75], 0)]
-    if not composition or len(temperatures) != 3 or len(coefficients) < 14:
+    composition = _composition(head[ELEMENT_FIELD] + head[73:78])
+    temperatures = _fixed_fields(head[TEMPERATURE_FIELD], (10, 10, 8))
+    if not head[65:73].strip() and default_midpoint is not None and len(temperatures) == 2:
+        temperatures.append(default_midpoint)
+    coefficients = [value for line in block[1:] for value in _floats(line[:75])]
+    if not composition or len(temperatures) != 3 or len(coefficients) != 14:
         return None
 
     low, high, mid = temperatures
+    if not all(isfinite(t) for t in temperatures) or not 0 < low <= mid <= high:
+        return None
+    phase = {"G": "gas", "L": "liquid", "S": "solid"}.get(head[44:45], "unknown")
+    charge = -composition.pop("E", 0)
     # The file writes the high range first, then the low one.
     return Entry(
         name=head[:18].strip(),
@@ -96,29 +112,52 @@ def _entry(block: list[str]) -> Entry | None:
         t_min=low,
         t_mid=mid,
         t_max=high,
+        phase=phase,
+        charge=charge,
     )
 
 
 def _composition(field: str) -> dict[str, int]:
-    """Four ``symbol + count`` pairs of five columns each."""
+    """Standard five-column elemental fields, including the optional fifth."""
 
     counts: dict[str, int] = {}
-    for start in range(0, 20, 5):
+    for start in range(0, len(field), 5):
         chunk = field[start : start + 5]
         symbol = chunk[:2].strip().title()
         number = chunk[2:].strip()
         if not symbol or not number:
             continue
         try:
-            value = int(float(number))
-        except ValueError:
-            continue
+            declared = float(number)
+        except ValueError as error:
+            raise ValueError("CHEMKIN element count must be a finite integer") from error
+        if not isfinite(declared) or not declared.is_integer():
+            raise ValueError("CHEMKIN element count must be a finite integer")
+        value = int(declared)
+        if value < 0 and symbol != "E":
+            raise ValueError("CHEMKIN nuclear atom counts cannot be negative")
         if value:
             counts[symbol] = counts.get(symbol, 0) + value
     return counts
 
 
-def _floats(text: str, expected: int) -> list[float]:
+def _fixed_fields(text: str, widths: tuple[int, ...]) -> list[float]:
+    """Read adjacent full-width temperature fields without requiring spaces."""
+    values = []
+    start = 0
+    for width in widths:
+        token = text[start : start + width].strip()
+        start += width
+        if not token:
+            continue
+        try:
+            values.append(float(token))
+        except ValueError:
+            return []
+    return values
+
+
+def _floats(text: str) -> list[float]:
     """Fixed-width numbers, read a line at a time.
 
     Each coefficient line holds five fields of fifteen columns. Reading across
@@ -134,22 +173,12 @@ def _floats(text: str, expected: int) -> list[float]:
             values.append(float(chunk))
         except ValueError:
             continue
-    if expected and len(values) != expected:
-        return _loose(text)[:expected]
     return values
 
 
-def _loose(text: str) -> list[float]:
-    out = []
-    for token in text.split():
-        try:
-            out.append(float(token))
-        except ValueError:
-            continue
-    return out
-
-
-def records(entries: list[Entry], citation: str) -> list[dict]:
+def records(
+    entries: list[Entry], citation: str, standard_pressure_Pa: float | None = None
+) -> list[dict]:
     """Species records carrying the polynomial, for `rgen ingest`."""
 
     return [
@@ -161,26 +190,36 @@ def records(entries: list[Entry], citation: str) -> list[dict]:
                 "t_min": entry.t_min,
                 "t_mid": entry.t_mid,
                 "t_max": entry.t_max,
+                "phase": entry.phase,
+                "standard_pressure_Pa": standard_pressure_Pa,
             },
             "composition": entry.composition,
+            "charge": entry.charge,
+            "phase": entry.phase,
             "source": {"citation": citation},
         }
         for entry in entries
     ]
 
 
-def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
-    data = download.file_input("chemkin", inputs, out, requests)
-    if data.raw is None:
-        return data
-    raw = data.raw[0]
+def acquire(inputs: dict, _requests: tuple[DataRequest, ...], _out: Path) -> Acquired:
+    citation = inputs.get("citation", "CHEMKIN thermodynamic file; cite the original compilation")
+    data, raw = read_thermochemistry_input("chemkin", inputs)
+    pressure = inputs.get("standard_pressure_Pa")
+    if pressure is not None and (
+        isinstance(pressure, bool)
+        or not isinstance(pressure, int | float)
+        or not isfinite(pressure)
+        or pressure <= 0
+    ):
+        raise ValueError("standard_pressure_Pa must be a positive pressure in Pa")
     data.records = records(
         parse_text(raw.decode("utf-8", errors="replace")),
-        inputs.get("citation", "CHEMKIN thermodynamic file; cite the original compilation"),
+        citation,
+        pressure,
     )
-    data.kind = "state_thermochemistry"
     return data
 
 
-INPUT_FIELDS = frozenset(["catalog", "citation", "file", "source_id"])
-FILE_FIELDS = frozenset(["catalog", "file"])
+INPUT_FIELDS = frozenset(["citation", "file", "standard_pressure_Pa"])
+FILE_FIELDS = frozenset(["file"])

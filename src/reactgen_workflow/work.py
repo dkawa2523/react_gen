@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from reactgen import quantities
-from reactgen.case import Case, Conditions
 from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import DataRequest, normalize_request
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
+from reactgen.outcomes import assessment_by_proposition
 from reactgen.pathway import analyze_pathways
 from reactgen.pipeline import AnalysisResult, analyze
-from reactgen.reaction_selection import model_representation, selected_reactions
+from reactgen.reaction_selection import (
+    model_representation,
+    selected_reactions,
+    validate_verdict_selection,
+)
 from reactgen.result_data import delivery_completion, selection_view
 from reactgen.selection import DataSelection
 from reactgen.structure import StructureReference
@@ -25,6 +29,7 @@ class Delivery:
     coverage: list[dict]
     representation: dict
     required_keys: tuple[str, ...]
+    independent_keys: tuple[str, ...]
     selection_pending: list[dict]
     completion: dict[str, bool]
 
@@ -35,6 +40,7 @@ class Delivery:
             "coverage": self.coverage,
             "representation": self.representation,
             "required_keys": list(self.required_keys),
+            "independent_keys": list(self.independent_keys),
             "selection_pending": self.selection_pending,
             "completion": self.completion,
         }
@@ -44,22 +50,10 @@ class Delivery:
 class Work:
     catalog: EvidenceCatalog
     analysis: AnalysisResult
-    document: dict
-    scope: list[dict]
     goals: dict[str, DataRequest]
     requests: dict[str, DataRequest]
     forced_requests: dict[str, DataRequest]
-    pending_targets: list[str]
-    data_selection: DataSelection
     delivery: Delivery
-
-    @property
-    def outcomes(self) -> dict[str, dict]:
-        return {key: value.document() for key, value in self.analysis.quantity_results.items()}
-
-    @property
-    def selection_pending(self) -> list[dict]:
-        return self.delivery.selection_pending
 
 
 def evaluate(config: Config, catalog: EvidenceCatalog) -> Work:
@@ -70,9 +64,9 @@ def evaluate(config: Config, catalog: EvidenceCatalog) -> Work:
         | analysis.candidates.reactions.keys()
         | set(analysis.evaluation.calculation_reference_state_ids)
     )
-    unbound = bound.targets.keys() - known
+    unbound = bound.target_quantities().keys() - known
     quantity_targets = {
-        bind_request(request, analysis).target
+        analysis.bind_request(request).target
         for request in config.requirements.targets.values()
         if parse_state_id(request.target) is not None
     }
@@ -80,14 +74,13 @@ def evaluate(config: Config, catalog: EvidenceCatalog) -> Work:
     document = selection_view(analysis)
     structural, scope, decisions = _scope(document, config.selection)
     # Alternative population representations are assessed, not made AND goals.
-    assessed = _goals(config, analysis, [row for row in structural if _equation_allowed(row)])
+    independent = _independent_goals(config, analysis)
+    assessed = independent | _branch_goals(
+        config, analysis, [row for row in structural if _equation_allowed(row)]
+    )
     outcomes = {key: value.document() for key, value in analysis.quantity_results.items()}
     for name, request in assessed.items():
-        outcomes[name] = _assess(request, analysis, catalog, bound)
-    document = selection_view(analysis)
-    by_id = {row["id"]: row for row in document["reactions"]}
-    structural = [by_id[row["id"]] for row in structural]
-    scope = [by_id[row["id"]] for row in scope]
+        outcomes[name] = analysis.query(request, bound).document()
     supplied_keys = _requests_by_target(assessed)
     unresolved = {row["target"] for row in decisions}
     usable_ids = {
@@ -104,7 +97,7 @@ def evaluate(config: Config, catalog: EvidenceCatalog) -> Work:
         require_population_choice=bool(config.requirements.states or config.requirements.reactions),
     )
     model_rows = [row for row in scope if row["id"] not in representation["excluded"]]
-    goals = _goals(config, analysis, model_rows)
+    goals = independent | _branch_goals(config, analysis, model_rows)
     requests = dict(goals)
     forced = (
         dict(assessed)
@@ -118,24 +111,29 @@ def evaluate(config: Config, catalog: EvidenceCatalog) -> Work:
         requests.setdefault(request.key, request)
     for name, request in requests.items():
         if name not in outcomes:
-            outcomes[name] = _assess(request, analysis, catalog, bound)
-    _expand_requests(requests, outcomes, analysis, catalog, bound)
+            outcomes[name] = analysis.query(request, bound).document()
+    _expand_requests(requests, outcomes, analysis, bound)
     forced.update(requests)
-    _expand_requests(forced, outcomes, analysis, catalog, bound)
+    _expand_requests(forced, outcomes, analysis, bound)
     delivery = _delivery(
-        config, document, structural, scope, goals, outcomes, decisions, pending, representation
+        config,
+        document,
+        structural,
+        scope,
+        goals,
+        independent,
+        outcomes,
+        decisions,
+        pending,
+        representation,
     )
     analysis.delivery = delivery.document()
     return Work(
         catalog,
         analysis,
-        document,
-        scope,
         goals,
         requests,
         forced,
-        pending,
-        bound,
         delivery,
     )
 
@@ -144,23 +142,23 @@ def _expand_requests(
     requests: dict[str, DataRequest],
     outcomes: dict[str, dict],
     analysis: AnalysisResult,
-    catalog: EvidenceCatalog,
     selection: DataSelection,
 ) -> None:
     """Follow quantity-owned data dependencies without making them delivery goals."""
     pending_requests = list(requests)
     for name in pending_requests:
         for dependency in quantities.data_prerequisites(outcomes[name]):
-            request = bind_request(dependency, analysis)
+            request = analysis.bind_request(dependency)
             identifier = request.key
             if identifier not in requests:
                 requests[identifier] = request
                 if identifier not in outcomes:
-                    outcomes[identifier] = _assess(request, analysis, catalog, selection)
+                    outcomes[identifier] = analysis.query(request, selection).document()
                 pending_requests.append(identifier)
 
 
 def _scope(document: dict, selection: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    validate_verdict_selection(document, selection.get("verdicts", {}))
     filters = {name: value for name, value in selection.items() if name in {"family", "process"}}
     structural = selected_reactions(document, **filters)
     potential, pending = [], []
@@ -186,18 +184,22 @@ def _equation_allowed(row: dict) -> bool:
 def _decision(row: dict, verdicts: dict) -> tuple[bool, list[dict]]:
     pending = []
     for name, expected in verdicts.items():
-        actual = row["assessments"].get(name, {}).get("verdict")
+        match = assessment_by_proposition(row["assessments"], name)
+        if match is None:
+            return False, []
+        record = match[1]
+        actual = record.get("verdict")
         if actual == expected:
             continue
-        if actual not in (None, "unknown"):
+        if actual != "unknown":
             return False, []
         pending.append(
             {
                 "target": row["id"],
                 "judgment": name,
                 "expected": expected,
-                "actual": actual or "not_run",
-                "requirements": row["assessments"].get(name, {}).get("requirements", []),
+                "actual": actual,
+                "requirements": record.get("requirements", []),
             }
         )
     return True, pending
@@ -212,87 +214,53 @@ def _reachable(document: dict, rows: list[dict]) -> set[str]:
     return set(paths["conditioned"]["reaction_layers"])
 
 
-def _goals(config: Config, analysis: AnalysisResult, rows: list[dict]) -> dict[str, DataRequest]:
-    goals = {}
-    state_ids = {
-        term["species"] for row in rows for side in ("reactants", "products") for term in row[side]
-    }
-    state_ids.update(analysis.metadata["supply_state_ids"])
-    for target in sorted(state_ids - {"e"}):
-        for quantity in config.requirements.states:
-            request = bind_request(DataRequest(target, quantity), analysis)
-            goals[request.key] = request
-    for row in rows:
-        for quantity in config.requirements.reactions:
-            request = bind_request(DataRequest(row["id"], quantity), analysis)
-            goals[request.key] = request
+def _independent_goals(config: Config, analysis: AnalysisResult) -> dict[str, DataRequest]:
+    """Requests that survive even when the delivered graph contains no branches."""
+    goals = _state_goals(config, analysis, set(analysis.metadata["supply_state_ids"]))
     for request in config.requirements.targets.values():
-        request = bind_request(request, analysis)
+        request = analysis.bind_request(request)
         goals[request.key] = request
     for target, reference in config.case.structures.items():
         if isinstance(reference, StructureReference):
-            request = bind_request(DataRequest(target, "structure_identity"), analysis)
+            request = analysis.bind_request(DataRequest(target, "structure_identity"))
             goals[request.key] = request
     return goals
 
 
-def bind_request(request: DataRequest, analysis: AnalysisResult) -> DataRequest:
-    """Use final physical identities while retaining an explicitly requested point."""
-    request = normalize_request(request)
-    aliases = analysis.target_aliases
-    fields = quantities.condition_fields(request.quantity) | request.conditions.keys()
-    fields -= {
-        field
-        for field, reference in (
-            ("gas_temperature_K", "temperature_K"),
-            ("thermochemistry_standard_pressure_Pa", "standard_pressure_Pa"),
-        )
-        if reference in request.reference
+def _state_goals(
+    config: Config, analysis: AnalysisResult, state_ids: set[str]
+) -> dict[str, DataRequest]:
+    goals = {}
+    for target in sorted(state_ids - {"e"}):
+        for quantity in config.requirements.states:
+            request = analysis.bind_request(DataRequest(target, quantity))
+            goals[request.key] = request
+    return goals
+
+
+def _branch_goals(
+    config: Config, analysis: AnalysisResult, rows: list[dict]
+) -> dict[str, DataRequest]:
+    state_ids = {
+        term["species"] for row in rows for side in ("reactants", "products") for term in row[side]
     }
-    effective = analysis.input["conditions"]
-    if request.conditions:
-        case = replace(
-            Case.from_document(analysis.input),
-            conditions=Conditions.from_document(effective | request.conditions),
-        )
-        effective = case.bound_conditions(aliases).document()
-    conditions = {name: value for name, value in effective.items() if name in fields}
-    return replace(
-        request,
-        target=_bound_target(request.target, aliases),
-        related_state=_bound_target(request.related_state, aliases)
-        if request.related_state is not None
-        else None,
-        conditions=conditions,
-    )
-
-
-def _bound_target(written: str, aliases: dict[str, str]) -> str:
-    state = parse_state_id(written)
-    identifier = state.id if state is not None else written
-    return aliases.get(identifier, identifier)
-
-
-def _assess(
-    request: DataRequest,
-    analysis: AnalysisResult,
-    catalog: EvidenceCatalog,
-    selection: DataSelection,
-) -> dict:
-    return quantities.assess(
-        request,
-        candidates=analysis.candidates,
-        evaluation=analysis.evaluation,
-        catalog=catalog,
-        conditions=Conditions.from_document(analysis.input["conditions"]),
-        selection=selection,
-    )
+    goals = _state_goals(config, analysis, state_ids)
+    for row in rows:
+        for quantity in config.requirements.reactions:
+            request = analysis.bind_request(DataRequest(row["id"], quantity))
+            goals[request.key] = request
+    return goals
 
 
 def _selection_requests(analysis: AnalysisResult, decisions: list[dict]) -> tuple[DataRequest, ...]:
     """Follow explicit scientific data dependencies, never explanatory labels."""
     claims = analysis.evaluation.state_assessments | analysis.evaluation.reaction_assessments
-    pending = [(row["target"], row["judgment"]) for row in decisions]
+    pending = []
+    for row in decisions:
+        target = row["target"]
+        match = assessment_by_proposition(claims.get(target, {}), row["judgment"])
+        if match is not None:
+            pending.append((target, match[0]))
     visited = set()
     requests: dict[str, DataRequest] = {}
     for target, judgment in pending:
@@ -304,7 +272,7 @@ def _selection_requests(analysis: AnalysisResult, decisions: list[dict]) -> tupl
             continue
         for requirement in claim.requirements:
             if requirement.data_request is not None:
-                request = bind_request(requirement.data_request, analysis)
+                request = analysis.bind_request(requirement.data_request)
                 requests.setdefault(request.key, request)
         pending.extend(claim.dependencies)
     return tuple(requests.values())
@@ -342,15 +310,14 @@ def _delivery(
     structural: list[dict],
     scope: list[dict],
     goals: dict[str, DataRequest],
+    independent: dict[str, DataRequest],
     outcomes: dict[str, dict],
     decisions: list[dict],
     pending_targets: list[str],
     representation: dict,
 ) -> Delivery:
     """Own the requested scope, its dispositions and the final exact-state graph."""
-    saved = {name for row in document["reactions"] for name in row["assessments"]}
-    unrun = sorted(set(config.selection.get("verdicts", {})) - saved)
-    excluded = [{"reason": "judgments_not_run", "judgments": unrun}] if unrun else []
+    excluded: list[dict] = []
     goals_by_target = _requests_by_target(goals)
     decisions_by_target: dict[str, list[dict]] = {}
     for item in decisions:
@@ -409,6 +376,7 @@ def _delivery(
         coverage,
         public_representation,
         tuple(sorted(goals)),
+        tuple(sorted(independent)),
         pending,
         completion,
     )

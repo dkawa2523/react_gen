@@ -9,6 +9,7 @@ from io import StringIO
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen import export, needs, yamlio
 from reactgen.case import Case, Limits
@@ -20,7 +21,7 @@ from reactgen.records import StateRecord
 
 def saved() -> dict:
     case = Case("analysis", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
-    return export.document(analyze(case, EvidenceCatalog.load(None)))
+    return export.document(analyze(case, EvidenceCatalog.load_paths(())))
 
 
 def rehash(document: dict) -> None:
@@ -43,7 +44,9 @@ def test_binding_and_existence_have_distinct_owners_and_applicable_populations(
         review_scope=("state_existence",),
     )
     analysis = analyze(
-        Case("independent claims", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
+        Case(
+            "independent claims", ("Ar",), supplies=("e",), limits=Limits(max_atoms=1, max_depth=1)
+        ),
         EvidenceCatalog(state_records=(occurrence,)),
     )
     document = export.document(analysis)
@@ -73,7 +76,11 @@ def test_individual_scope_requirements_and_dependencies_roundtrip(tmp_path: Path
             assert row["depends_on"] == " | ".join(
                 f"{target} / {dependency}" for target, dependency in judgment["dependencies"]
             )
-            source = reaction["data_use"] if name == "kinetics" else judgment
+            source = (
+                saved_quantities(document, reaction["id"])["rate_coefficient"]
+                if name == "kinetics"
+                else judgment
+            )
             steps = row["next_steps"].split(" | ") if row["next_steps"] else []
             assert len(steps) == len(source["requirements"])
             for step, requirement in zip(steps, source["requirements"], strict=True):

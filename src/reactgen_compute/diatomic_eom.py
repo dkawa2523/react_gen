@@ -7,7 +7,7 @@ from math import dist, isfinite
 from pathlib import Path
 from typing import cast
 
-from reactgen.electronic_checks import diatomic_minimum
+from reactgen.stationary_models import diatomic_minimum
 from reactgen_compute.archive import asset_reference
 from reactgen_compute.psi4 import BOHR_ANGSTROM, BackendError, Geometry, Psi4, StationaryPoint
 from reactgen_compute.states import StateInput, match_geometry
@@ -89,16 +89,25 @@ def _minimum_point(
     radii: list[float], energies: list[float], masses: tuple[float, ...], step: float
 ) -> tuple[StationaryPoint, dict]:
     try:
-        values, fit = diatomic_minimum(radii, energies, list(masses), step)
+        minimum = diatomic_minimum(
+            radii_angstrom=radii, energies_hartree=energies, masses_amu=masses, step_angstrom=step
+        )
     except ValueError as error:
         raise BackendError(str(error)) from error
     point = StationaryPoint(
-        values["energy_hartree"],
-        tuple(values["frequencies_cm"]),
-        tuple(tuple(row) for row in values["geometry_bohr"]),
+        minimum.inner.energy_hartree,
+        (minimum.inner.frequency_cm,),
+        ((0, 0, 0), (0, 0, minimum.inner.bond_length_angstrom / BOHR_ANGSTROM)),
         masses,
     )
-    return point, fit
+    return point, {
+        "bond_length_angstrom": minimum.inner.bond_length_angstrom,
+        "outer_fit": {
+            "bond_length_angstrom": minimum.outer.bond_length_angstrom,
+            "energy_hartree": minimum.outer.energy_hartree,
+            "frequencies_cm": [minimum.outer.frequency_cm],
+        },
+    }
 
 
 def minimum(
@@ -111,7 +120,10 @@ def minimum(
     masses: tuple[float, ...] | None = None
     for index, radius in enumerate(radii):
         geometry = replace(item.geometry, coordinates=((0, 0, 0), (0, 0, radius)), units="angstrom")
-        match_geometry(item.state, geometry, geometry.coordinates, units="angstrom")
+        try:
+            match_geometry(item.state, geometry, geometry.coordinates, units="angstrom")
+        except ValueError as error:
+            raise BackendError(str(error)) from error
         energy, found, detail, files = _sample(
             backend, geometry, out / "logs" / f"{role}-{index}", excited=excited
         )

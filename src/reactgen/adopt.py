@@ -20,9 +20,12 @@ from reactgen.evidence import (
     EvidenceCatalog,
     dataset_for_reaction,
     reaction_record_candidate,
-    registry_state_candidate,
+    scientific_states_equivalent,
+    snapshot_records,
+    state_declarations_equivalent,
 )
 from reactgen.model import ReactionCandidate, StateCandidate, Term
+from reactgen.output import single_writer
 from reactgen.records import (
     NumericDataset,
     ReactionRecord,
@@ -35,17 +38,29 @@ from reactgen.records import (
     scientific_datasets_equivalent,
     scientific_reaction_content,
     scientific_record_key,
-    scientific_state_content,
-    state_record_content,
     state_record_payload,
     validate_numerical_targets,
 )
-from reactgen.registry import Registry, scoped_registry_state, validate_reaction_record_targets
-from reactgen.scientific_assets import ScientificAssetCopy
+from reactgen.registry import (
+    Registry,
+    registry_state_candidate,
+    scoped_registry_state,
+    validate_reaction_record_targets,
+)
+from reactgen.scientific_assets import (
+    ScientificAssetCopy,
+    ScientificAssetFile,
+    write_asset_content,
+)
+from reactgen.structure import physical_state_key
 
 
 class AdoptionRecoveryError(OSError):
     """Adoption and rollback failed; retained recovery files are named in the error."""
+
+
+class AdoptionConflict(ValueError):
+    """The destination precludes recording this otherwise independent declaration."""
 
 
 @dataclass
@@ -65,45 +80,66 @@ class Adoption:
         return sum(len(names) for names in self.kept.values())
 
 
-def adopt(overlay: Path, registry_root: Path, dry_run: bool = False) -> Adoption:
+def adopt(
+    source: Path, registry_root: Path, dry_run: bool = False, *, expected_sha256: str | None = None
+) -> Adoption:
     """Prepare all changes before writing; restore originals on a save exception.
 
-    File replacement prevents truncated files. Rollback covers ordinary I/O
-    errors, not simultaneous readers/writers or process/power interruption.
+    A nonwaiting writer lock protects Registry loading through commit. File
+    replacement prevents truncation; rollback covers ordinary I/O errors, not
+    simultaneous readers or process/power interruption.
     If restoring files also fails, backups are retained and the error names
     their location. Scientific quality is preserved, never approved here.
     The Registry directory must already exist; it may be empty. A snapshot's
     independent typed records use the same persistence path as an overlay.
     """
 
-    report = Adoption()
     root = Path(registry_root).resolve()
     if not root.is_dir():
         raise FileNotFoundError(f"registry directory not found: {root}")
-    overlay_path = Path(overlay)
-    overlay_data = yamlio.load(overlay_path.read_text(encoding="utf-8"))
-    if overlay_data is None:
-        overlay_data = {}
-    if not isinstance(overlay_data, dict):
-        raise ValueError("overlay must be a mapping")
-    if "records" in overlay_data:
-        overlay_data = _snapshot_overlay(overlay_path)
-    # Parse all typed declarations before any writes. This validates format,
-    # not scientific approval; missing assets are checked when placing data.
-    catalog = EvidenceCatalog.from_overlay(overlay_data, overlay_path.parent)
-    asset_copy = ScientificAssetCopy(overlay_path.parent, root)
+    if dry_run:
+        return _adopt(source, root, True, expected_sha256)
+    with single_writer(root.parent / f".{root.name}.adopt.lock", root):
+        return _adopt(source, root, False, expected_sha256)
+
+
+def _adopt(source: Path, root: Path, dry_run: bool, expected_sha256: str | None) -> Adoption:
+    report = Adoption()
+    path = Path(source)
+    content = path.read_bytes()
+    if expected_sha256 is not None and hashlib.sha256(content).hexdigest() != expected_sha256:
+        raise ValueError("scientific record input changed before adoption")
+    document = yamlio.load(content)
+    if not isinstance(document, dict):
+        raise ValueError("scientific record input must be a snapshot or overlay mapping")
+    if "snapshot_version" in document or "records" in document:
+        states, reactions = snapshot_records(document, path.parent)
+        if not states and not reactions:
+            raise ValueError("snapshot contains no scientific records to adopt")
+        catalog = EvidenceCatalog(
+            tuple(replace(record, id=record.candidate.id) for record in states), tuple(reactions)
+        )
+        requested_states: set[str] = set()
+        requested_reactions: set[str] = set()
+    else:
+        catalog = EvidenceCatalog.from_overlay(document, path.parent)
+        requested_states = set(document.get("state_records") or {})
+        requested_reactions = set(document.get("reaction_records") or {})
+    datasets = _adoption_datasets(catalog)
+    asset_copy = ScientificAssetCopy(path.parent, root)
     registry = Registry.load(root)
     destinations = _reaction_destinations(registry)
-    datasets = catalog.overlay_datasets
     documents: dict[Path, dict] = {}
     _new_targets(catalog, registry, destinations, documents)
     _validate_dataset_targets(datasets, registry, destinations)
-    assets: dict[Path, bytes] = {}
+    assets: dict[Path, bytes | ScientificAssetFile] = {}
     placed_records: list[dict] = []
-    _prepare_species(overlay_data, catalog, registry, report, documents, asset_copy, placed_records)
+    _prepare_species(
+        requested_states, catalog, registry, report, documents, asset_copy, placed_records
+    )
     _prepare_reaction_records(
         catalog.reaction_records,
-        set(overlay_data.get("reaction_records") or {}),
+        requested_reactions,
         destinations,
         registry,
         report,
@@ -127,53 +163,13 @@ def adopt(overlay: Path, registry_root: Path, dry_run: bool = False) -> Adoption
     return report
 
 
-def _snapshot_overlay(path: Path) -> dict:
-    """Adapt independent snapshot records without persisting participant projections."""
-    catalog = EvidenceCatalog.load_paths((path,))
-    states: dict[str, list[dict]] = {}
-    reactions: dict[str, list[dict]] = {}
-    datasets: dict[str, list[dict]] = {}
-    for state_record in catalog.state_records:
-        # A snapshot reaction also projects unqualified participants. They
-        # have no scientific record ID; the reaction itself already keeps
-        # their physical targets and original source declaration.
-        if state_record.record_id is not None:
-            states.setdefault(state_record.candidate.id, []).append(
-                _snapshot_record_payload(state_record, path.parent)
-            )
-    for reaction_record in catalog.reaction_records:
-        target = reaction_record_candidate(reaction_record).id
-        reactions.setdefault(target, []).append(
-            _snapshot_record_payload(reaction_record, path.parent)
-        )
-        datasets.setdefault(target, []).extend(
-            dataset_payload(item) for item in reaction_record.datasets
-        )
-    if not states and not reactions:
-        raise ValueError("snapshot contains no scientific records to adopt")
-    return {"state_records": states, "reaction_records": reactions, "datasets": datasets}
-
-
-def _snapshot_record_payload(record: StateRecord | ReactionRecord, base: Path) -> dict:
-    """Return verified local dependencies to the snapshot's relative namespace.
-
-    Evidence binds assets to absolute paths for evaluation. Persisting a snapshot
-    must serialize them relative to that same input boundary before copying them.
-    An unverified declaration must never acquire legitimacy through relocation.
-    """
-    if record.calculation_asset_error:
-        raise ValueError(record.calculation_asset_error)
-    payload = (
-        state_record_payload(record)
-        if isinstance(record, StateRecord)
-        else reaction_record_payload(record)
-    )
-    if record.calculation_assets:
-        payload["calculation_assets"] = [
-            replace(asset, path=Path(asset.path).relative_to(base.resolve()).as_posix()).payload()
-            for asset in record.calculation_assets
-        ]
-    return payload
+def _adoption_datasets(catalog: EvidenceCatalog) -> dict[str, tuple[NumericDataset, ...]]:
+    """Index snapshot and overlay quantities by the channel that stores them."""
+    datasets = {target: list(records) for target, records in catalog.overlay_datasets.items()}
+    for record in catalog.reaction_records:
+        if record.datasets:
+            datasets.setdefault(reaction_record_candidate(record).id, []).extend(record.datasets)
+    return {target: tuple(records) for target, records in datasets.items()}
 
 
 def _new_targets(
@@ -203,7 +199,9 @@ def _new_targets(
         }
         path = registry.root / "reactions" / "adopted" / f"{candidate.id}.yaml"
         if path.exists():
-            raise ValueError(f"new reaction container conflicts with an existing file: {path}")
+            raise AdoptionConflict(
+                f"new reaction container conflicts with an existing file: {path}"
+            )
         reactants = [Term(names[term.species], term.n) for term in candidate.reactants]
         products = [Term(names[term.species], term.n) for term in candidate.products]
         if not reactants:
@@ -221,8 +219,8 @@ def _new_targets(
             if (value := getattr(candidate, name)) is not None:
                 channel[name] = value
         documents[path] = {
-            "schema_version": 1,
-            "pair": {"family": candidate.family, "projectile": projectile, "target": target},
+            "pair": {"family": candidate.family, "projectile": projectile}
+            | ({"target": target} if target is not None else {}),
             "channels": [channel],
         }
         stored = RegistryReaction(
@@ -244,20 +242,23 @@ def _new_targets(
 
 def _storage_pair(
     candidate: ReactionCandidate, reactants: list[Term], registry: Registry
-) -> tuple[str, str]:
+) -> tuple[str, str | None]:
+    """Index the stated reactants without supplying a peer for one-particle chemistry."""
     names = [term.species for term in reactants]
     projectile = names[0]
     if candidate.family == "electron" and "e" in names:
         projectile = "e"
     elif candidate.family == "ion":
         projectile = next((name for name in names if registry.species[name].charge), projectile)
-    target = candidate.surface or next((name for name in names if name != projectile), projectile)
+    target = candidate.surface or next((name for name in names if name != projectile), None)
+    if target is None and any(term.species == projectile and term.n > 1 for term in reactants):
+        target = projectile
     return projectile, target
 
 
 def _new_state(state: StateCandidate, registry: Registry, documents: dict[Path, dict]) -> str:
     for name, species in registry.species.items():
-        if registry_state_candidate(species).key == state.key:
+        if physical_state_key(registry_state_candidate(species)) == physical_state_key(state):
             return name
     if not state.composition:
         raise ValueError(f"cannot create a material state container: {state.id}")
@@ -267,16 +268,21 @@ def _new_state(state: StateCandidate, registry: Registry, documents: dict[Path, 
         / f"adopted-{hashlib.sha256(state.id.encode()).hexdigest()[:20]}.yaml"
     )
     if path.exists() or state.id in registry.species:
-        raise ValueError(f"new state container conflicts with an existing target: {state.id}")
+        raise AdoptionConflict(f"new state container conflicts with an existing target: {state.id}")
     level = state.state
     document = {
-        "schema_version": 1,
         "id": state.id,
         "composition": dict(state.composition),
         "charge": state.charge,
         "phase": state.phase,
         "classes": [],
-        "state": {"kind": level.kind, "label": level.label, "resolution": level.resolution},
+        "state": {
+            "kind": level.kind,
+            "label": level.label,
+            "scope": level.scope,
+            "lifetime_class": level.lifetime_class,
+        },
+        "identity_scope": state.identity_scope,
         "candidate_scope": "reference_only",
     }
     if state.structure is not None:
@@ -286,7 +292,13 @@ def _new_state(state: StateCandidate, registry: Registry, documents: dict[Path, 
         dict(state.composition),
         state.charge,
         frozenset(),
-        state=RegistryState(kind=level.kind, label=level.label, resolution=level.resolution),
+        state=RegistryState(
+            kind=level.kind,
+            label=level.label,
+            scope=level.scope,
+            lifetime_class=level.lifetime_class,
+        ),
+        identity_scope=state.identity_scope,
         phase=state.phase,
         structure=state.structure,
         candidate_scope="reference_only",
@@ -320,7 +332,7 @@ def _validate_dataset_targets(
 
 
 def _prepare_species(
-    overlay_data: dict,
+    requested: set[str],
     catalog: EvidenceCatalog,
     registry: Registry,
     report: Adoption,
@@ -337,7 +349,6 @@ def _prepare_species(
     state_targets = {
         species.id: registry_state_candidate(species) for species in registry.species.values()
     }
-    requested = set(overlay_data.get("state_records") or {})
     offered_targets = {record.id for record in catalog.state_records}
     report.unplaced.extend(sorted(requested - offered_targets))
     all_existing = [
@@ -347,6 +358,7 @@ def _prepare_species(
     ]
     for incoming in catalog.state_records:
         candidate_id = incoming.id
+        offered = asset_copy.portable(state_record_payload(incoming))
         matches = _species_matches(incoming, state_targets)
         if len(matches) != 1:
             report.unplaced.append(candidate_id)
@@ -359,7 +371,6 @@ def _prepare_species(
         held = document.setdefault("records", [])
         if not isinstance(held, list):
             raise ValueError(f"{path}: scientific records must be a list")
-        offered = asset_copy.portable(state_record_payload(incoming))
         placed_records.append(offered)
 
         existing = [
@@ -367,13 +378,13 @@ def _prepare_species(
             for item in all_existing
             if scientific_record_key(item) == scientific_record_key(offered)
         ]
-        if any(
-            scientific_state_content(item) != scientific_state_content(offered) for item in existing
-        ):
-            raise ValueError(f"scientific record ID has different content: {incoming.record_id}")
+        if any(not scientific_states_equivalent(item, offered) for item in existing):
+            raise AdoptionConflict(
+                f"scientific record ID has different content: {incoming.record_id}"
+            )
         if existing:
             offered = offered | {"record_id": min(str(item["record_id"]) for item in existing)}
-        if any(state_record_content(item) == state_record_content(offered) for item in existing):
+        if any(state_declarations_equivalent(item, offered) for item in existing):
             report.kept.setdefault(candidate_id, []).append(str(offered["record_id"]))
             continue
         held.append(offered)
@@ -384,7 +395,9 @@ def _prepare_species(
 
 def _species_matches(incoming: StateRecord, targets: dict[str, StateCandidate]) -> list[str]:
     matches = [
-        name for name, candidate in targets.items() if candidate.key == incoming.candidate.key
+        name
+        for name, candidate in targets.items()
+        if physical_state_key(candidate) == physical_state_key(incoming.candidate)
     ]
     if matches or (incoming.candidate_scope != "reference_only" and not incoming.asserts_structure):
         return matches
@@ -408,7 +421,7 @@ def _prepare_reaction_records(
     """Persist independently qualified claims without replacing their channel."""
     requested: dict[str, list[ReactionRecord]] = {target: [] for target in requested_ids}
     for record in records:
-        requested[reaction_record_candidate(record).id].append(record)
+        requested.setdefault(reaction_record_candidate(record).id, []).append(record)
     validate_reaction_record_targets(
         [
             (identifier, target.key)
@@ -460,7 +473,7 @@ def _reaction_record_additions(
             scientific_reaction_content(record) != scientific_reaction_content(offered)
             for record in existing
         ):
-            raise ValueError(f"reaction record ID has different content: {identifier}")
+            raise AdoptionConflict(f"reaction record ID has different content: {identifier}")
         if offered in existing:
             kept.append(identifier)
         else:
@@ -475,7 +488,7 @@ def _prepare_datasets(
     registry: Registry,
     report: Adoption,
     documents: dict[Path, dict],
-    assets: dict[Path, bytes],
+    assets: dict[Path, bytes | ScientificAssetFile],
     asset_copy: ScientificAssetCopy,
     placed_records: list[dict],
 ) -> None:
@@ -520,7 +533,7 @@ def _dataset_additions(
     records: tuple[NumericDataset, ...],
     existing: dict[str, list[NumericDataset]],
     root: Path,
-    assets: dict[Path, bytes],
+    assets: dict[Path, bytes | ScientificAssetFile],
 ) -> tuple[list[dict], list[str]]:
     """An existing numerical ID can be repeated, never silently replaced."""
     additions = []
@@ -530,7 +543,7 @@ def _dataset_additions(
         previous = existing.get(dataset_id, [])
         if previous:
             if any(not scientific_datasets_equivalent(item, normalized) for item in previous):
-                raise ValueError(f"dataset ID has different content: {dataset_id}")
+                raise AdoptionConflict(f"dataset ID has different content: {dataset_id}")
             if any(
                 _dataset_storage_content(normalized) == _dataset_storage_content(item)
                 for item in previous
@@ -557,7 +570,7 @@ def _edit_document(path: Path, staged: dict[Path, dict], registry: Registry) -> 
         return staged[path]
     body = path.read_bytes()
     if hashlib.sha256(body).digest() != registry.document_hashes[path]:
-        raise ValueError(f"{path}: Registry changed while preparing adoption")
+        raise AdoptionConflict(f"{path}: Registry changed while preparing adoption")
     document = yamlio.load(body.decode("utf-8"))
     if not isinstance(document, dict):
         raise ValueError(f"{path}: Registry document must be a mapping")
@@ -572,7 +585,7 @@ def _reaction_destinations(registry: Registry) -> dict[str, tuple[ReactionCandid
     return destinations
 
 
-def _commit_changes(root: Path, changes: dict[Path, bytes]) -> None:
+def _commit_changes(root: Path, changes: dict[Path, bytes | ScientificAssetFile]) -> None:
     """Stage changed files and backups, replacing files with rollback on OSError."""
 
     if not changes:
@@ -604,23 +617,28 @@ def _commit_changes(root: Path, changes: dict[Path, bytes]) -> None:
 
 
 def _stage_changes(
-    root: Path, staging: Path, changes: dict[Path, bytes]
-) -> tuple[dict[Path, Path], dict[Path, bytes | None]]:
+    root: Path, staging: Path, changes: dict[Path, bytes | ScientificAssetFile]
+) -> tuple[dict[Path, Path], dict[Path, Path | None]]:
     prepared = {}
     originals = {}
     manifest = []
     for index, (target, content) in enumerate(sorted(changes.items())):
         prepared_file = staging / f"{index}.new"
-        prepared_file.write_bytes(content)
-        original = target.read_bytes() if target.is_file() else None
+        with prepared_file.open("wb") as stream:
+            write_asset_content(stream, content)
+        original = staging / f"{index}.original" if target.is_file() else None
         if target.exists() and original is None:
-            raise ValueError(f"adoption target is not a file: {target}")
-        backup = f"{index}.original" if original is not None else None
-        if backup:
-            (staging / backup).write_bytes(original or b"")
+            raise AdoptionConflict(f"adoption target is not a file: {target}")
+        if original is not None:
+            shutil.copyfile(target, original)
         prepared[target] = prepared_file
         originals[target] = original
-        manifest.append({"target": target.relative_to(root).as_posix(), "original": backup})
+        manifest.append(
+            {
+                "target": target.relative_to(root).as_posix(),
+                "original": original.name if original else None,
+            }
+        )
     (staging / "recovery.yaml").write_text(
         yaml.safe_dump({"registry": str(root), "files": manifest}), encoding="utf-8"
     )
@@ -640,7 +658,7 @@ def _create_parents(directory: Path, created: list[Path]) -> None:
 def _restore_changes(
     staging: Path,
     committed: list[Path],
-    originals: dict[Path, bytes | None],
+    originals: dict[Path, Path | None],
     created_dirs: list[Path],
 ) -> list[OSError]:
     failures = []
@@ -651,7 +669,7 @@ def _restore_changes(
                 target.unlink()
             else:
                 restore = staging / f"{index}.restore"
-                restore.write_bytes(original)
+                shutil.copyfile(original, restore)
                 os.replace(restore, target)
         except OSError as error:
             failures.append(error)
@@ -667,7 +685,7 @@ def _restore_changes(
 def _registry_dataset(
     dataset: NumericDataset,
     registry_root: Path,
-    assets: dict[Path, bytes],
+    assets: dict[Path, bytes | ScientificAssetFile],
 ) -> dict:
     record = dataset_payload(dataset)
     asset = record.get("asset")
@@ -685,7 +703,9 @@ def _registry_dataset(
             checksum = hashlib.sha256(content).hexdigest()
             target = root / "assets" / "adopted" / f"{checksum[:16]}{resolved.suffix.lower()}"
             if target.exists() and (not target.is_file() or target.read_bytes() != content):
-                raise ValueError(f"adopted asset name conflicts with existing content: {target}")
+                raise AdoptionConflict(
+                    f"adopted asset name conflicts with existing content: {target}"
+                )
             if not target.exists():
                 assets[target] = content
             resolved = target

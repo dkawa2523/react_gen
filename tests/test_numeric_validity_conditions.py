@@ -4,9 +4,11 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen import export, yamlio
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import data_use
@@ -168,7 +170,7 @@ def test_known_scope_conflict_survives_result_storage_without_becoming_applicabl
     export.write(tmp_path / "saved", analyze(case, catalog))
     restored = export.read(tmp_path / "saved", verify_views=True)
     held = next(row for row in restored["reactions"] if row["id"] == reaction.candidate.id)
-    use = held["data_use"]
+    use = saved_quantities(restored, held["id"])["rate_coefficient"]
     assert use["status"] == "conflict"
     assert use["dataset_id"] is use["value"] is None
     assert set(use["disagreements"]) == {"rate", "another-rate"}
@@ -204,7 +206,7 @@ def test_physical_scope_survives_saved_result_roundtrip(tmp_path: Path) -> None:
     record = document(unresolved_conditions={"electron_regime": "thermal"})
     record.update({"reaction": "Ar + Ar -> Ar + Ar", "type": "elastic"})
     snapshot.write_text(
-        yamlio.dump({"snapshot_version": 1, "kind": "rate_coefficient", "records": [record]}),
+        yamlio.dump({"snapshot_version": 3, "kind": "rate_coefficient", "records": [record]}),
         encoding="utf-8",
     )
     case = Case(
@@ -213,21 +215,28 @@ def test_physical_scope_survives_saved_result_roundtrip(tmp_path: Path) -> None:
         Conditions(gas_temperature_K=350),
         limits=Limits(max_atoms=1, max_depth=1),
     )
-    catalog = EvidenceCatalog.load(Path(__file__).parents[1] / "registry", known=(snapshot,))
+    catalog = EvidenceCatalog.load_paths((Path(__file__).parents[1] / "registry", snapshot))
     result = analyze(case, catalog)
+    target = next(
+        item
+        for item in result.candidates.reactions.values()
+        if item.equation_key == REACTION.equation_key
+    )
+    result.query(DataRequest(target.id, "rate_coefficient"))
     export.write(tmp_path / "saved", result)
     restored = export.read(tmp_path / "saved", verify_views=True)
-    target = next(
-        row
-        for row in restored["reactions"]
-        if any(item["dataset_id"] == "rate" for item in row["data_use"]["datasets"])
-    )
-    assert target["data_use"]["status"] == "unavailable"
+    target = next(row for row in restored["reactions"] if row["id"] == target.id)
+    assert saved_quantities(restored, target["id"])["rate_coefficient"]["status"] == "unavailable"
     assert {
-        (item["responsibility"], item["quantity"]) for item in target["data_use"]["requirements"]
+        (item["responsibility"], item["quantity"])
+        for item in saved_quantities(restored, target["id"])["rate_coefficient"]["requirements"]
     } == {("external_models", "dataset_applicability.electron_regime")}
-    assert target["data_use"]["value"] is None
-    native = next(item for item in target["data_use"]["datasets"] if item["dataset_id"] == "rate")
+    assert saved_quantities(restored, target["id"])["rate_coefficient"]["value"] is None
+    native = next(
+        item
+        for item in saved_quantities(restored, target["id"])["rate_coefficient"]["datasets"]
+        if item["dataset_id"] == "rate"
+    )
     assert native["status"] == "unavailable"
     assert native["value"] == 1e-15
     offered = target["evidence"]["overlay_datasets"] + [

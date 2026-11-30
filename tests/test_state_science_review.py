@@ -12,10 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from reactgen.assessment import assess_state, assess_state_thermochemistry
-from reactgen.evidence import EvidenceCatalog, StateEvidence, registry_state_candidate
+from reactgen.assessment import assess_state_thermochemistry
+from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import CandidateSet
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_state_candidate
+from reactgen.state_support import assess_state_support
 from reactgen.thermo import GAS_CONSTANT, enthalpy_RT, entropy_R, valid_thermo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(scope="module")
 def reviewed_states() -> tuple[Registry, EvidenceCatalog]:
-    return Registry.load(ROOT / "registry"), EvidenceCatalog.load(ROOT / "registry")
+    return Registry.load(ROOT / "registry"), EvidenceCatalog.load_paths((ROOT / "registry",))
 
 
 @pytest.mark.parametrize(
@@ -38,7 +39,7 @@ def test_individual_oxygen_identity_review_preserves_the_resolved_level(
     candidate = registry_state_candidate(species)
     evidence = catalog.state(candidate)
     assert evidence.match == "exact"
-    assert (candidate.phase, candidate.state.resolution) == ("gas", "resolved")
+    assert (candidate.phase, candidate.state.scope) == ("gas", "level")
     record = evidence.records[0]
     assert (record.term, record.j, record.parity, record.degeneracy) == (
         term,
@@ -53,7 +54,12 @@ def test_individual_oxygen_identity_review_preserves_the_resolved_level(
     assert "physics.nist.gov" in record.existence_source
     assert "physics.nist.gov" in record.source["citation"]
     candidates = CandidateSet(states={candidate.id: candidate})
-    assert assess_state(candidate, evidence, candidates).verdict == "pass"
+    assert (
+        assess_state_support(candidate, candidates.states, {candidate.id: evidence})[
+            "state"
+        ].verdict
+        == "pass"
+    )
     # Reviewing existence and IE did not silently approve the imported enthalpy.
     assert record.properties["enthalpy_formation_eV"].tier == "imported"
     original = StateEvidence("exact", (record,))
@@ -114,7 +120,11 @@ def test_oxygen_nasa_fit_review_does_not_approve_all_molecular_properties(review
     candidate = registry_state_candidate(species)
     evidence = catalog.state(candidate)
     assert (
-        assess_state(candidate, evidence, CandidateSet(states={candidate.id: candidate})).verdict
+        assess_state_support(
+            candidate,
+            {candidate.id: candidate},
+            {candidate.id: evidence},
+        )["state"].verdict
         == "pass"
     )
     assert assess_state_thermochemistry(candidate, evidence).verdict == "pass"

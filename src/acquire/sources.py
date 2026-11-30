@@ -9,18 +9,21 @@ The access and rights catalog adds documentation, never executable commands.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 
 from reactgen import yamlio
 from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import DataRequest, normalize_quantity
+from reactgen.data_requests import DataRequest
+
+DEFAULT_CATALOG = Path(__file__).with_name("source_catalog.yaml")
 
 
 @dataclass(frozen=True)
 class SourceCapabilities:
     quantities: tuple[str, ...]
-    aliases: tuple[str, ...] = ()
-    catalog_id: str | None = None
+    bulk: bool = False
 
     @property
     def queryable(self) -> tuple[str, ...]:
@@ -35,16 +38,9 @@ class SourceCapabilities:
 
 
 SOURCES = {
-    "lxcat": SourceCapabilities(("cross_section", "threshold_eV")),
-    "collisiondb": SourceCapabilities(
-        ("cross_section", "threshold_eV"), ("iaea_collisiondb",), "iaea_collisiondb"
-    ),
-    "umist": SourceCapabilities(("rate_coefficient",)),
-    "chemkin": SourceCapabilities(("thermochemical_model",)),
+    "chemkin": SourceCapabilities(("thermochemical_model",), bulk=True),
     "atoms": SourceCapabilities(
         ("ionization_energy_eV", "electron_affinity_eV", "polarizability_A3"),
-        ("mendeleev",),
-        "mendeleev",
     ),
     "asd": SourceCapabilities(
         (
@@ -53,45 +49,35 @@ SOURCES = {
             "no_lower_e1_candidate_energy_eV",
             "ground_e1_candidate_energy_eV",
         ),
-        ("nist_asd",),
-        "nist_asd",
     ),
-    "exomol": SourceCapabilities(("excitation_energy_eV",)),
-    "molecular": SourceCapabilities(("dipole_moment_D", "collision_radius_A", "well_depth_K")),
-    "thermo": SourceCapabilities(("enthalpy_formation_eV", "entropy_J_mol_K")),
-    "idealgas": SourceCapabilities(("enthalpy_eV",), ("ideal_gas", "pyromat"), "pyromat"),
-    "vibration": SourceCapabilities(
-        ("effective_vibrational_quantum", "vibrational_quantum_eV"),
-        ("internal_vibration",),
-        "internal_vibration",
+    "exomol": SourceCapabilities(("excitation_energy_eV",), bulk=True),
+    "chemicals": SourceCapabilities(
+        (
+            "dipole_moment_D",
+            "collision_radius_A",
+            "well_depth_K",
+            "enthalpy_formation_eV",
+            "entropy_J_mol_K",
+        )
     ),
-    "nasa": SourceCapabilities(("thermochemical_model",), ("cantera",), "cantera"),
-    "cccbdb": SourceCapabilities(("polarizability_A3",), ("nist_cccbdb",), "nist_cccbdb"),
-    "additivity": SourceCapabilities(
-        ("polarizability_A3",), ("internal_additivity",), "internal_additivity"
-    ),
+    "nasa": SourceCapabilities(("thermochemical_model",), bulk=True),
+    "cccbdb": SourceCapabilities(("polarizability_A3",)),
     "webbook": SourceCapabilities(
         ("enthalpy_formation_eV", "ionization_energy_eV", "electron_affinity_eV"),
-        ("nist_webbook",),
-        "nist_webbook",
     ),
     "pubchem": SourceCapabilities(("identity", "mass_amu", "structure_identity")),
 }
-SOURCES["chemicals"] = SourceCapabilities(
-    (*SOURCES["molecular"].quantities, *SOURCES["thermo"].quantities)
-)
-ALIASES = {alias: name for name, item in SOURCES.items() for alias in (name, *item.aliases)}
-CAPABILITIES = {name: item.quantities for name, item in SOURCES.items()}
-BULK_SOURCES = frozenset({"lxcat", "collisiondb", "umist", "chemkin", "exomol"})
-
-
-def canonical_source(source: str) -> str:
-    """Accept known adapter aliases without rewriting recorded source declarations."""
-    return ALIASES.get(source.casefold(), source)
 
 
 def capabilities(source: str) -> SourceCapabilities | None:
-    return SOURCES.get(canonical_source(source))
+    return SOURCES.get(source)
+
+
+def load_adapter(source: str) -> ModuleType:
+    """Load only the selected executable adapter, never when listing capabilities."""
+    if source not in SOURCES:
+        raise ValueError(f"no executable source adapter: {source}")
+    return import_module(f"acquire.{source}")
 
 
 def supports(source: str, request: DataRequest) -> bool:
@@ -102,22 +88,19 @@ def supports(source: str, request: DataRequest) -> bool:
     or a direct download route. Unknown physical names need explicit resolution.
     """
     capability = capabilities(source)
-    if capability is None or normalize_quantity(request.quantity) not in capability.quantities:
+    if capability is None or request.quantity not in capability.quantities:
         return False
-    adapter = canonical_source(source)
     state = parse_state_id(request.target)
-    if adapter in {"lxcat", "collisiondb", "umist"}:
-        return state is None and request.related_state is None
     if state is None:
-        return adapter == "pubchem" and request.quantity == "identity"
-    if adapter == "exomol":
+        return source == "pubchem" and request.quantity == "identity"
+    if source == "exomol":
         return state.phase == "gas"
     if state.phase != "gas":
         return False
-    if adapter in {"atoms", "asd"}:
+    if source in {"atoms", "asd"}:
         if len(state.composition) != 1 or sum(state.composition.values()) != 1:
             return False
-        if adapter == "asd":
+        if source == "asd":
             return state.charge >= 0
         return (
             state.charge == 0
@@ -128,7 +111,7 @@ def supports(source: str, request: DataRequest) -> bool:
                 "atomic",
             }
         )
-    if adapter in {"nasa", "chemkin"}:
+    if source in {"nasa", "chemkin"}:
         return state.state.kind == "ground"
     return state.charge == 0 and state.state.kind == "ground"
 

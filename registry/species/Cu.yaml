@@ -1,24 +1,20 @@
-schema_version: 1
-id: Cu
-composition:
-  Cu: 1
 charge: 0
 classes:
 - neutral
 - atom
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  Cu: 1
+id: Cu
 metadata:
   notes:
   - Atomic copper identity for metal-plasma acquisition.
   - 'Replaced condensed-phase NASA fit with the gas-phase fit; source nasa_gas.yaml,
     Cantera 3.2.0. Phase verification: https://cantera.org/stable/yaml/species.html'
+  source_state_label: X
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -35,9 +31,9 @@ records:
         unit: eV
         value: 1.235
       status: imported
+      tier: imported
       unit: eV
       value: 1.235
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -53,9 +49,9 @@ records:
         unit: eV
         value: 3.496905
       status: imported
+      tier: imported
       unit: eV
       value: 3.496905
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -71,9 +67,9 @@ records:
         unit: J/mol/K
         value: 166.4
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 166.4
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -83,9 +79,9 @@ records:
       source: registry:Cu
       source_declaration: registry:Cu
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -98,9 +94,9 @@ records:
         unit: eV
         value: 7.72638
       status: imported
+      tier: imported
       unit: eV
       value: 7.72638
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -116,11 +112,12 @@ records:
         unit: A3
         value: 6.8906
       status: imported
+      tier: imported
       unit: A3
       value: 6.8906
-      evidence_tier: imported
   provenance:
     source_id: registry:Cu
+  record_id: local-state:7205d596060a0bfd585f
   review_scope:
   - excitation_energy_eV
   source:
@@ -130,10 +127,6 @@ records:
     kind: ground
     label: X
   species: Cu@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -245,10 +238,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:7205d596060a0bfd585f
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -323,9 +320,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 3.4989574961644383
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       Cu, J 9/84
@@ -394,8 +391,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: Cu@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

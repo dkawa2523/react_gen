@@ -8,17 +8,19 @@ from hashlib import sha256
 from html import escape
 from pathlib import Path
 
-from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import baseline_quantity_index
 from reactgen.network_matrix import MAX_MATRIX_COLUMNS, network_matrix_pages, network_matrix_png
 from reactgen.network_view import network_explorer_html
 from reactgen.pathway import (
-    analyze_pathways,
     checked_pathway_query,
+    pathway_query,
     producer_pathway,
 )
 from reactgen.pathway_view import pathway_png
-from reactgen.presentation import exploration_status_text, state_meaning
+from reactgen.presentation import exploration_status_text, saved_target_id, state_meaning
+from reactgen.propositions import saved_reaction_judgments
 from reactgen.reaction_graphs import energy_graphs, judgment_graph, reaction_diagram
+from reactgen.reaction_selection import scoped_reactions, view_scope
 from reactgen.reaction_tables import level_resolution_summary, state_labels
 
 
@@ -34,6 +36,7 @@ def view(
     filename: str | None = None,
     reactions: list[dict] | None = None,
     selection: str = "",
+    scope: str | None = None,
 ) -> Path:
     """Render existing conclusions; pathway distance does not predict time or flux.
 
@@ -44,33 +47,31 @@ def view(
     """
     if kind not in {"network", "matrix", "pathway"}:
         raise ValueError("view kind must be network, matrix, or pathway")
-    if kind == "matrix" and (
-        seeds or target is not None or checked or via is not None or reactions is not None
-    ):
-        raise ValueError(
-            "matrix includes all candidates and does not use --seed, --target, --checked, --via "
-            "or reaction selection"
-        )
+    if kind == "matrix" and (seeds or target is not None or checked or via is not None):
+        raise ValueError("matrix does not use --seed, --target, --checked or --via")
     states = document["states"]
     source_reactions = document["reactions"]
+    scope = view_scope(document, scope)
+    if scope != "candidates":
+        reactions = scoped_reactions(document, scope, reactions)
+        selection = ", ".join(filter(None, (f"scope={scope}", selection)))
     selected_reactions = source_reactions if reactions is None else reactions
     level_summary = level_resolution_summary(selected_reactions)
     if level_summary:
         selection = " · ".join(filter(None, (selection, level_summary)))
     generation = document["metadata"]["generation"]
-    exploration_status = exploration_status_text(generation)
-    aliases = document["metadata"].get("verified_state_aliases", {})
+    exploration_status = exploration_status_text(generation, document["input"]["limits"])
     supplied = (
-        tuple(sorted({aliases.get(seed, seed) for seed in seeds}))
+        tuple(sorted({saved_target_id(document, seed) for seed in seeds}))
         if seeds
-        else _input_seeds(document)
+        else tuple(document["metadata"]["supply_state_ids"])
     )
-    target = aliases.get(target, target)
+    target = saved_target_id(document, target) if target is not None else None
     _validate_pathway_query(document, target, via, checked, exploration_status)
     names = state_labels(document)
     title = ", ".join(document["input"]["gases"])
     if kind == "matrix":
-        if len(source_reactions) > MAX_MATRIX_COLUMNS:
+        if len(selected_reactions) > MAX_MATRIX_COLUMNS:
             return _matrix_index(
                 outdir,
                 title,
@@ -78,7 +79,8 @@ def view(
                 exploration_status,
                 states,
                 names,
-                source_reactions,
+                selected_reactions,
+                scope,
             )
         return _publish_view(
             outdir,
@@ -87,8 +89,9 @@ def view(
                 case_name=title,
                 states=states,
                 state_names=names,
-                reactions=source_reactions,
+                reactions=selected_reactions,
                 exploration_status=exploration_status,
+                reaction_scope=scope,
             ),
         )
 
@@ -99,12 +102,7 @@ def view(
         and any(reaction["id"] == via for reaction in source_reactions)
     ):
         raise ValueError(f"{via} does not match the reaction selection")
-    pathways = _pathway_analysis(
-        document,
-        supplied,
-        reactions=reactions,
-        override=bool(seeds),
-    )
+    pathways = pathway_query(document, reactions, seeds=supplied if seeds else None)
     mode = "checked" if checked else "conditioned"
     if checked:
         pathways = checked_pathway_query(states, selected_reactions, pathways)
@@ -127,6 +125,7 @@ def view(
             views=_assessment_views(selected_reactions),
             document=document,
             reactions=selected_reactions,
+            reaction_scope=scope,
             selection=selection,
             target=target,
             pathways=pathways,
@@ -138,14 +137,18 @@ def view(
     else:
         payload = pathway_png(
             case_name=title,
-            view_label="Checked candidate pathway" if checked else "Conditioned candidates",
+            view_label=f"{'Checked' if checked else 'Conditioned'} pathway ({scope})",
             states=states,
             state_names=names,
             reactions=selected_reactions,
+            reaction_scope=scope,
             selection=selection,
             screening=document["input"].get("screening"),
             target=target,
             pathways=pathways,
+            quantities=baseline_quantity_index(
+                document["quantity_results"], document["input"]["conditions"]
+            ),
             mode=mode,
             exploration_status=exploration_status,
             exploration_complete=generation.get("complete"),
@@ -185,19 +188,23 @@ def plot(
     if kind == "energy":
         figures = energy_graphs(document, reactions, selection=selection)
     elif kind == "judgment" and judgment:
-        available = document["summary"]["judgments"]["reactions"]
+        available = saved_reaction_judgments(document)
         if judgment not in available:
             keys = ", ".join(sorted(available)) or "none"
             raise ValueError(f"reaction judgment {judgment!r} is not saved; available: {keys}")
+        generation = document["metadata"]["generation"]
         figures = {
             f"judgment-{judgment}.svg": judgment_graph(
                 reactions,
                 judgment,
                 selection=selection,
-                generation=document["metadata"]["generation"],
+                generation=generation,
+                exploration_status=exploration_status_text(generation, document["input"]["limits"]),
             )
         }
     elif kind == "reaction" and reaction_id:
+        if not any(row["id"] == reaction_id for row in reactions):
+            raise ValueError(f"reaction {reaction_id!r} is outside the selected reaction set")
         figures = {f"reaction-{reaction_id}.svg": reaction_diagram(document, reaction_id)}
     else:
         raise ValueError("specify an energy, judgment or reaction figure")
@@ -205,20 +212,6 @@ def plot(
     return tuple(
         _publish_view(outdir, f"{Path(name).stem}{suffix}.svg", content)
         for name, content in figures.items()
-    )
-
-
-def _pathway_analysis(
-    document: dict, supplied: tuple[str, ...], *, reactions: list[dict] | None, override: bool
-) -> dict:
-    existing = document.get("pathways")
-    if existing is not None and not override and reactions is None:
-        return existing
-    return analyze_pathways(
-        document["states"],
-        document["reactions"] if reactions is None else reactions,
-        seeds=supplied,
-        conditions=document["input"].get("conditions", {}),
     )
 
 
@@ -230,6 +223,7 @@ def _matrix_index(
     states: list[dict],
     names: dict[str, str],
     reactions: list[dict],
+    reaction_scope: str,
 ) -> Path:
     panels = []
     for index, (start, stop, payload) in enumerate(
@@ -239,6 +233,7 @@ def _matrix_index(
             state_names=names,
             reactions=reactions,
             exploration_status=exploration_status,
+            reaction_scope=reaction_scope,
         ),
         start=1,
     ):
@@ -259,32 +254,12 @@ def _matrix_index(
         "<style>body{font:16px system-ui;max-width:1200px;margin:2rem auto;padding:0 1rem}"
         "img{max-width:100%;height:auto;border:1px solid #cbd2d9}section{margin:2rem 0}</style>"
         f"<h1>{escape(title)} - reaction-state matrix</h1>"
-        f"<p>{len(reactions):,} reactions in {len(panels)} panels · shared state rows</p>"
+        f"<p>{len(reactions):,} reactions in {len(panels)} panels ({escape(reaction_scope)}) "
+        "· shared state rows</p>"
         f"<p><strong>{escape(exploration_status)}</strong></p>"
         f"<p>{escape(scope)}</p>" + "".join(panels) + "</html>"
     )
     return _publish_view(outdir, "matrix.html", html)
-
-
-def _input_seeds(document: dict) -> tuple[str, ...]:
-    if "supply_state_ids" in document.get("metadata", {}):
-        return tuple(document["metadata"]["supply_state_ids"])
-    inputs = [parse_state_id(written) for written in document["input"]["gases"]]
-    return tuple(
-        sorted(
-            state["id"]
-            for state in document["states"]
-            if any(
-                candidate is not None
-                and state["composition"] == candidate.composition
-                and state["charge"] == 0
-                and state["state"]["kind"] == "ground"
-                and state["phase"] == "gas"
-                and state["structure"] is None
-                for candidate in inputs
-            )
-        )
-    )
 
 
 def _assessment_views(reactions: list[dict]) -> list[dict]:

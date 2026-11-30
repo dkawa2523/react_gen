@@ -1,22 +1,18 @@
-schema_version: 1
-phase: gas
-id: CO
-composition:
-  C: 1
-  O: 1
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  C: 1
+  O: 1
+id: CO
 metadata:
   notes:
   - Carbon monoxide product in oxygenated fluorocarbon chemistry.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -33,9 +29,9 @@ records:
         unit: A
         value: 1.7678
       status: imported
+      tier: imported
       unit: A
       value: 1.7678
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -48,9 +44,27 @@ records:
         unit: D
         value: 0.11
       status: imported
+      tier: imported
       unit: D
       value: 0.11
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.2602
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.2602
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -66,9 +80,9 @@ records:
         unit: eV
         value: -1.145511
       status: imported
+      tier: imported
       unit: eV
       value: -1.145511
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -84,9 +98,9 @@ records:
         unit: J/mol/K
         value: 197.7
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 197.7
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -96,9 +110,9 @@ records:
       source: registry:CO
       source_declaration: registry:CO
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     polarizability_A3:
       method: unknown
       provenance:
@@ -114,27 +128,9 @@ records:
         unit: A3
         value: 1.953
       status: imported
+      tier: imported
       unit: A3
       value: 1.953
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.2602
-      status: imported
-      unit: eV
-      value: 0.2602
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -147,11 +143,12 @@ records:
         unit: K
         value: 102.86
       status: imported
+      tier: imported
       unit: K
       value: 102.86
-      evidence_tier: imported
   provenance:
     source_id: registry:CO
+  record_id: local-state:bd96bc3b6e8d3e408b61
   review_scope:
   - excitation_energy_eV
   source:
@@ -161,10 +158,6 @@ records:
     kind: ground
     label: X
   species: CO@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -214,10 +207,14 @@ records:
     t_max: 3500.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:bd96bc3b6e8d3e408b61
-- evidence_tier: imported
-  existence: unknown
+    tier: imported
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -256,9 +253,9 @@ records:
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=40
         target: CO (g), carbon monoxide
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: -113.803
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -312,13 +309,14 @@ records:
     status: imported
     tier: imported
   species: CO@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -393,9 +391,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: -1.1455561931363736
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       CO, TPIS79
@@ -465,10 +463,6 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: CO@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: imported
   thermo:
     high:
@@ -564,4 +558,15 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
+    tier: reviewed
+  tier: imported
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

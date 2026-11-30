@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import quantity_payload
 
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.assessment import evaluate
@@ -12,7 +13,7 @@ from reactgen.chemistry import parse_equation
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess
+from reactgen.quantities import resolve
 from reactgen.records import ReactionRecord, dataset_payload, normalized_dataset
 from reactgen.selection import DataSelection
 
@@ -39,13 +40,13 @@ def rate(**changes):
     }
 
 
-def atomic_case(name, gases, **options):
-    # These subjects are atomic channels; cluster growth is unrelated to ID binding.
-    return Case(name, gases, limits=Limits(max_atoms=1, max_depth=1), **options)
+def atomic_electron_case(name, gases, **options):
+    # These subjects are electron-atom channels; cluster growth is unrelated to ID binding.
+    return Case(name, gases, supplies=("e",), limits=Limits(max_atoms=1, max_depth=1), **options)
 
 
 def elastic_targets():
-    result = analyze(atomic_case("mixture", ("Ar", "Ne")), EvidenceCatalog())
+    result = analyze(atomic_electron_case("mixture", ("Ar", "Ne")), EvidenceCatalog())
     return {
         gas: next(
             reaction
@@ -58,7 +59,7 @@ def elastic_targets():
 
 
 @pytest.mark.parametrize("native", ["record", "source", "header"])
-def test_reaction_native_id_is_not_reused_as_a_participant_state_id(tmp_path, native):
+def test_reaction_participants_are_retained_without_creating_state_evidence(tmp_path, native):
     record = {"reaction": "e + Ar -> e + Ar", "type": "elastic", "status": "reviewed"}
     source = {"provider": "laboratory"}
     if native == "record":
@@ -69,16 +70,14 @@ def test_reaction_native_id_is_not_reused_as_a_participant_state_id(tmp_path, na
         source["record_id"] = "channel-1"
     path = write(
         tmp_path / "snapshot.yaml",
-        {"snapshot_version": 1, "kind": "rate_coefficient", "source": source, "records": [record]},
+        {"snapshot_version": 3, "kind": "rate_coefficient", "source": source, "records": [record]},
     )
     catalog = EvidenceCatalog.load_paths((path,))
-    assert {state.id for state in catalog.state_records} == {"e", "Ar@ground"}
-    for state in catalog.state_records:
-        assert state.existence == "unknown"
-        assert not state.reviewed
-        assert state.provenance.record_id is None
-        assert state.source_declaration["derived_from_reaction"] == catalog.reaction_records[0].id
-    assert catalog.reaction_records[0].provenance.record_id == "channel-1" or native == "record"
+    assert catalog.state_records == ()
+    reaction = catalog.reaction_records[0]
+    assert {state.id for state in reaction.states} == {"e", "Ar@ground"}
+    assert {state.id for state in catalog.declared_states()} == {"e", "Ar@ground"}
+    assert reaction.provenance.record_id == "channel-1"
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -97,10 +96,14 @@ def test_one_numerical_id_cannot_be_bound_to_two_channels_but_same_target_confli
         {"datasets": {targets["Ar"].id: [rate(), rate(parameters={"value": 2e-15})]}},
     )
     result = analyze(
-        atomic_case("argon", ("Ar",), conditions=Conditions(gas_temperature_K=350)),
+        atomic_electron_case("argon", ("Ar",), conditions=Conditions(gas_temperature_K=350)),
         EvidenceCatalog.load_paths((path,)),
     )
-    assert result.evaluation.data_use[targets["Ar"].id].status == "conflict"
+    result.query(DataRequest(targets["Ar"].id, "rate_coefficient"))
+    assert (
+        quantity_payload(result.evaluation, targets["Ar"].id, "rate_coefficient").status
+        == "conflict"
+    )
 
 
 @pytest.mark.parametrize(
@@ -118,32 +121,34 @@ def test_explicit_numerical_subject_must_agree_with_its_enclosing_channel(tmp_pa
     target = elastic_targets()["Ne"]
     path = write(tmp_path / "overlay.yaml", {"datasets": {target.id: [rate(**assertion)]}})
     with pytest.raises(ValueError, match="physical reaction target"):
-        analyze(atomic_case("neon", ("Ne",)), EvidenceCatalog.load_paths((path,)))
+        analyze(atomic_electron_case("neon", ("Ne",)), EvidenceCatalog.load_paths((path,)))
 
 
 def test_numerical_subject_survives_ingest_adopt_and_saved_result_validation(tmp_path):
     targets = elastic_targets()
-    case = atomic_case("mixture", ("Ar", "Ne"), conditions=Conditions(gas_temperature_K=350))
-    bundle, overlay = tmp_path / "result", tmp_path / "overlay.yaml"
+    case = atomic_electron_case(
+        "mixture", ("Ar", "Ne"), conditions=Conditions(gas_temperature_K=350)
+    )
+    bundle, overlay = tmp_path / "result", tmp_path / "matching" / "overlay.yaml"
     export.write(bundle, analyze(case, EvidenceCatalog()))
     snapshot = write(
         tmp_path / "snapshot.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "rate_coefficient",
             "records": [rate(reaction="e + Ar -> e + Ar", type="elastic")],
         },
     )
-    assert ingest.ingest(snapshot, bundle, overlay).accepted == 1
+    assert ingest.ingest(snapshot, bundle, overlay.parent).accepted == 1
     snapshot = write(
         snapshot,
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "rate_coefficient",
             "records": [rate(reaction="e + Ne -> e + Ne", type="elastic")],
         },
     )
-    report = ingest.ingest(snapshot, bundle, overlay)
+    report = ingest.ingest(snapshot, bundle, overlay.parent)
     assert report.accepted == 0
     assert "different physical targets" in report.review[0]["reason"]
     catalog = EvidenceCatalog.load_paths((overlay,))
@@ -151,8 +156,9 @@ def test_numerical_subject_survives_ingest_adopt_and_saved_result_validation(tmp
     assert dataset.reaction_target == targets["Ar"].id
     assert dataset.declared_target == {"reaction": "e + Ar -> e + Ar", "type": "elastic"}
     result = analyze(case, catalog)
-    export.write(bundle, result)
-    document = export.read(bundle, verify_views=True)
+    final_bundle = tmp_path / "updated-result"
+    export.write(final_bundle, result)
+    document = export.read(final_bundle, verify_views=True)
     argon = next(row for row in document["reactions"] if row["id"] == targets["Ar"].id)
     argon["evidence"]["overlay_datasets"][0]["reaction_target"] = targets["Ne"].id
     with pytest.raises(ValueError, match="physical target"):
@@ -170,6 +176,7 @@ def test_numerical_subject_survives_ingest_adopt_and_saved_result_validation(tmp
                 "pair": {"family": "electron", "projectile": "e", "target": gas},
                 "channels": [
                     {
+                        "reactants": [{"species": "e"}, {"species": gas}],
                         "id": f"elastic-{gas}",
                         "type": "elastic",
                         "products": [{"species": "e"}, {"species": gas}],
@@ -196,7 +203,7 @@ def test_source_declaration_is_not_reinterpreted_as_an_explicit_target(tmp_path)
     assert not dataset.declared_target
     path = write(tmp_path / "overlay.yaml", {"datasets": {target.id: [dataset_payload(dataset)]}})
     document = export.document(
-        analyze(atomic_case("neon", ("Ne",)), EvidenceCatalog.load_paths((path,)))
+        analyze(atomic_electron_case("neon", ("Ne",)), EvidenceCatalog.load_paths((path,)))
     )
     selected = next(row for row in document["reactions"] if row["id"] == target.id)
     assert (
@@ -211,7 +218,9 @@ def test_saved_numerical_ids_cannot_move_between_channels(tmp_path):
         tmp_path / "overlay.yaml",
         {"datasets": {target.id: [rate(id=gas)] for gas, target in targets.items()}},
     )
-    result = analyze(atomic_case("mixture", ("Ar", "Ne")), EvidenceCatalog.load_paths((path,)))
+    result = analyze(
+        atomic_electron_case("mixture", ("Ar", "Ne")), EvidenceCatalog.load_paths((path,))
+    )
     document = export.document(result)
     neon = next(row for row in document["reactions"] if row["id"] == targets["Ne"].id)
     neon["evidence"]["overlay_datasets"][0]["id"] = "Ar"
@@ -221,19 +230,20 @@ def test_saved_numerical_ids_cannot_move_between_channels(tmp_path):
 
 def test_ingest_checks_existing_overlay_target_assertions_before_writing(tmp_path):
     targets = elastic_targets()
-    bundle, overlay = tmp_path / "result", tmp_path / "overlay.yaml"
-    export.write(bundle, analyze(atomic_case("mixture", ("Ar", "Ne")), EvidenceCatalog()))
+    bundle, overlay = tmp_path / "result", tmp_path / "matching" / "overlay.yaml"
+    export.write(bundle, analyze(atomic_electron_case("mixture", ("Ar", "Ne")), EvidenceCatalog()))
+    source = write(
+        tmp_path / "snapshot.yaml",
+        {"snapshot_version": 3, "kind": "rate_coefficient", "records": []},
+    )
+    ingest.ingest(source, bundle, overlay.parent)
     write(
         overlay,
         {"datasets": {targets["Ne"].id: [rate(reaction="e + Ar -> e + Ar")]}},
     )
-    source = write(
-        tmp_path / "snapshot.yaml",
-        {"snapshot_version": 1, "kind": "rate_coefficient", "records": []},
-    )
     before = overlay.read_bytes()
     with pytest.raises(ValueError, match="physical reaction target"):
-        ingest.ingest(source, bundle, overlay)
+        ingest.ingest(source, bundle, overlay.parent)
     assert overlay.read_bytes() == before
 
 
@@ -242,7 +252,7 @@ def test_saved_channel_evidence_cannot_retarget_its_quantities_or_normalize_inva
     path = write(
         tmp_path / "snapshot.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "rate_coefficient",
             "records": [
                 rate(id=gas, reaction=f"e + {gas} -> e + {gas}", type="elastic")
@@ -250,7 +260,9 @@ def test_saved_channel_evidence_cannot_retarget_its_quantities_or_normalize_inva
             ],
         },
     )
-    result = analyze(atomic_case("mixture", ("Ar", "Ne")), EvidenceCatalog.load_paths((path,)))
+    result = analyze(
+        atomic_electron_case("mixture", ("Ar", "Ne")), EvidenceCatalog.load_paths((path,))
+    )
     document = export.document(result)
     argon = next(row for row in document["reactions"] if row["id"] == targets["Ar"].id)
     neon = next(row for row in document["reactions"] if row["id"] == targets["Ne"].id)
@@ -315,7 +327,7 @@ def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_p
     catalog = EvidenceCatalog.load_paths((root, overlay))
     retained = next(record for record in catalog.state_records if record.record_id == "original-F2")
     assert retained.value("enthalpy_formation_eV") is None
-    case = Case("fluorine", ("F2",), limits=Limits(max_atoms=2, max_depth=1))
+    case = Case("fluorine", ("F2",), supplies=("e",), limits=Limits(max_atoms=2, max_depth=1))
     for selection, expected in ((selected, None), (DataSelection(), -1)):
         result = analyze(replace(case, data_selection=selection), catalog)
         dissociation = next(
@@ -323,15 +335,15 @@ def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_p
             for reaction in result.candidates.reactions.values()
             if reaction.process == "dissociation"
         )
-        assess(
+        resolve(
             DataRequest(dissociation.id, "delta_h_eV"),
             candidates=result.candidates,
             evaluation=result.evaluation,
             catalog=catalog,
             conditions=case.conditions,
             selection=selection,
-        )
-        calculation = result.evaluation.thermochemical_calculations[dissociation.id]["delta_h_eV"]
+        ).document()
+        calculation = quantity_payload(result.evaluation, dissociation.id, "delta_h_eV")
         assert calculation.value == expected
 
 
@@ -356,15 +368,19 @@ def test_quantity_target_does_not_depend_on_optional_participant_record_copies(
     assert catalog.reaction_records[0].datasets[0].reaction_target == target.id
     if family == "electron":
         result = analyze(
-            atomic_case("argon", ("Ar",), conditions=Conditions(gas_temperature_K=350)), catalog
+            atomic_electron_case("argon", ("Ar",), conditions=Conditions(gas_temperature_K=350)),
+            catalog,
         )
-        assert result.evaluation.data_use[target.id].value == 1e-15
+        result.query(DataRequest(target.id, "rate_coefficient"))
+        assert quantity_payload(result.evaluation, target.id, "rate_coefficient").value == 1e-15
         export.document(result)
 
 
 def test_candidate_reference_aliases_are_resolved_before_physical_dataset_binding():
     targets = elastic_targets()
-    candidates = analyze(atomic_case("mixture", ("Ar", "Ne")), EvidenceCatalog()).candidates
+    candidates = analyze(
+        atomic_electron_case("mixture", ("Ar", "Ne")), EvidenceCatalog()
+    ).candidates
     aliases = {
         gas: replace(target, id=f"{gas} candidate reference") for gas, target in targets.items()
     }
@@ -392,8 +408,13 @@ def test_candidate_reference_aliases_are_resolved_before_physical_dataset_bindin
         replace(candidates, reactions={first.id: first, second.id: second}),
         catalog,
         Conditions(gas_temperature_K=350),
+        layers=("kinetics",),
     )
-    assert {use.value for use in result.data_use.values()} == {1e-15}
+    assert {
+        outcome.payload.value
+        for outcome in result.quantity_results.values()
+        if outcome.request.quantity == "rate_coefficient"
+    } == {1e-15}
     assert all(
         record.reaction_target is None
         for records in catalog.overlay_datasets.values()

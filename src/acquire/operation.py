@@ -8,73 +8,60 @@ from the scientific snapshot, including unsuccessful searches.
 from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from acquire import (
-    additivity,
-    asd,
-    atoms,
-    cccbdb,
-    chemkin,
-    collisiondb,
-    download,
-    exomol,
-    ideal_gas,
-    lxcat,
-    molecular,
-    nasa,
-    pubchem,
-    targets,
-    thermo,
-    umist,
-    vibration,
-    webbook,
-)
+from acquire import snapshot, targets
 from acquire.results import Acquired, canonical, finish, record_quantities
-from acquire.sources import BULK_SOURCES, CAPABILITIES, canonical_source
-from acquire.sources import supports as supports
+from acquire.sources import capabilities, load_adapter, supports
 from reactgen.chemistry import declared_state_target
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult, PreparedJob
 from reactgen.evidence import reaction_record_candidate, snapshot_reaction
+from reactgen.output import require_empty_output
+from reactgen.scientific_assets import ScientificAsset
 
 
 def prepare_jobs(
     source: str, requests: tuple[DataRequest, ...], inputs: dict
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
     """Prepare explicit quantity lookups; bulk imports use the independent API."""
-    adapter = canonical_source(source)
-    if adapter in BULK_SOURCES:
-        raise ValueError(f"{adapter} is a bulk import; acquire a snapshot and add it to evidence")
-    if "symbols" in inputs:
-        raise ValueError(
-            "quantity providers derive atomic targets from requests; use queries for lookup names"
-        )
-    validate_inputs(adapter, inputs)
-    blocked = tuple(
-        DataAttempt(request, "not_supported", "source does not supply this request", adapter)
-        for request in requests
-        if not supports(adapter, request)
-    )
-    active = tuple(request for request in requests if supports(adapter, request))
+    capability = capabilities(source)
+    if capability is not None and capability.bulk:
+        raise ValueError(f"{source} is a bulk import; acquire a snapshot and add it to evidence")
+    validate_inputs(source, inputs)
+    blocked = []
+    active = []
+    for request in requests:
+        if supports(source, request):
+            active.append(request)
+        else:
+            blocked.append(
+                DataAttempt(request, "not_supported", "source does not supply this request", source)
+            )
     if not active:
-        return (), blocked
-    entries = {canonical(str(item["id"])): item for item in targets.items(inputs, active)}
+        return (), tuple(blocked)
+    entries = {canonical(str(item["id"])): item for item in targets.items(inputs, tuple(active))}
+    fields = load_adapter(source).FILE_FIELDS - {"species"}
+    declared_inputs = {
+        key: str(Path(value).resolve()) if key in fields else value
+        for key, value in inputs.items()
+        if key not in {"species", "queries"}
+    }
+    local_inputs, _ = _capture_file_inputs(declared_inputs, fields)
     groups: dict[str, list[DataRequest]] = {}
     for request in active:
         groups.setdefault(canonical(request.target), []).append(request)
     jobs = []
     for target, group in groups.items():
         entry = entries.get(target, {"id": target})
-        declared = {
-            key: value
-            for key, value in inputs.items()
-            if key not in {"species", "queries", "symbols"}
-        }
+        declared = dict(declared_inputs)
         declared["species"] = [entry]
-        operation = f"acquire.{adapter}"
+        operation = f"acquire.{source}"
         payload = {
-            "source": adapter,
+            "source": source,
             "inputs": declared,
+            "local_inputs": local_inputs,
             "quantities": sorted({request.quantity for request in group}),
         }
         input_keys = tuple(
@@ -95,18 +82,72 @@ def prepare_jobs(
                 input_keys=input_keys,
             )
         )
-    return tuple(jobs), blocked
+    return tuple(jobs), tuple(blocked)
 
 
 def execute_job(job: PreparedJob, out: Path) -> DataResult:
     """Produce one explicit outcome per declared output slot."""
     unique = dict(zip(job.outputs, job.requests, strict=True))
-    result = run(job.payload["source"], job.payload["inputs"], out, tuple(unique.values()))
+    payload = job.payload
+    inputs = payload["inputs"]
+    fields = load_adapter(payload["source"]).FILE_FIELDS - {"species"}
+    local_inputs, contents = _capture_file_inputs(inputs, fields)
+    if local_inputs != payload["local_inputs"]:
+        raise ValueError("prepared acquisition inputs changed; prepare the operation again")
+    # Adapters read only these owned copies. Checking the originals and then
+    # passing their paths would allow different bytes to be parsed afterwards.
+    with TemporaryDirectory(prefix="reactgen-acquire-") as temporary:
+        bound = dict(inputs)
+        for field, files in contents.items():
+            root = Path(temporary) / field
+            for relative, content in files.items():
+                destination = root / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+            bound[field] = str(root / Path(inputs[field]).name)
+        result = run(payload["source"], bound, out, tuple(unique.values()))
     by_request = {attempt.request.key: attempt for attempt in result.attempts}
     attempts = tuple(
         replace(by_request[request.key], output=slot) for slot, request in unique.items()
     )
     return replace(result, attempts=attempts)
+
+
+def _capture_file_inputs(
+    inputs: dict, fields: frozenset[str]
+) -> tuple[dict[str, dict], dict[str, dict[str, bytes]]]:
+    """Capture the local primary input and originals actually consumed with it.
+
+    A matching acquisition declaration and its HTTP originals affect source
+    meaning as well as values. An absent or unrelated declaration contributes
+    no bytes; a later matching declaration therefore changes this identity.
+    Species entries have already been projected into the prepared payload.
+    """
+    references, contents = {}, {}
+    for field in sorted(fields & inputs.keys()):
+        path = Path(inputs[field]).resolve()
+        raw = snapshot.input_acquisition(path)
+        pages = snapshot.acquisition_pages(path, raw[1])
+        files = {path.name: raw[0]}
+        if manifest := raw[1].get("source_manifest"):
+            files["acquisition.yaml"] = pages[0][0]
+            originals = (
+                attempt["acquisition"]["raw_path"]
+                for attempt in manifest.get("http_attempts", ())
+                if attempt.get("acquisition") is not None
+            )
+            for written, (content, _) in zip(originals, pages[1:], strict=True):
+                relative = (path.parent / written).resolve().relative_to(path.parent).as_posix()
+                files[relative] = content
+        references[field] = {
+            "path": str(path),
+            "assets": [
+                ScientificAsset(relative, sha256(content).hexdigest()).payload()
+                for relative, content in sorted(files.items())
+            ],
+        }
+        contents[field] = files
+    return references, contents
 
 
 def run(source: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...] = ()) -> DataResult:
@@ -118,7 +159,11 @@ def run(source: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...] 
     """
     if not isinstance(source, str) or not source.strip() or not isinstance(inputs, dict):
         raise ValueError("acquisition requires a source name and an input mapping")
+    out = Path(out)
+    require_empty_output(out)
     if source == "fetch":
+        from acquire import download
+
         if set(inputs) != {"source_id", "catalog"}:
             raise ValueError("fetch inputs require exactly source_id and catalog")
         source_id = inputs["source_id"]
@@ -127,21 +172,11 @@ def run(source: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...] 
         if not isinstance(inputs["catalog"], str | Path):
             raise ValueError("fetch catalog must be a file path")
         return download.fetch_file(source_id, Path(inputs["catalog"]), Path(out), requests)
-    adapter = canonical_source(source)
-    supported = CAPABILITIES.get(adapter, ())
-    if not supported:
-        if not requests:
-            raise ValueError(f"no executable source adapter: {source}")
-        return finish(
-            Path(out),
-            source,
-            Acquired(),
-            tuple(
-                DataAttempt(request, "not_supported", "no executable source adapter", source)
-                for request in requests
-            ),
-        )
-    validate_inputs(adapter, inputs)
+    capability = capabilities(source)
+    if capability is None:
+        raise ValueError(f"no executable source adapter: {source}")
+    supported = capability.quantities
+    validate_inputs(source, inputs)
     unsupported = tuple(
         DataAttempt(r, "not_supported", "source does not provide this quantity", source)
         for r in requests
@@ -150,14 +185,9 @@ def run(source: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...] 
     active = tuple(r for r in requests if r.quantity in supported)
     if requests and not active:
         return finish(out, source, Acquired(), unsupported)
-    data = (
-        molecular.acquire_combined(inputs, active, Path(out))
-        if adapter == "chemicals"
-        else ADAPTERS[adapter].acquire(inputs, active, Path(out))
-    )
-    wanted = active or _default_requests(adapter, data)
+    data = load_adapter(source).acquire(inputs, active, Path(out))
+    wanted = active or _default_requests(source, data, supported)
     attempts = _production_outcomes(wanted, source, data) + unsupported
-    attempts += data.source_attempts
     return finish(Path(out), source, data, attempts)
 
 
@@ -171,13 +201,18 @@ def _record_target(record: dict) -> str | None:
     return None
 
 
-def _default_requests(adapter: str, data: Acquired) -> tuple[DataRequest, ...]:
+def _default_requests(
+    adapter: str, data: Acquired, supported: tuple[str, ...]
+) -> tuple[DataRequest, ...]:
     found = {
         (str(_record_target(record) or record.get("species") or adapter), quantity)
         for record in data.records
         for quantity in record_quantities(record, data.kind)
     }
-    defaults = ("identity",) if adapter == "pubchem" else CAPABILITIES[adapter]
+    # PubChem identity is a compound-record receipt, including native lookup
+    # names. It does not assert a usable model graph; structure_identity is
+    # produced and evaluated separately from that source-level outcome.
+    defaults = ("identity",) if adapter == "pubchem" else supported
     for target in data.targets:
         for quantity in defaults:
             found.add((canonical(target), quantity))
@@ -188,8 +223,8 @@ def _production_outcomes(
     requests: tuple[DataRequest, ...], source: str, data: Acquired
 ) -> tuple[DataAttempt, ...]:
     """Project declared bindings once, retaining each complete request."""
-    declarations: dict[tuple[str, str], set[str]] = {}
-    for record in data.records:
+    declarations: dict[tuple[str, str], dict[str, list[int]]] = {}
+    for index, record in enumerate(data.records):
         actual = _record_target(record)
         if actual is None:
             continue
@@ -198,7 +233,9 @@ def _production_outcomes(
             subjects.add(origin)
         for subject in subjects:
             for quantity in record_quantities(record, data.kind):
-                declarations.setdefault((subject, quantity), set()).add(actual)
+                declarations.setdefault((subject, quantity), {}).setdefault(actual, []).append(
+                    index
+                )
     failures = {
         (canonical(target), quantity): issue for (target, quantity), issue in data.failures.items()
     }
@@ -206,7 +243,7 @@ def _production_outcomes(
     results = []
     for request in requests:
         target = canonical(request.target)
-        matches = declarations.get((target, request.quantity), set())
+        matches = declarations.get((target, request.quantity), {})
         identified = next(iter(matches)) if len(matches) == 1 else None
         if len(matches) > 1:
             status, reason = (
@@ -228,44 +265,20 @@ def _production_outcomes(
                 reason,
                 source,
                 identified_target=identified if identified != request.target else None,
+                records=tuple(matches[identified]) if status == "produced" and identified else (),
             )
         )
     return tuple(results)
 
 
-ADAPTERS = {
-    "lxcat": lxcat,
-    "collisiondb": collisiondb,
-    "umist": umist,
-    "chemkin": chemkin,
-    "atoms": atoms,
-    "asd": asd,
-    "exomol": exomol,
-    "pubchem": pubchem,
-    "chemicals": molecular,
-    "molecular": molecular,
-    "thermo": thermo,
-    "nasa": nasa,
-    "additivity": additivity,
-    "webbook": webbook,
-    "cccbdb": cccbdb,
-    "idealgas": ideal_gas,
-    "vibration": vibration,
-}
-
-
 def validate_inputs(adapter: str, inputs: dict) -> None:
-    if adapter not in ADAPTERS:
-        return
-    if unknown := set(inputs) - ADAPTERS[adapter].INPUT_FIELDS:
+    if unknown := set(inputs) - load_adapter(adapter).INPUT_FIELDS:
         raise ValueError(f"{adapter}: unsupported acquisition inputs: {', '.join(sorted(unknown))}")
 
 
 def bind_inputs(source: str, inputs: dict, base: Path) -> dict:
-    adapter = canonical_source(source)
+    fields = load_adapter(source).FILE_FIELDS
     return {
-        key: str((base / value).resolve())
-        if key in ADAPTERS[adapter].FILE_FIELDS and isinstance(value, str)
-        else value
+        key: str((base / value).resolve()) if key in fields and isinstance(value, str) else value
         for key, value in inputs.items()
     }

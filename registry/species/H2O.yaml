@@ -1,24 +1,20 @@
-schema_version: 1
-phase: gas
-id: H2O
-composition:
-  H: 2
-  O: 1
 charge: 0
 classes:
 - neutral
 - molecule
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  H: 2
+  O: 1
+id: H2O
 metadata:
   notes:
   - Gas-phase ground species target added for reusable thermochemistry. The NASA fit
     does not approve state existence, population, lifetime, or reaction channels.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: imported
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -32,11 +28,12 @@ records:
       source: registry:H2O
       source_declaration: registry:H2O
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
   provenance:
     source_id: registry:H2O
+  record_id: local-state:2f3fc1c358c0ce281af5
   review_scope:
   - excitation_energy_eV
   source:
@@ -46,10 +43,6 @@ records:
     kind: ground
     label: X
   species: H2O@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: imported
   thermo:
     high:
@@ -137,10 +130,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:2f3fc1c358c0ce281af5
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: imported
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -215,9 +212,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: -2.506335588002659
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       H2O, L 8/89
@@ -287,8 +284,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: H2O@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

@@ -3,15 +3,153 @@
 import json
 import math
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 
 from reactgen import yamlio
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
+from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
+from reactgen.evidence import EvidenceCatalog
+from reactgen.pipeline import analyze
+from reactgen.selection import DataSelection, QuantitySelection
+from reactgen.stationary_models import zero_point_eV
 from reactgen.units import EV_PER_K, energy_eV
-from reactgen_compute.archive import asset_reference
+from reactgen_compute import endpoints
+from reactgen_compute.archive import (
+    archived_endpoint_files,
+    asset_reference,
+    publish_calculation,
+)
 from reactgen_compute.cli import main
-from reactgen_compute.states import zero_point_eV
+from reactgen_compute.psi4 import StationaryPoint
 from reactgen_compute.thermal import declared_requests, reaction_target, rrho, run_job
+
+
+def test_thermal_cli_normalizes_state_spelling_and_qualifies_the_retained_raw_input(
+    tmp_path, monkeypatch, capsys
+):
+    pytest.importorskip("rdkit.Chem", exc_type=ImportError)
+
+    class Backend:
+        engine = SimpleNamespace(__version__="input-normalization-test")
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def minimum(self, geometry, log):
+            log.write_text("completed native output", encoding="utf-8")
+            molecular = len(geometry.atoms) == 2
+            return StationaryPoint(
+                -1.17 if molecular else -0.5,
+                (4000,) if molecular else (),
+                geometry.coordinates,
+                tuple(1.007825 for _ in geometry.atoms),
+                0 if molecular else 0.75,
+            )
+
+        def options(self, geometry):
+            return {"reference": "rhf" if geometry.multiplicity == 1 else "uhf"}
+
+    monkeypatch.setattr(endpoints, "Psi4", Backend)
+    names = ("H2@ground;structure=smiles:[1H][1H]", "H@ground;structure=smiles:[1H]")
+    equation = f"{names[0]} -> 2 {names[1]}"
+    endpoint_input = {
+        "model": {"method": "hf", "basis": "test"},
+        "states": {
+            name: {
+                "atoms": ["H"] * count,
+                "mass_numbers": [1] * count,
+                "geometry": [[0, 0, 0], [1.4, 0, 0]][:count],
+                "units": "bohr",
+                "multiplicity": 1 if count == 2 else 2,
+                "electronic_state": "specified ground term",
+            }
+            for name, count in zip(names, (2, 1), strict=True)
+        },
+        "quantities": [],
+        "archive_states": list(names),
+    }
+    endpoint_job = tmp_path / "endpoints.yaml"
+    endpoint_job.write_text(yamlio.dump(endpoint_input), encoding="utf-8")
+    assert endpoints.run_job(endpoint_job, tmp_path / "endpoints") == 0
+    molecular_id = parse_state_id(names[0]).id
+    with pytest.raises(ValueError, match="duplicate canonical state"):
+        endpoints.job_inputs(
+            endpoint_input
+            | {
+                "states": endpoint_input["states"]
+                | {molecular_id: endpoint_input["states"][names[0]]}
+            }
+        )
+    job_data = {
+        "endpoint_report": "endpoints/report.json",
+        "equation": equation,
+        "process": "dissociation",
+        "temperature_K": 300,
+        "standard_pressure_Pa": 100000,
+        "states": {
+            name: {"symmetry_number": symmetry, "electronic_degeneracy": degeneracy}
+            for name, symmetry, degeneracy in zip(names, (2, 1), (1, 2), strict=True)
+        },
+    }
+    job = tmp_path / "thermal.yaml"
+    job.write_text(yamlio.dump(job_data), encoding="utf-8")
+    out = tmp_path / "thermal"
+    assert main(["thermal", str(job), "--out", str(out)]) == 0
+    report = json.loads((out / "thermal.json").read_bytes())
+    canonical = {parse_state_id(name).id for name in names}
+    assert set(report["states"]) == canonical
+    assert (out / "thermal-input.yaml").read_bytes() == job.read_bytes()
+    reaction = RequestedReaction(equation, "dissociation")
+    case = Case(
+        "raw state spelling",
+        ("H2",),
+        reactions=(reaction,),
+        conditions=Conditions(gas_temperature_K=300, thermochemistry_standard_pressure_Pa=100000),
+        limits=Limits(max_depth=1, max_atoms=2),
+        screening=Screening(layers=(), families=("neutral",), processes=("dissociation",)),
+        data_selection=DataSelection(
+            quantities={"delta_h_standard_eV": QuantitySelection(use="checked_calculation")}
+        ),
+    )
+    quantity = analyze(case, EvidenceCatalog.load_paths((out / "snapshot.yaml",))).query(
+        DataRequest(reaction.candidate.id, "delta_h_standard_eV")
+    )
+    assert quantity.status == "available"
+    assert quantity.document()["value"] == pytest.approx(report["delta_h_standard_eV"])
+
+    duplicate = tmp_path / "duplicate.yaml"
+    duplicate.write_text(
+        yamlio.dump(
+            job_data
+            | {
+                "states": job_data["states"]
+                | {parse_state_id(names[0]).id: job_data["states"][names[0]]}
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert main(["thermal", str(duplicate), "--out", str(tmp_path / "duplicate")]) == 2
+    assert "duplicate canonical state" in capsys.readouterr().err
+
+
+def test_changed_parent_original_is_rejected_before_publishing_a_snapshot(tmp_path):
+    source = tmp_path / "parent"
+    source.mkdir()
+    report = source / "report.json"
+    report.write_text("{}", encoding="utf-8")
+    original = source / "job.yaml"
+    original.write_text("original input", encoding="utf-8")
+    archive = {"input": asset_reference(original, source), "states": {}}
+    _, copies = archived_endpoint_files(report, sha256(report.read_bytes()).hexdigest(), archive)
+    original.write_text("changed input", encoding="utf-8")
+    out = tmp_path / "derived"
+    with pytest.raises(ValueError, match="checksum mismatch while copying"):
+        publish_calculation(out, copies, {}, [{"species": "H@ground"}])
+    assert not (out / "snapshot.yaml").exists()
+    assert not any(out.rglob("*"))
 
 
 def test_thermal_channel_context_requires_a_process_when_stabilization_is_given(tmp_path):

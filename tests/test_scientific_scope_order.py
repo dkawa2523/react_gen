@@ -94,7 +94,12 @@ def test_scope_order_reacquisition_preserves_both_original_declarations(tmp_path
         {
             "pair": {"family": "neutral", "projectile": "Ar", "target": "Ar"},
             "channels": [
-                {"id": "elastic", "type": "elastic", "products": [{"species": "Ar", "n": 2}]}
+                {
+                    "reactants": [{"species": "Ar"}, {"species": "Ar"}],
+                    "id": "elastic",
+                    "type": "elastic",
+                    "products": [{"species": "Ar", "n": 2}],
+                }
             ],
         },
     )
@@ -102,7 +107,7 @@ def test_scope_order_reacquisition_preserves_both_original_declarations(tmp_path
         tmp_path / "bundle",
         analyze(
             Case("argon", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
-            EvidenceCatalog.load(root),
+            EvidenceCatalog.load_paths((root,)),
         ),
     )
     original = _record(kind, native=True)
@@ -112,16 +117,16 @@ def test_scope_order_reacquisition_preserves_both_original_declarations(tmp_path
     paths = (
         _write(
             tmp_path / "first.yaml",
-            {"snapshot_version": 1, "kind": "scientific_record", "records": [original]},
+            {"snapshot_version": 3, "kind": "scientific_record", "records": [original]},
         ),
         _write(
             tmp_path / "second.yaml",
-            {"snapshot_version": 1, "kind": "scientific_record", "records": [changed]},
+            {"snapshot_version": 3, "kind": "scientific_record", "records": [changed]},
         ),
     )
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     for path in (*paths, paths[1]):
-        report = ingest.ingest(path, tmp_path / "bundle", overlay)
+        report = ingest.ingest(path, tmp_path / "bundle", overlay.parent)
         assert report.accepted == 1
         assert not report.review
     assert adopt.adopt(overlay, root).values == (4 if kind == "numeric" else 2)

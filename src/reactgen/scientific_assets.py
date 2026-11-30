@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
+from typing import BinaryIO
 
 from reactgen import yamlio
 
@@ -54,10 +55,35 @@ def calculation_assets(record: dict) -> tuple[ScientificAsset, ...]:
     return tuple(dict.fromkeys(assets))
 
 
+def document_references(document: object) -> tuple[dict, ...]:
+    """Explicit original-document roles, independent of placement and interpretation."""
+    if not isinstance(document, dict):
+        return ()
+    references = [document.get(key) for key in ("report", "input", "endpoint_report")]
+    branches = document.get("irc_originals")
+    if isinstance(branches, dict):
+        references.extend(branches.values())
+    return tuple(
+        reference
+        for reference in references
+        if isinstance(reference, dict) and isinstance(reference.get("sha256"), str)
+    )
+
+
 def verified_asset(
-    asset: ScientificAsset, base: Path, checked: dict[Path, str], *, kind: str = "calculation"
+    asset: ScientificAsset,
+    base: Path,
+    checked: dict[Path, str],
+    *,
+    kind: str = "calculation",
+    read_content: bool = True,
+    observations: dict[Path, str] | None = None,
 ) -> tuple[Path, bytes | None]:
-    """Bind a local reference and read its content at most once per input boundary."""
+    """Verify a local original, optionally retaining bytes for semantic parsing.
+
+    ``None`` means no bytes were requested or this boundary already checked the
+    file; it never means a missing original. Missing or changed files raise.
+    """
     root = base.resolve()
     written = Path(asset.path)
     path = (root / written).resolve()
@@ -66,10 +92,15 @@ def verified_asset(
     content = None
     if path not in checked:
         try:
-            content = path.read_bytes()
+            if read_content:
+                content = path.read_bytes()
+                digest = sha256(content).hexdigest()
+            else:
+                digest = sha256_file(path)
         except OSError as error:
             raise ValueError(f"{kind} asset cannot be read: {asset.path}") from error
-        digest = sha256(content).hexdigest()
+        if observations is not None:
+            observations[path] = digest
         if digest != asset.sha256:
             raise ValueError(f"{kind} asset checksum mismatch: {asset.path}")
         checked[path] = digest
@@ -78,14 +109,45 @@ def verified_asset(
     return path, content
 
 
+def sha256_file(path: Path) -> str:
+    """Hash an original without retaining its full contents."""
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+@dataclass(frozen=True)
+class ScientificAssetFile:
+    """A bounded-memory copy input, verified again while writing its exact bytes."""
+
+    path: Path
+    sha256: str
+
+    def write_to(self, destination: BinaryIO) -> None:
+        digest = sha256()
+        with self.path.open("rb") as source:
+            while block := source.read(1024 * 1024):
+                destination.write(block)
+                digest.update(block)
+        if digest.hexdigest() != self.sha256:
+            raise ValueError(f"scientific asset checksum mismatch while copying: {self.path}")
+
+
+def write_asset_content(destination: BinaryIO, content: bytes | ScientificAssetFile) -> None:
+    """Write generated document bytes or stream a checksum-bound original."""
+    if isinstance(content, ScientificAssetFile):
+        content.write_to(destination)
+    else:
+        destination.write(content)
+
+
 class ScientificAssetCopy:
-    """Stage verified bytes once so a caller can commit them with its records."""
+    """Prepare portable references without retaining raw originals in memory."""
 
     def __init__(self, source: Path, destination: Path) -> None:
         self.source = source
         self.destination = destination
         self.checked: dict[Path, str] = {}
-        self.content: dict[str, bytes] = {}
+        self.content: dict[str, bytes | ScientificAssetFile] = {}
 
     def portable(self, record: dict) -> dict:
         assets = calculation_assets(record)
@@ -94,10 +156,9 @@ class ScientificAssetCopy:
         record = deepcopy(record)
         references = []
         for asset in assets:
-            path, content = verified_asset(asset, self.source, self.checked)
+            path, _ = verified_asset(asset, self.source, self.checked, read_content=False)
             relative = Path("assets/calculations") / f"{asset.sha256}{path.suffix.lower()}"
-            if content is not None:
-                self.content.setdefault(asset.sha256, content)
+            self.content.setdefault(asset.sha256, ScientificAssetFile(path, asset.sha256))
             references.append(
                 ScientificAsset(
                     relative.as_posix(), asset.sha256, asset.original_path or asset.path
@@ -111,37 +172,39 @@ class ScientificAssetCopy:
 
     def _acquisition(self, acquisition: dict) -> None:
         asset = _raw_asset(acquisition)
-        path, content = verified_asset(asset, self.source, self.checked, kind="acquisition")
+        path, _ = verified_asset(
+            asset, self.source, self.checked, kind="acquisition", read_content=False
+        )
         relative = Path("assets/acquisitions") / asset.sha256 / path.name
-        if content is not None:
-            self.content.setdefault(asset.sha256, content)
+        self.content.setdefault(asset.sha256, ScientificAssetFile(path, asset.sha256))
         acquisition["original_raw_path"] = acquisition.get("original_raw_path", asset.path)
         acquisition["raw_path"] = relative.as_posix()
         manifest = acquisition.get("source_manifest")
-        if manifest is not None:
-            if not isinstance(manifest, dict):
-                raise ValueError("acquisition source_manifest must be a mapping")
+        if manifest is not None and not isinstance(manifest, dict):
+            raise ValueError("acquisition source_manifest must be a mapping")
+        if "manifest_asset" in acquisition:
+            previous = _checked_reference(acquisition["manifest_asset"], "manifest")
+            _, original = verified_asset(
+                ScientificAsset(previous["path"], previous["sha256"]),
+                self.source,
+                {},
+                kind="acquisition manifest",
+            )
+            if original is None:
+                raise ValueError("acquisition manifest could not be read")
+            if manifest is not None and yamlio.load(original) != manifest:
+                raise ValueError("acquisition manifest differs from source_manifest")
+            content, digest = original, previous["sha256"]
+        elif manifest is not None:
             content = yamlio.dump(manifest, sort_keys=True, allow_unicode=True).encode("utf-8")
             digest = sha256(content).hexdigest()
-            if previous := acquisition.get("manifest_asset"):
-                _checked_reference(previous, "manifest")
-                _, original = verified_asset(
-                    ScientificAsset(previous["path"], previous["sha256"]),
-                    self.source,
-                    self.checked,
-                    kind="acquisition manifest",
-                )
-                original = original or self.content.get(previous["sha256"])
-                if original is None:
-                    raise ValueError("acquisition manifest bytes were not retained")
-                if yamlio.load(original) != manifest:
-                    raise ValueError("acquisition manifest differs from source_manifest")
-                content, digest = original, previous["sha256"]
-            reference = ScientificAsset(f"assets/acquisitions/{digest}/manifest.yaml", digest)
-            self.content.setdefault(digest, content)
-            acquisition["manifest_asset"] = reference.payload()
+        else:
+            return
+        reference = ScientificAsset(f"assets/acquisitions/{digest}/manifest.yaml", digest)
+        self.content.setdefault(digest, content)
+        acquisition["manifest_asset"] = reference.payload()
 
-    def files_for(self, records: list[dict]) -> dict[Path, bytes]:
+    def files_for(self, records: list[dict]) -> dict[Path, bytes | ScientificAssetFile]:
         files = {}
         root = self.destination.resolve()
         for asset in {asset for record in records for asset in scientific_assets(record)}:
@@ -149,7 +212,7 @@ class ScientificAssetCopy:
             if not target.resolve().is_relative_to(root):
                 raise ValueError(f"scientific asset destination is outside evidence: {asset.path}")
             if target.exists():
-                if not target.is_file() or sha256(target.read_bytes()).hexdigest() != asset.sha256:
+                if not target.is_file() or sha256_file(target) != asset.sha256:
                     raise ValueError(
                         f"scientific asset destination has different content: {target}"
                     )
@@ -161,13 +224,15 @@ class ScientificAssetCopy:
 def _acquisitions(value: object) -> Iterator[dict]:
     """Visit explicitly declared local originals and the recorded HTTP attempts.
 
-    A local original declares both its path and checksum. Request metadata and
-    upstream manifests are source declarations, not local file references.
+    Captured-input and storage-reference fields declare a local original, whose
+    path and checksum are required even when an earlier copy's path is removed.
+    An upstream filename, checksum or URL alone is source metadata. Its source
+    manifest also remains a declaration rather than a local reference.
     """
     if isinstance(value, dict):
         for key, item in value.items():
             if key == "acquisition" and isinstance(item, dict):
-                if "raw_path" in item or "sha256" in item:
+                if item.keys() & {"raw_path", "input_name", "original_raw_path", "manifest_asset"}:
                     yield item
                 yield from _acquisitions(item.get("http_attempts", []))
             elif key not in {"source_manifest", "acquisition"}:
@@ -204,7 +269,38 @@ def scientific_assets(record: dict) -> tuple[ScientificAsset, ...]:
     assets = list(calculation_assets(record))
     for acquisition in _acquisitions(record):
         assets.append(_raw_asset(acquisition))
-        if value := acquisition.get("manifest_asset"):
-            reference = _checked_reference(value, "manifest")
+        if "manifest_asset" in acquisition:
+            reference = _checked_reference(acquisition["manifest_asset"], "manifest")
             assets.append(ScientificAsset(reference["path"], reference["sha256"]))
     return tuple(dict.fromkeys(assets))
+
+
+def rebase_scientific_record(
+    record: dict, source: Path, destination: Path, checked: dict[Path, str]
+) -> dict:
+    """Reference the same verified originals from an ancestor evidence directory."""
+    root = destination.resolve()
+
+    def relocate(asset: ScientificAsset, kind: str) -> str:
+        path, _ = verified_asset(asset, source, checked, kind=kind, read_content=False)
+        if not path.is_relative_to(root):
+            raise ValueError(f"{kind} asset is outside the run: {asset.path}")
+        return path.relative_to(root).as_posix()
+
+    projected = deepcopy(record)
+    if assets := calculation_assets(projected):
+        projected["calculation_assets"] = [
+            ScientificAsset(
+                relocate(asset, "calculation"), asset.sha256, asset.original_path or asset.path
+            ).payload()
+            for asset in assets
+        ]
+    for acquisition in _acquisitions(projected):
+        asset = _raw_asset(acquisition)
+        acquisition.setdefault("original_raw_path", asset.path)
+        acquisition["raw_path"] = relocate(asset, "acquisition")
+        if "manifest_asset" in acquisition:
+            reference = _checked_reference(acquisition["manifest_asset"], "manifest")
+            asset = ScientificAsset(reference["path"], reference["sha256"])
+            reference["path"] = relocate(asset, "acquisition manifest")
+    return projected

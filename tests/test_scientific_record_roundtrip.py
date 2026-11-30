@@ -8,10 +8,15 @@ import pytest
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.case import Case
 from reactgen.chemistry import parse_state_id
-from reactgen.evidence import EvidenceCatalog, registry_reaction_candidate
+from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
-from reactgen.records import normalized_dataset, normalized_property, normalized_thermo
-from reactgen.registry import Registry
+from reactgen.records import (
+    dataset_payload,
+    normalized_dataset,
+    normalized_property,
+    normalized_thermo,
+)
+from reactgen.registry import Registry, registry_reaction_candidate
 
 
 def write(path: Path, document: dict) -> Path:
@@ -83,17 +88,19 @@ def test_property_model_and_raw_source_survive_snapshot_ingest_adopt(tmp_path) -
     source = write(
         tmp_path / "snapshot.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "state_property",
             "source": {"provider": "transport", "download": {"hash": "raw-hash"}},
             "records": [declaration("a", "original", 2.0)],
         },
     )
-    direct = EvidenceCatalog.load(None, known=(source,)).state_records[0]
-    export.write(tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load(root)))
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(source, tmp_path / "bundle", overlay).accepted == 1
-    via_ingest = EvidenceCatalog.load(None, overlay).state_records[0]
+    direct = EvidenceCatalog.load_paths((source,)).state_records[0]
+    export.write(
+        tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load_paths((root,)))
+    )
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(source, tmp_path / "bundle", overlay.parent).accepted == 1
+    via_ingest = EvidenceCatalog.load_paths((overlay,)).state_records[0]
     assert via_ingest.provenance == direct.provenance
     assert via_ingest.source_declaration == direct.source_declaration
     assert via_ingest.properties == direct.properties
@@ -110,7 +117,7 @@ def test_property_model_and_raw_source_survive_snapshot_ingest_adopt(tmp_path) -
     assert adopt.adopt(overlay, root).values == 1
     saved = next(
         item
-        for item in EvidenceCatalog.load(root).state_records
+        for item in EvidenceCatalog.load_paths((root,)).state_records
         if item.record_id == direct.record_id
     )
     assert saved.provenance == direct.provenance
@@ -128,7 +135,7 @@ def test_two_sources_and_models_are_retained_without_permanent_selection(tmp_pat
         {"state_records": {"Ar@ground": [declaration("a", "one", 1), declaration("b", "two", 2)]}},
     )
     assert adopt.adopt(overlay, root).values == 2
-    catalog = EvidenceCatalog.load(root)
+    catalog = EvidenceCatalog.load_paths((root,))
     candidate = parse_state_id("Ar@ground")
     assert candidate is not None
     evidence = catalog.state(candidate)
@@ -150,7 +157,12 @@ def test_reaction_numeric_method_and_original_claims_survive_all_routes(tmp_path
         {
             "pair": {"family": "neutral", "projectile": "Ar", "target": "Ar"},
             "channels": [
-                {"id": "elastic", "type": "elastic", "products": [{"species": "Ar", "n": 2}]}
+                {
+                    "reactants": [{"species": "Ar"}, {"species": "Ar"}],
+                    "id": "elastic",
+                    "type": "elastic",
+                    "products": [{"species": "Ar", "n": 2}],
+                }
             ],
         },
     )
@@ -173,31 +185,35 @@ def test_reaction_numeric_method_and_original_claims_survive_all_routes(tmp_path
             "query_url": "exact original query",
         },
     }
+    acquired["source_declaration"] = dict(acquired)
+    acquired.pop("notes")
     source = write(
         tmp_path / "source.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "rate_coefficient",
             "source": {"release": "v1"},
             "records": [acquired],
         },
     )
-    direct = EvidenceCatalog.load(None, known=(source,)).reaction_records[0].datasets[0]
+    direct = EvidenceCatalog.load_paths((source,)).reaction_records[0].datasets[0]
     assert direct.kind == "rate_coefficient"
-    export.write(tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load(root)))
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(source, tmp_path / "bundle", overlay).accepted == 1
+    export.write(
+        tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load_paths((root,)))
+    )
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(source, tmp_path / "bundle", overlay.parent).accepted == 1
     loaded = Registry.load(root)
     channel = loaded.channels[("neutral", "Ar", "Ar")][0]
     candidate = registry_reaction_candidate(channel, loaded.species)
     assert candidate is not None
-    placed = EvidenceCatalog.load(None, overlay).overlay_datasets[candidate.id][0]
+    placed = EvidenceCatalog.load_paths((overlay,)).overlay_datasets[candidate.id][0]
     assert placed == direct
     assert placed.method == "measured"
     assert placed.tier == "imported"
     assert placed.review_scope == ("rate_coefficient",)
     assert placed.source_declaration["energy_properties"]["threshold_eV"]["value"] == 0.0
-    assert placed.source_declaration["notes"] == acquired["notes"]
+    assert placed.source_declaration["notes"] == acquired["source_declaration"]["notes"]
     # The independent reaction declaration and numerical record are both persisted.
     assert adopt.adopt(overlay, root).values == 2
     saved = Registry.load(root).channels[("neutral", "Ar", "Ar")][0].datasets[0]
@@ -207,18 +223,20 @@ def test_reaction_numeric_method_and_original_claims_survive_all_routes(tmp_path
 
 def test_state_record_id_conflict_queues_the_entire_incoming_declaration(tmp_path) -> None:
     root = registry(tmp_path)
-    export.write(tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load(root)))
+    export.write(
+        tmp_path / "bundle", analyze(Case("argon", ("Ar",)), EvidenceCatalog.load_paths((root,)))
+    )
     initial = declaration("same-native-row", "one", 1)
     source = write(
         tmp_path / "source.yaml",
-        {"snapshot_version": 1, "kind": "state_property", "records": [initial]},
+        {"snapshot_version": 3, "kind": "state_property", "records": [initial]},
     )
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(source, tmp_path / "bundle", overlay).accepted == 1
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(source, tmp_path / "bundle", overlay.parent).accepted == 1
     before = overlay.read_bytes()
     replacement = declaration("same-native-row", "one", 2)
-    write(source, {"snapshot_version": 1, "kind": "state_property", "records": [replacement]})
-    report = ingest.ingest(source, tmp_path / "bundle", overlay)
+    write(source, {"snapshot_version": 3, "kind": "state_property", "records": [replacement]})
+    report = ingest.ingest(source, tmp_path / "bundle", overlay.parent)
     assert report.accepted == 0
     assert report.review[0]["original_record"] == replacement
     assert overlay.read_bytes() == before
@@ -242,12 +260,12 @@ def test_record_state_kind_cannot_override_its_target_at_direct_or_array_inputs(
     contradicted = declaration("row", "one", 1) | {"state": {"kind": "electronic"}}
     snapshot = write(
         tmp_path / "source.yaml",
-        {"snapshot_version": 1, "kind": "state_property", "records": [contradicted]},
+        {"snapshot_version": 3, "kind": "state_property", "records": [contradicted]},
     )
     overlay = write(tmp_path / "overlay.yaml", {"state_records": {"Ar@ground": [contradicted]}})
     for load in (
-        lambda: EvidenceCatalog.load(None, known=(snapshot,)),
-        lambda: EvidenceCatalog.load(None, overlay),
+        lambda: EvidenceCatalog.load_paths((snapshot,)),
+        lambda: EvidenceCatalog.load_paths((overlay,)),
     ):
         with pytest.raises(ValueError, match="physical target"):
             load()
@@ -308,8 +326,9 @@ def test_explicit_raw_source_is_not_reinterpreted_as_approval(kind) -> None:
 @pytest.mark.parametrize(
     ("field", "value"),
     [
+        ("snapshot_version", 1),
         ("snapshot_version", 2),
-        ("snapshot_version", "1"),
+        ("snapshot_version", "2"),
         ("snapshot_version", None),
         ("snapshot_version", True),
         ("source", []),
@@ -318,10 +337,32 @@ def test_explicit_raw_source_is_not_reinterpreted_as_approval(kind) -> None:
 def test_malformed_snapshot_context_fails_before_any_ingest_write(tmp_path, field, value) -> None:
     source = write(
         tmp_path / "source.yaml",
-        {"snapshot_version": 1, "kind": "state_property", "records": [], field: value},
+        {"snapshot_version": 3, "kind": "state_property", "records": [], field: value},
     )
     with pytest.raises(ValueError, match=field):
-        EvidenceCatalog.load(None, known=(source,))
+        EvidenceCatalog.load_paths((source,))
     with pytest.raises(ValueError, match=field):
-        ingest.ingest(source, tmp_path / "unused-bundle", tmp_path / "overlay.yaml")
-    assert not (tmp_path / "overlay.yaml").exists()
+        ingest.ingest(source, tmp_path / "unused-bundle", tmp_path / "matching")
+    assert not (tmp_path / "matching" / "overlay.yaml").exists()
+
+
+def test_scientific_model_inputs_and_raw_annotations_have_distinct_boundaries():
+    annotation = {"original_fit": [1, 2], "unreported_error": "not specified"}
+    with pytest.raises(ValueError, match="unsupported property fields"):
+        normalized_property({"value": 1, "unit": "eV", "original_fit": [1, 2]})
+    prop = normalized_property({"value": 1, "unit": "eV", "source_declaration": annotation})
+    assert prop.source_declaration == annotation
+    with pytest.raises(ValueError, match="unsupported dataset parameters"):
+        normalized_dataset({"form": "constant", "parameters": {"value": 1, "unused_fit": 2}})
+    with pytest.raises(ValueError, match="unsupported dataset fields"):
+        normalized_dataset({"form": "constant", "parameters": {"value": 1}, "unused_fit": 2})
+    dataset = normalized_dataset(
+        {
+            "form": "constant",
+            "parameters": {"value": 1},
+            "uncertainty": {"relative": 0.4},
+            "source_declaration": annotation,
+        }
+    )
+    assert dataset.uncertainty.relative == 0.4
+    assert normalized_dataset(dataset_payload(dataset)) == dataset

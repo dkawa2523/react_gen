@@ -2,6 +2,7 @@
 
 import json
 import os
+import platform
 import sys
 import textwrap
 from pathlib import Path
@@ -79,16 +80,49 @@ def test_real_worker_preserves_partial_science_and_parent_process_state(tmp_path
         "electron_affinity_eV": "failed",
     }
     execution = json.loads(result.artifacts["execution.json"].read_bytes())
-    assert execution["status"] == "completed"
+    assert result.status == "failed"
+    assert execution["status"] == "calculation_failed"
     assert execution["pid"] != os.getpid()
-    assert execution["returncode"] == 0
+    assert execution["returncode"] == 1
     assert execution["resources"] == {"threads": 2, "memory": "2 GiB", "timeout_s": 10}
     assert execution["timeout_source"] == "explicit"
+    assert execution["requested_python"] == str(Path(sys.executable).resolve())
+    assert execution["runtime"] == {
+        "executable": str(Path(sys.executable).resolve()),
+        "version": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "platform": platform.platform(),
+    }
     assert "Endpoint quantities: 1/2" in result.artifacts["execution.stdout.log"].read_text()
     assert yamlio.load(result.artifacts["input"].read_bytes()) == _job()
     (record,) = EvidenceCatalog.load_paths((result.artifacts["snapshot"],)).state_records
     assert record.status == "imported"
     assert not record.reviewed_for("state_existence")
+
+
+@pytest.mark.parametrize(("state", "expected"), [("F", 0), ("F-", 1)])
+def test_archive_only_cli_reports_the_endpoint_outcome_without_a_quantity_claim(
+    tmp_path, monkeypatch, capsys, state, expected
+):
+    from reactgen_compute.cli import main
+
+    _child_code(monkeypatch, _PARTIAL_BACKEND)
+    job = _job()
+    job.update(quantities=[], archive_states=[state])
+    path = tmp_path / "archive.yaml"
+    path.write_text(yamlio.dump(job), encoding="utf-8")
+    out = tmp_path / "archive"
+    assert main(["endpoints", str(path), "--out", str(out)]) == expected
+    captured = capsys.readouterr()
+    execution = json.loads((out / "execution.json").read_bytes())
+    assert execution["status"] == ("completed" if expected == 0 else "calculation_failed")
+    assert execution["returncode"] == expected
+    report = json.loads((out / "report.json").read_bytes())
+    assert report["states"][f"{state}@ground"]["status"] == (
+        "computed" if expected == 0 else "unavailable"
+    )
+    assert not (out / "snapshot.yaml").exists()
+    assert bool(captured.err) == bool(expected)
 
 
 def test_timeout_reaps_tree_and_retains_partial_originals_without_adopting_snapshot(
@@ -124,6 +158,7 @@ def test_timeout_reaps_tree_and_retains_partial_originals_without_adopting_snaps
     execution = json.loads(result.artifacts["execution.json"].read_bytes())
     assert execution["status"] == "timed_out"
     assert execution["returncode"] is not None
+    assert execution["runtime"]["executable"] == str(Path(sys.executable).resolve())
     descendant = int((tmp_path / "timed/descendant.pid").read_text())
     assert not _running(descendant)
     with pytest.raises(ValueError, match="new or empty"):
@@ -165,6 +200,7 @@ def test_abnormal_exit_after_scientific_publication_keeps_files_out_of_automatic
     execution = json.loads(result.artifacts["execution.json"].read_bytes())
     assert execution["status"] == "abnormal_exit"
     assert execution["returncode"] == 7
+    assert execution["runtime"]["version"] == platform.python_version()
     assert {item.status for item in result.attempts} == {"failed"}
     assert "snapshot" not in result.artifacts
     assert EvidenceCatalog.load_paths((result.artifacts["partial_snapshot"],)).state_records
@@ -173,7 +209,8 @@ def test_abnormal_exit_after_scientific_publication_keeps_files_out_of_automatic
 @pytest.mark.parametrize(
     ("exception", "status", "expected"),
     [
-        ("ValueError", "invalid_input", ValueError),
+        ("CalculationInputError", "invalid_input", ValueError),
+        ("ValueError", "worker_error", operations.CalculationProcessError),
         ("RuntimeError", "worker_error", operations.CalculationProcessError),
     ],
 )
@@ -184,6 +221,7 @@ def test_worker_input_error_and_implementation_error_remain_distinct(
         monkeypatch,
         f"""
         from reactgen_compute import operations
+        from reactgen_compute.errors import CalculationInputError
         def fail(*args): raise {exception}('intentional boundary failure')
         operations._execute = fail
     """,
@@ -193,6 +231,76 @@ def test_worker_input_error_and_implementation_error_remain_distinct(
         operations.run("endpoints", _job(), out, {"timeout_s": 10})
     assert json.loads((out / "execution.json").read_bytes())["status"] == status
     assert yamlio.load((out / "job.yaml").read_bytes()) == _job()
+
+
+def test_backend_value_error_is_an_implementation_error_not_missing_science(tmp_path, monkeypatch):
+    _child_code(
+        monkeypatch,
+        _PARTIAL_BACKEND
+        + """
+def broken_minimum(self, geometry, log):
+    raise ValueError('unexpected adapter numeric conversion')
+Backend.minimum = broken_minimum
+""",
+    )
+    out = tmp_path / "broken-backend"
+    with pytest.raises(
+        operations.CalculationProcessError, match="unexpected adapter numeric conversion"
+    ):
+        operations.run("endpoints", _job(), out, {"timeout_s": 10})
+    assert json.loads((out / "execution.json").read_bytes())["status"] == "worker_error"
+    assert not (out / "snapshot.yaml").exists()
+
+
+def test_producer_input_rejection_is_reported_as_invalid_input_before_engine_start(tmp_path):
+    job = _job()
+    job["states"]["F"]["multiplicity"] = 0
+    out = tmp_path / "invalid-declaration"
+    with pytest.raises(ValueError, match="multiplicity"):
+        operations.run("endpoints", job, out, {"timeout_s": 10})
+    assert json.loads((out / "execution.json").read_bytes())["status"] == "invalid_input"
+    assert not (out / "snapshot.yaml").exists()
+
+
+@pytest.mark.parametrize("known_native_failure", [True, False])
+def test_worker_retains_native_dependency_cause_and_rejects_unknown_import_failure(
+    tmp_path, monkeypatch, known_native_failure
+):
+    reason = (
+        "DLL load failed: application control policy rejected graph.dll"
+        if known_native_failure
+        else "unexpected internal import mismatch"
+    )
+    _child_code(
+        monkeypatch,
+        f"""
+        from reactgen import rdkit_support
+        def unavailable(name): raise ImportError({reason!r})
+        rdkit_support.import_module = unavailable
+        """,
+    )
+    molecule = {"atoms": ["F", "F"], "geometry": [[0, 0, 0], [1.4, 0, 0]], "units": "angstrom"}
+    job = {
+        "model": {"method": "hf", "basis": "test"},
+        "states": {
+            "F2": molecule | {"multiplicity": 1, "electronic_state": "declared singlet"},
+            "F2+": molecule | {"multiplicity": 2, "electronic_state": "declared doublet"},
+        },
+        "quantities": [{"quantity": "ionization_energy_eV", "state": "F2", "related_state": "F2+"}],
+    }
+    out = tmp_path / "dependency"
+    if known_native_failure:
+        result = operations.run("endpoints", job, out, {"timeout_s": 10})
+        assert {item.status for item in result.attempts} == {"failed"}
+        assert all(reason in item.reason for item in result.attempts)
+    else:
+        with pytest.raises(operations.CalculationProcessError, match=reason):
+            operations.run("endpoints", job, out, {"timeout_s": 10})
+    execution = json.loads((out / "execution.json").read_bytes())
+    assert execution["status"] == ("backend_error" if known_native_failure else "worker_error")
+    assert reason in execution["reason"]
+    assert execution["runtime"]["executable"] == str(Path(sys.executable).resolve())
+    assert not (out / "snapshot.yaml").exists()
 
 
 def test_malformed_worker_protocol_is_a_terminal_error(tmp_path, monkeypatch):
@@ -210,6 +318,27 @@ def test_malformed_worker_protocol_is_a_terminal_error(tmp_path, monkeypatch):
     with pytest.raises(operations.CalculationProcessError, match="valid terminal result"):
         operations.run("endpoints", _job(), out, {"timeout_s": 10})
     assert json.loads((out / "execution.json").read_bytes())["status"] == "invalid_protocol"
+
+
+def test_a_completed_worker_cannot_omit_its_runtime_provenance(tmp_path, monkeypatch):
+    _child_code(
+        monkeypatch,
+        _PARTIAL_BACKEND
+        + """
+from reactgen_compute import worker
+publish = worker.publish_new_files
+def omit_runtime(directory, files):
+    if 'runtime.json' not in files:
+        publish(directory, files)
+worker.publish_new_files = omit_runtime
+""",
+    )
+    out = tmp_path / "missing-runtime"
+    with pytest.raises(operations.CalculationProcessError, match="without runtime information"):
+        operations.run("endpoints", _job(), out, {"timeout_s": 10})
+    execution = json.loads((out / "execution.json").read_bytes())
+    assert execution["status"] == "invalid_protocol"
+    assert "runtime" not in execution
 
 
 @pytest.mark.parametrize("timeout", [0, -1, float("inf"), float("nan"), True, "10"])

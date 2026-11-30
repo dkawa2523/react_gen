@@ -14,6 +14,7 @@ from reactgen.data_requests import (
     normalize_request,
 )
 from reactgen.model import ReactionCandidate
+from reactgen.output import require_empty_output
 from reactgen.scientific_assets import ScientificAsset, verified_asset
 from reactgen_compute import operations, prepare, thermal_jobs
 from reactgen_compute.archive import collect_results, publish_new_files
@@ -21,7 +22,7 @@ from reactgen_compute.archive import collect_results, publish_new_files
 
 def bind_inputs(operation: str, inputs: dict, base: Path) -> dict:
     """Resolve file references declared by the calculation that consumes them."""
-    producer = operations.PRODUCERS[operation.removeprefix("compute.")]
+    producer = operations.PRODUCERS[operation]
     return {
         key: str((base / value).resolve())
         if key in producer.FILE_FIELDS and isinstance(value, str)
@@ -33,11 +34,8 @@ def bind_inputs(operation: str, inputs: dict, base: Path) -> dict:
 def supports(
     operation: str,
     request: DataRequest,
-    *,
-    candidates: Mapping[str, ReactionCandidate] | None = None,
 ) -> bool:
     """Describe supplied quantities, without claiming that their required inputs exist."""
-    operation = operation.removeprefix("compute.")
     producer = operations.PRODUCERS.get(operation)
     return producer is not None and producer.supports(request)
 
@@ -51,7 +49,6 @@ def prepare_jobs(
     candidates: Mapping[str, ReactionCandidate] | None = None,
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
     """Prepare concrete operations without loading geometries or executing native code."""
-    operation = operation.removeprefix("compute.")
     if operation not in operations.OPERATIONS:
         raise ValueError(f"unknown calculation operation: {operation}")
     if not isinstance(inputs, dict) or any(not isinstance(item, DataRequest) for item in requests):
@@ -61,11 +58,13 @@ def prepare_jobs(
     requested = {item.key: item for item in map(normalize_request, requests)}
     active, blocked = [], []
     for request in requested.values():
-        if supports(operation, request, candidates=candidates):
+        if supports(operation, request):
             active.append(request)
         else:
             blocked.append(
-                prepare.unavailable(request, operation, "quantity is outside this calculation")
+                prepare.unavailable(
+                    request, operation, "quantity or definition is outside this calculation"
+                )
             )
     if not active:
         return (), tuple(blocked)
@@ -82,8 +81,8 @@ def _prepare_operation(
     resources: dict | None,
     candidates: Mapping[str, ReactionCandidate],
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    if operation in {"endpoints", "prepare"}:
-        return prepare.prepare_jobs(operation, requests, inputs, resources, candidates)
+    if operation == "endpoints":
+        return prepare.prepare_jobs(requests, inputs, resources, candidates)
     if operation == "thermal":
         return thermal_jobs.prepare_jobs(requests, inputs, resources, candidates)
     return operations.PRODUCERS[operation].prepare_jobs(requests, inputs, resources, candidates)
@@ -91,31 +90,29 @@ def _prepare_operation(
 
 def execute_job(job: PreparedJob, out: Path) -> DataResult:
     """Execute declared inputs, returning unique output slots before request binding."""
-    operation = job.operation.removeprefix("compute.")
+    namespace, _, operation = job.operation.partition(".")
+    if namespace != "compute" or operation not in operations.OPERATIONS:
+        raise ValueError("prepared calculation requires a compute operation")
     output = Path(out).resolve()
-    if output.exists() and (not output.is_dir() or any(output.iterdir())):
-        raise ValueError(f"calculation output directory must be new or empty: {output}")
+    require_empty_output(output)
     _verify_prepared_parent(job)
     publish_new_files(
         output, {"request.yaml": yamlio.dump(job.document(), sort_keys=False).encode()}
     )
-    if operation == "prepare":
-        path = output / "job.yaml"
-        publish_new_files(
-            output, {path.name: yamlio.dump(job.payload["job"], sort_keys=False).encode()}
-        )
-        return DataResult({"input": output / "request.yaml", "job": path})
     if operation == "thermal":
         return thermal_jobs.execute_job(job, output)
+    scientific = job.payload["job"]
+    if "parent_sha256" in job.payload:
+        scientific["endpoint_report_sha256"] = job.payload["parent_sha256"]
     result = operations.run(
         operation,
-        job.payload["job"],
+        scientific,
         output / "calculation",
         job.resources or None,
         requests=job.requests,
         outputs=job.outputs,
     )
-    return collect_results(output, [result], result.attempts)
+    return collect_results(output, [(result, result.attempts)])
 
 
 def _verify_prepared_parent(job: PreparedJob) -> None:
@@ -132,6 +129,7 @@ def _verify_prepared_parent(job: PreparedJob) -> None:
             path.parent,
             {},
             kind="prepared endpoint",
+            read_content=False,
         )
 
 
@@ -146,8 +144,7 @@ def resolve(
 ) -> DataResult:
     """Standalone composition of the same pure preparation and explicit execution."""
     output = Path(out).resolve()
-    if output.exists() and (not output.is_dir() or any(output.iterdir())):
-        raise ValueError(f"calculation output directory must be new or empty: {output}")
+    require_empty_output(output)
     jobs, pending = prepare_jobs(operation, requests, inputs, resources, candidates=candidates)
     publish_new_files(
         output,
@@ -163,10 +160,8 @@ def resolve(
             ).encode()
         },
     )
-    results, attempts = [], list(pending)
+    results = []
     for index, job in enumerate(jobs, 1):
         result = execute_job(job, output / f"operation-{index}")
-        results.append(result)
-        if job.operation != "compute.prepare":
-            attempts.extend(result.bind(job).attempts)
-    return collect_results(output, results, tuple(attempts))
+        results.append((result, result.bind(job).attempts))
+    return collect_results(output, results, pending)

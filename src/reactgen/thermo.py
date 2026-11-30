@@ -13,7 +13,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from math import dist, exp, expm1, fsum, hypot, isfinite, log, pi
 
-from reactgen.model import ELECTRON, ReactionCandidate, stoichiometric_difference
+from reactgen.balance import retained_nuclide_correspondence
+from reactgen.model import ELECTRON, ReactionCandidate, StateCandidate, stoichiometric_difference
 from reactgen.records import (
     FormationReference,
     RegistryReaction,
@@ -29,6 +30,31 @@ JOULE_PER_EV = 1.602176634e-19
 
 
 ReactionLike = RegistryReaction | ReactionCandidate
+
+
+def proton_conjugate(base: StateCandidate, acid: StateCandidate) -> bool | None:
+    """Check the represented gas pair B + H+ -> BH+, without inferring a protomer.
+
+    PA and GB refer to this protonation reaction (NIST WebBook ion-thermochemistry
+    definitions). Explicit nuclear labels must retain the base nuclei; no
+    isotope of the added hydrogen is inferred. Incomplete labels leave that
+    correspondence unresolved. The quantity record must separately identify the
+    acid's state and structure; inventory agreement does not establish a site.
+    """
+    if not (
+        acid.composition == base.composition | {"H": base.composition.get("H", 0) + 1}
+        and acid.charge == base.charge + 1
+        and all(state.phase in {"gas", "unknown"} for state in (base, acid))
+    ):
+        return False
+    if any(
+        state.phase != "gas"
+        or state.identity_scope == "composition"
+        or state.state.scope not in {"level", "term"}
+        for state in (base, acid)
+    ):
+        return None
+    return retained_nuclide_correspondence((base, acid, base.composition))
 
 
 def formation_state_reference(

@@ -25,13 +25,34 @@ class Acquired:
     pages: tuple[snapshot.RawInput, ...] = ()
     artifacts: dict[str, Path] = field(default_factory=dict)
     identities: set[str] = field(default_factory=set)
-    source_attempts: tuple[DataAttempt, ...] = ()
     origins: dict[int, str] = field(default_factory=dict)
 
     def add(self, records: list[dict], target: str) -> None:
         """Retain the request association at conversion, never parse it from prose."""
         self.records.extend(records)
         self.origins.update((id(record), canonical(target)) for record in records)
+
+
+def read_thermochemistry_input(adapter: str, inputs: dict) -> tuple[Acquired, bytes]:
+    """Read the explicit converter input with its acquisition manifest and originals."""
+    file = inputs.get("file")
+    if not isinstance(file, str | Path):
+        raise ValueError(f"{adapter} requires an explicit local source file")
+    path = Path(file)
+    raw = snapshot.input_acquisition(path)
+    return (
+        Acquired(
+            kind="state_thermochemistry",
+            raw=raw,
+            pages=snapshot.acquisition_pages(path, raw[1]),
+            source={
+                "provider": adapter,
+                "source_type": adapter,
+                "citation": inputs.get("citation", f"{adapter}; cite the original source records"),
+            },
+        ),
+        raw[0],
+    )
 
 
 def source_issue(
@@ -55,8 +76,6 @@ def record_quantities(record: dict, kind: str) -> set[str]:
     }
     if record.get("property") and record.get("value") is not None:
         found.add(record["property"])
-        if record.get("quantity") == "effective_vibrational_quantum":
-            found.add("effective_vibrational_quantum")
     if record.get("thermo") is not None:
         found.add("thermochemical_model")
     if "structure_identity" in record.get("review_scope", ()):
@@ -100,13 +119,8 @@ def finish(out: Path, source: str, data: Acquired, attempts: tuple[DataAttempt, 
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     artifacts = dict(data.artifacts)
-    snapshot_dir = (
-        out / "partial"
-        if (out / "snapshot.yaml").is_file() and any(item.status == "failed" for item in attempts)
-        else out
-    )
     artifacts["snapshot"] = snapshot.write(
-        snapshot_dir,
+        out,
         data.kind,
         data.source or {"provider": source},
         data.records,

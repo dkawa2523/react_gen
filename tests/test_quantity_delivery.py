@@ -1,16 +1,17 @@
 """Explicit quantity targets keep source policy and originals outside the reaction scope."""
 
-import json
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from quantity_helpers import required_run_quantities
 
 from acquire.snapshot import write
-from reactgen import export, needs, yamlio
-from reactgen.calculation_checks import checked_quantities
+from reactgen import delivery, export, needs, yamlio
+from reactgen.calculation_checks import check_calculation
+from reactgen.calculation_originals import archived_document
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_state_id
 from reactgen.cli import main
@@ -89,11 +90,9 @@ def test_unbound_selection_target_remains_a_saved_delivery_completion_reason(tmp
         assert not backlog["delivery"]["completion"]["selection"]
         assert backlog["work"] == []
         assert backlog["data_completion"] == []
-    generated = yamlio.load((result.directory / "needs.yaml").read_bytes())
-    assert generated["delivery"]["selection_pending"] == saved["delivery"]["selection_pending"]
     assert main(["needs", str(result.directory / "result"), "--data-missing", "--detail"]) == 0
     displayed = yamlio.load(capsys.readouterr().out)
-    assert displayed["delivery"] == generated["delivery"]
+    assert displayed["delivery"]["selection_pending"] == saved["delivery"]["selection_pending"]
     saved["delivery"]["selection_pending"] = []
     with pytest.raises(ValueError, match="source policies|delivery completion"):
         export.validate(saved)
@@ -121,11 +120,10 @@ def _config(tmp_path, evidence, *, target="He", quantity="mass_amu", policy=None
     return Config.load(path)
 
 
-def _quantity_record(data, canonical, reference):
+def _quantity_record(canonical, reference):
     return next(
         record
-        for document in (data, canonical)
-        for record in document.get("scientific_records", {}).values()
+        for record in canonical.get("scientific_records", {}).values()
         if calculation_record_reference(record) == reference
     )
 
@@ -146,7 +144,7 @@ def test_explicit_foreign_quantity_keeps_policy_and_source_reference(tmp_path, a
                 "unit": "amu",
                 "method": "evaluated",
                 "status": "reviewed",
-                "evidence_tier": "reviewed",
+                "tier": "reviewed",
                 "review_scope": ["mass_amu"],
             }
         ],
@@ -154,7 +152,7 @@ def test_explicit_foreign_quantity_keeps_policy_and_source_reference(tmp_path, a
     provider = "local" if allowed else "forbidden"
     result = run(_config(tmp_path, source, policy={"mode": "only", "providers": [provider]}))
     assert result.complete == allowed
-    assert result.report["unresolved_selection_targets"] == []
+    assert export.read(result.directory)["delivery"]["selection_pending"] == []
     canonical = export.read(result.directory / "result")
     assert "He@ground" not in {row["id"] for row in canonical["states"]}
     assert canonical["metadata"]["supply_state_ids"] == ["Ar@ground"]
@@ -163,15 +161,17 @@ def test_explicit_foreign_quantity_keeps_policy_and_source_reference(tmp_path, a
         "mode": "only",
         "providers": [provider],
     }
-    data = yamlio.load((result.directory / "selected/data.yaml").read_bytes())
-    assert data["data_selection"]["targets"]["He@ground"]["mass_amu"]["providers"] == [provider]
+    destination = tmp_path / "delivery"
+    delivery.write_delivery(result.directory, destination)
+    data = delivery.read_delivery(destination)
     if not allowed:
-        assert data["quantities"] == []
-        assert not data.get("scientific_records")
+        assert data["quantities"] == {}
+        assert data["source_run"]["unavailable_requests"][0]["request"]["target"] == "He@ground"
         return
-    (value,) = data["quantities"]
-    (ref,) = value["record_refs"]
-    declaration = _quantity_record(data, canonical, ref)
+    (value,) = data["quantities"].values()
+    assert value["selection_policy"]["providers"] == [provider]
+    (ref,) = value["selected_record_refs"]
+    declaration = _quantity_record(canonical, ref)
     assert calculation_record_reference(declaration) == ref
     candidate = parse_state_id(declaration["candidate"]["id"])
     assert candidate is not None
@@ -194,20 +194,23 @@ def test_candidate_quantity_reuses_canonical_source_without_duplication(tmp_path
                 "unit": "amu",
                 "method": "evaluated",
                 "status": "reviewed",
-                "evidence_tier": "reviewed",
+                "tier": "reviewed",
                 "review_scope": ["mass_amu"],
             }
         ],
     )
     result = run(_config(tmp_path, source, target="Ar"))
     assert result.complete
-    data = yamlio.load((result.directory / "selected/data.yaml").read_bytes())
-    assert not data.get("scientific_records")
     canonical = export.read(result.directory / "result")
-    (ref,) = data["quantities"][0]["record_refs"]
+    (value,) = required_run_quantities(result).values()
+    (ref,) = value["selected_record_refs"]
     assert any(
         calculation_record_reference(record) == ref
         for record in canonical["states"][0]["evidence"]["records"]
+    )
+    assert all(
+        calculation_record_reference(record) != ref
+        for record in canonical["scientific_records"].values()
     )
 
 
@@ -236,7 +239,7 @@ def test_independent_reaction_quantity_does_not_require_a_delivered_population(t
                     "unit": "K",
                 },
                 "status": "reviewed",
-                "evidence_tier": "reviewed",
+                "tier": "reviewed",
                 "review_scope": ["rate_coefficient"],
             }
         ],
@@ -272,8 +275,8 @@ def test_independent_reaction_quantity_does_not_require_a_delivered_population(t
     )
     result = run(Config.load(path))
     assert result.complete
-    assert result.report["selection"]["reaction_ids"] == []
-    (value,) = result.report["requirements"].values()
+    assert export.read(result.directory)["delivery"]["reaction_ids"] == []
+    (value,) = required_run_quantities(result).values()
     assert value["status"] == "available"
     assert value["value"] == 1e-15
     saved = export.read(result.directory / "result")
@@ -371,11 +374,13 @@ def test_foreign_checked_quantity_preserves_original_report_without_promoting_re
     assert result.complete
     computed.rename(tmp_path / "moved-originals")
     canonical = export.read(result.directory / "result")
-    data = yamlio.load((result.directory / "selected/data.yaml").read_bytes())
-    (value,) = data["quantities"]
+    destination = tmp_path / "delivery"
+    delivery.write_delivery(result.directory, destination)
+    data = delivery.read_delivery(destination)
+    (value,) = data["quantities"].values()
     assert value["numerical_use"] == "checked_calculation"
-    (ref,) = value["record_refs"]
-    declaration = _quantity_record(data, canonical, ref)
+    (ref,) = value["selected_record_refs"]
+    declaration = _quantity_record(canonical, ref)
     assert declaration["status"] == declaration["tier"] == "imported"
     assert "checked_quantities" not in declaration
     candidate = parse_state_id(declaration["candidate"]["id"])
@@ -383,9 +388,10 @@ def test_foreign_checked_quantity_preserves_original_report_without_promoting_re
     reread = normalized_state_record(declaration, candidate, preserved_record_id=True)
     assert calculation_record_reference(reread) == ref
     reports = {}
-    originals = canonical.get("calculation_reports", {}) | data.get("calculation_reports", {})
-    for digest, original in originals.items():
+    for digest, original in canonical["calculation_reports"].items():
         assert sha256(original.encode("utf-8")).hexdigest() == digest
-        reports[digest] = json.loads(original)
+        reports[digest] = archived_document(original)
     reconstructed = _checked_endpoint_record(reread, reports)
-    assert checked_quantities(reconstructed, reports) == frozenset({"ionization_energy_eV"})
+    assert check_calculation(reconstructed, reports).quantities == frozenset(
+        {"ionization_energy_eV"}
+    )

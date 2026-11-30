@@ -1,18 +1,14 @@
-schema_version: 1
-id: SiH3-
-composition:
-  Si: 1
-  H: 3
 charge: -1
-phase: gas
 classes:
 - negative_ion
 - molecule
-state:
-  kind: ground
+composition:
+  H: 3
+  Si: 1
+id: SiH3-
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase mass-selected SiH3- measured by laser photoelectron
     spectroscopy.
   members: []
@@ -24,6 +20,7 @@ records:
     provider: ACS
     source_id: registry:SiH3-
     url: https://doi.org/10.1021/ja00281a013
+  record_id: local-state:fd3653c490d3f23ea143
   review_scope:
   - state_existence
   source:
@@ -45,9 +42,15 @@ records:
       url: https://doi.org/10.1021/ja00281a013
     status: reviewed
   species: SiH3-@ground
+  status: reviewed
+  tier: reviewed
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: reviewed
-  record_id: local-state:fd3653c490d3f23ea143
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

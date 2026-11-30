@@ -9,12 +9,18 @@ from pathlib import Path
 
 from reactgen import yamlio
 from reactgen.balance import conservation
+from reactgen.calculation_inputs import state_input_mapping
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_equation
-from reactgen.data_requests import DataAttempt, DataRequest, normalize_quantity
+from reactgen.data_requests import DataAttempt, DataRequest
 from reactgen.model import ELECTRON, Term, stoichiometric_difference
 from reactgen.thermo import ThermalModelUnavailable, ThermalPoint, _count, _positive, rrho
-from reactgen_compute.archive import archived_endpoint_files, read_endpoint_report
+from reactgen_compute.archive import (
+    archived_endpoint_files,
+    endpoint_report_checksum,
+    read_endpoint_report,
+)
+from reactgen_compute.errors import CalculationFailed
 from reactgen_compute.observables import write_result
 
 
@@ -45,7 +51,7 @@ def _point(
         raise ValueError(f"{state}: a completed endpoint in the archive is required")
     if value.get("status") != "computed":
         reason = value.get("reason") or "the selected endpoint stage did not complete"
-        raise ThermalModelUnavailable(f"{state}: {reason}")
+        raise CalculationFailed(f"{state}: {reason}")
     try:
         return rrho(
             value,
@@ -77,6 +83,7 @@ def run_job(job: Path, out: Path) -> Path:
         "thermal job",
         {
             "endpoint_report",
+            "endpoint_report_sha256",
             "endpoint_stage",
             "equation",
             "process",
@@ -93,16 +100,19 @@ def run_job(job: Path, out: Path) -> Path:
     pressure = _positive(job_data.get("standard_pressure_Pa"), "standard_pressure_Pa")
     source = job_data.get("endpoint_report")
     if not isinstance(source, str) or not source.strip():
-        raise ValueError("endpoint_report must identify a completed endpoint report.json")
+        raise ValueError("endpoint_report must identify a completed endpoint report file")
     stage = job_data.get("endpoint_stage", "requested")
     if stage not in ("requested", "baseline"):
         raise ValueError("endpoint_stage must be requested or baseline")
-    settings = yamlio.mapping(job_data.get("states"), "states", set(coefficient))
+    settings = yamlio.mapping(
+        state_input_mapping(job_data.get("states")), "states", set(coefficient)
+    )
     archive_path = (job.parent / source).resolve()
-    if archive_path.is_dir():
-        archive_path = archive_path / "report.json"
     archive, digest = read_endpoint_report(
-        archive_path, required_states=coefficient.keys(), stage=stage
+        archive_path,
+        required_states=coefficient.keys(),
+        stage=stage,
+        expected_sha256=endpoint_report_checksum(job_data),
     )
     refined = stage == "requested" and "electronic_model" in archive
     points = {
@@ -190,6 +200,7 @@ def outcomes(
             "" if output in report else "quantity absent from thermal report",
             "compute.thermal",
             output=output,
+            records=(0,) if output in report else (),
         )
         for request, output in zip(requests, outputs, strict=True)
     )
@@ -202,4 +213,4 @@ DESCRIPTION = "reduce a completed endpoint archive to ideal-gas thermal quantiti
 
 
 def supports(request: DataRequest) -> bool:
-    return normalize_quantity(request.quantity) in {"delta_h_standard_eV", "delta_g_eV"}
+    return request.quantity in {"delta_h_standard_eV", "delta_g_eV"}

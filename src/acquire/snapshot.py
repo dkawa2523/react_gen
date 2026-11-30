@@ -1,9 +1,4 @@
-"""Write what a converter produced as a snapshot `rgen ingest` can read.
-
-Tables are written as two-column CSV assets next to the snapshot; the snapshot
-references them by path. Nothing here decides whether the data is correct — that
-is the reviewer's job, and `rgen ingest` puts anything ambiguous in a queue.
-"""
+"""Publish converter declarations and the captured originals they reference."""
 
 from __future__ import annotations
 
@@ -16,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from reactgen import yamlio
+from reactgen import SNAPSHOT_VERSION, yamlio
 
 RawInput = tuple[bytes, dict[str, Any]]
 
@@ -146,21 +141,18 @@ def write(
     source: dict[str, Any],
     records: list[dict],
     *,
-    input_path: Path | None = None,
     input_data: RawInput | None = None,
     raw_pages: tuple[RawInput, ...] = (),
 ) -> Path:
-    """Publish a snapshot after its content-identified dependencies exist."""
-    if input_path is not None:
-        if input_data is not None:
-            raise ValueError("provide either input_path or an already captured input")
-        input_data = input_acquisition(input_path)
-        raw_pages = (*raw_pages, *acquisition_pages(input_path, input_data[1]))
+    """Publish captured declarations after their content-identified dependencies exist."""
+    path = outdir / "snapshot.yaml"
+    if path.exists():
+        raise ValueError(f"snapshot has already been published: {path}")
     acquisition = input_data[1] if input_data is not None else None
     saved_source, saved_records = _source_records(source, records, acquisition)
     body = yaml.safe_dump(
         {
-            "snapshot_version": 1,
+            "snapshot_version": SNAPSHOT_VERSION,
             "kind": kind,
             "source": saved_source,
             "records": saved_records,
@@ -172,28 +164,8 @@ def write(
     inputs = raw_pages if input_data is None else (input_data, *raw_pages)
     for data, declaration in inputs:
         _publish_asset(outdir / declaration["raw_path"], data)
-    path = outdir / "snapshot.yaml"
     _replace_bytes(path, body.encode("utf-8"))
     return path
-
-
-def write_table(outdir: Path, name: str, rows: list[tuple[float, float]], header: str) -> str:
-    """Write a two-column table and return its path relative to ``outdir``."""
-    if any(
-        isinstance(value, bool) or not isinstance(value, int | float)
-        for row in rows
-        for value in row
-    ):
-        raise ValueError("table values must be numbers")
-    # repr preserves each parsed floating-point value; fixed six-decimal
-    # scientific notation silently discarded source precision.
-    body = "\n".join(f"{x!r},{y!r}" for x, y in rows)
-    data = f"{header}\n{body}\n".encode()
-    checksum = hashlib.sha256(data).hexdigest()
-    safe_name = re.sub(r"[^A-Za-z0-9_-]", "_", name)
-    relative = f"assets/{checksum}/{safe_name}.csv"
-    _publish_asset(outdir / relative, data)
-    return relative
 
 
 def _publish_asset(path: Path, data: bytes) -> None:

@@ -1,21 +1,16 @@
-schema_version: 1
-phase: gas
-id: Br
-composition:
-  Br: 1
 charge: 0
 classes:
 - neutral
 - atom
-state:
-  kind: ground
-  label: ''
+composition:
+  Br: 1
+id: Br
 metadata:
   notes:
   - Ground-state atom acquired for the gases that produce it.
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -32,9 +27,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -47,9 +42,9 @@ records:
         unit: eV
         value: 3.3635882000000006
       status: imported
+      tier: imported
       unit: eV
       value: 3.3635882000000006
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -62,9 +57,9 @@ records:
         unit: eV
         value: 1.159264
       status: imported
+      tier: imported
       unit: eV
       value: 1.159264
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -74,9 +69,9 @@ records:
       source: registry:Br
       source_declaration: registry:Br
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -89,9 +84,9 @@ records:
         unit: eV
         value: 11.81381
       status: imported
+      tier: imported
       unit: eV
       value: 11.81381
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -104,9 +99,9 @@ records:
         unit: amu
         value: 79.904
       status: imported
+      tier: imported
       unit: amu
       value: 79.904
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -122,11 +117,12 @@ records:
         unit: A3
         value: 3.1119
       status: imported
+      tier: imported
       unit: A3
       value: 3.1119
-      evidence_tier: imported
   provenance:
     source_id: registry:Br
+  record_id: local-state:18c79b4c3c035e7a467f
   review_scope:
   - excitation_energy_eV
   source:
@@ -136,10 +132,6 @@ records:
     kind: ground
     label: ''
   species: Br@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -247,10 +239,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:18c79b4c3c035e7a467f
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -325,9 +321,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 1.1593405939893238
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       Br, J 6/82
@@ -396,8 +392,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: Br@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

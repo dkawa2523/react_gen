@@ -8,9 +8,13 @@ Counts describe candidates within the saved generation scope, not a mechanism.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from typing import TypeVar
 
-from reactgen.model import coefficient_availability_verdict
+from reactgen.data_requests import baseline_quantity_index
+from reactgen.model import Assessment, coefficient_availability_verdict
+
+_Claim = TypeVar("_Claim", Mapping, Assessment)
 
 CAUSES = {
     "source_information": "data_missing",
@@ -25,14 +29,31 @@ CAUSES = {
 }
 
 
+def assessment_by_proposition(
+    assessments: Mapping[str, _Claim], proposition: str
+) -> tuple[str, _Claim] | None:
+    """Find one saved proposition, retaining its storage key for dependency references."""
+    matches = [
+        (name, record)
+        for name, record in assessments.items()
+        if (record.proposition if isinstance(record, Assessment) else record.get("proposition"))
+        == proposition
+    ]
+    if len(matches) > 1:
+        raise ValueError(f"ambiguous saved assessment proposition: {proposition}")
+    return matches[0] if matches else None
+
+
 def state_claim_references(states: list[dict], verdict: str) -> dict[str, list[dict]]:
-    """Reference saved physical state claims independently of reaction-level aggregates."""
+    """Reference original state claims without repeating derived identity failures."""
     result = {}
     for state in states:
         assessments = state.get("assessments", {})
         propositions = {"state_existence_support", "ground_anion_electron_binding"}
-        if verdict == "fail" and "state" not in assessments:
+        if verdict == "fail":
             propositions.add("state_representation_consistency")
+        elif verdict == "unknown":
+            propositions.add("state_identity_resolution")
         references = [
             {"state": state["id"], "assessment": name, "proposition": claim["proposition"]}
             for name, claim in sorted(assessments.items())
@@ -73,6 +94,7 @@ def numerical_outcome(record: dict) -> dict:
             "blocking_causes": [],
         }
     labels = {
+        "available": "available",
         "valid": "available",
         "coefficient": "available",
         "computed": "computed",
@@ -97,10 +119,17 @@ def assessment_outcome(
         label = {"pass": "satisfied", "fail": "not_satisfied", "not_applicable": "not_applicable"}
         return {"label": label[verdict], "blocking_causes": []}
     causes = _causes(assessment)
-    for state_id, name in assessment.get("dependencies", []):
+    pending = list(assessment.get("dependencies", []))
+    visited: set[tuple[str, str]] = set()
+    while pending:
+        state_id, name = pending.pop()
+        if (state_id, name) in visited:
+            continue
+        visited.add((state_id, name))
         dependency = states[state_id]["assessments"][name]
         if dependency["verdict"] == "unknown":
             causes.update(_causes(dependency))
+            pending.extend(dependency.get("dependencies", []))
     if numerical is not None and assessment.get("proposition") == "rate_coefficient_availability":
         projected = numerical_outcome(numerical)
         causes.update(projected["blocking_causes"])
@@ -109,23 +138,28 @@ def assessment_outcome(
     return _unresolved(causes)
 
 
-def add_labels(states: list[dict], reactions: list[dict]) -> None:
+def add_labels(payload: dict) -> None:
     """Attach reproducible labels when creating a new canonical result."""
-    for record, outcome, _ in _label_projections(states, reactions):
+    for record, outcome, _ in _assessment_label_projections(payload):
         record.update(outcome)
 
 
-def validate_labels(states: list[dict], reactions: list[dict]) -> None:
+def validate_labels(payload: dict) -> None:
     """Check current projections without reinterpreting evidence."""
-    for record, expected, target in _label_projections(states, reactions):
-        if any(record.get(name) != value for name, value in expected.items()):
-            raise ValueError(f"outcome label contradicts saved verdict or prerequisites: {target}")
+    for projection in (_assessment_label_projections, _quantity_label_projections):
+        for record, expected, target in projection(payload):
+            if any(record.get(name) != value for name, value in expected.items()):
+                raise ValueError(
+                    f"outcome label contradicts saved verdict or prerequisites: {target}"
+                )
 
 
-def _label_projections(
-    states: list[dict], reactions: list[dict]
-) -> Iterator[tuple[dict, dict, str]]:
+def _assessment_label_projections(payload: dict) -> Iterator[tuple[dict, dict, str]]:
+    states, reactions = payload["states"], payload["reactions"]
     index = {state["id"]: state for state in states}
+    quantities = baseline_quantity_index(
+        payload["quantity_results"], payload["input"]["conditions"]
+    )
     for item in (*states, *reactions):
         for name, record in item["assessments"].items():
             yield (
@@ -133,21 +167,19 @@ def _label_projections(
                 assessment_outcome(
                     record,
                     index,
-                    item.get("data_use"),
+                    quantities.get(item["id"], {}).get("rate_coefficient"),
                 ),
                 f"{item['id']}.{name}",
             )
-    for reaction in reactions:
-        use = reaction.get("data_use")
-        numerical_records = (use, *use["datasets"]) if use is not None else ()
-        for record in (
-            *numerical_records,
-            *reaction.get("thermochemical_calculations", {}).values(),
-        ):
+
+
+def _quantity_label_projections(payload: dict) -> Iterator[tuple[dict, dict, str]]:
+    for key, result in payload["quantity_results"].items():
+        for record in (result, *result.get("datasets", ())):
             yield (
                 record,
                 numerical_outcome(record),
-                reaction["id"],
+                key,
             )
 
 
@@ -170,8 +202,8 @@ def _coverage(records: list[dict]) -> dict:
     }
 
 
-def coverage(states: list[dict], reactions: list[dict]) -> dict:
-    """Separate denominators for propositions, coefficients and calculations.
+def coverage(states: list[dict], reactions: list[dict], quantity_results: dict[str, dict]) -> dict:
+    """Separate candidate propositions and complete quantity-request denominators.
 
     Causes may overlap within one unresolved result. Each data-missing result
     counts once, and a rejected proposition never contributes to that count.
@@ -200,13 +232,11 @@ def coverage(states: list[dict], reactions: list[dict]) -> dict:
                     for name in sorted({record["proposition"] for record in records})
                 }
             }
-    quantities = sorted(
-        {name for item in reactions for name in item.get("thermochemical_calculations", {})}
-    )
+    quantities: dict[str, list[dict]] = {}
     native: dict[str, list[dict]] = {}
-    coefficients = [reaction["data_use"] for reaction in reactions if "data_use" in reaction]
-    for use in coefficients:
-        for record in use["datasets"]:
+    for result in quantity_results.values():
+        quantities.setdefault(result["quantity"], []).append(result)
+        for record in result.get("datasets", ()):
             kind = record.get("kind") or "unknown_quantity"
             observable = record.get("observable") or "unspecified"
             key = f"{kind}/{observable}"
@@ -214,20 +244,13 @@ def coverage(states: list[dict], reactions: list[dict]) -> dict:
     return {
         "judgments": judgments,
         "targets": targets,
-        "coefficient_use": _coverage(coefficients),
         "native_quantities": {name: _coverage(records) for name, records in sorted(native.items())},
-        "thermochemical_calculations": {
-            quantity: _coverage(
-                [
-                    item["thermochemical_calculations"][quantity]
-                    for item in reactions
-                    if quantity in item.get("thermochemical_calculations", {})
-                ]
-            )
-            for quantity in quantities
-        },
+        "quantities": {name: _coverage(records) for name, records in sorted(quantities.items())},
         "interpretation": (
-            "Each denominator counts results in the named domain within the saved candidate scope; "
+            "Proposition denominators count saved candidates; quantity denominators count "
+            "complete requests in the selected scope, including their distinct points, "
+            "references and dependencies. Native denominators count dataset evaluations "
+            "within those requests, not independent observations. "
             "not_applicable is excluded from applicable. Data-missing fractions count unresolved "
             "results requiring source information, not rejected propositions, input, review, "
             "identity, selection or model work alone. Multiple causes can overlap. Domain counts "

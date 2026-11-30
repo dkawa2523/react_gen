@@ -1,19 +1,15 @@
-schema_version: 1
-id: NF2+
-phase: gas
-composition:
-  N: 1
-  F: 2
 charge: 1
 classes:
 - ion
 - cation
 - molecule
-state:
-  kind: ground
+composition:
+  F: 2
+  N: 1
+id: NF2+
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase photoelectron vibrational spectrum assigned to the ion
     ground electronic state.
   members: []
@@ -27,6 +23,7 @@ records:
     provider: NIST
     source_id: registry:NF2+
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C31685311&Mask=800
+  record_id: local-state:0fa43550a9c2f51bf104
   review_scope:
   - state_existence
   source:
@@ -53,15 +50,15 @@ records:
     status: reviewed
     term: X1A1
   species: NF2+@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X1A1
-  record_id: local-state:0fa43550a9c2f51bf104
-- evidence_tier: imported
-  existence: unknown
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -99,9 +96,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=1029
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 1157.74
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory.
@@ -154,8 +151,15 @@ records:
     status: imported
     tier: imported
   species: NF2+@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

@@ -1,23 +1,18 @@
-schema_version: 1
-id: Si_1S
-composition:
-  Si: 1
 charge: 0
 classes:
 - neutral
 - atom
 - metastable
-state:
-  kind: excited
-  label: 1S
+composition:
+  Si: 1
+id: Si_1S
 metadata:
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed.'
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +29,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -49,9 +44,9 @@ records:
         unit: eV
         value: 6.57258
       status: imported
+      tier: imported
       unit: eV
       value: 6.57258
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -61,9 +56,9 @@ records:
       source: registry:Si_1S
       source_declaration: registry:Si_1S
       status: literature_supported
+      tier: curated
       unit: eV
       value: 1.908659
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -76,9 +71,9 @@ records:
         unit: eV
         value: 6.243021
       status: imported
+      tier: imported
       unit: eV
       value: 6.243021
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -91,9 +86,9 @@ records:
         unit: amu
         value: 28.085
       status: imported
+      tier: imported
       unit: amu
       value: 28.085
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -112,10 +107,11 @@ records:
         unit: A3
         value: null
       status: imported
+      tier: imported
       unit: A3
-      evidence_tier: imported
   provenance:
     source_id: registry:Si_1S
+  record_id: local-state:900de43e0659b6cc5223
   review_scope:
   - excitation_energy_eV
   source:
@@ -124,11 +120,7 @@ records:
     excitation_energy_eV: 1.908659
     kind: excited
     label: 1S
-  species: Si@1s
-  state:
-    kind: resolved
-    label: 1s
-    resolution: resolved
+  species: Si@1S
   status: literature_supported
   thermo:
     high:
@@ -179,5 +171,15 @@ records:
     t_max: 1685.0
     t_mid: 1000.0
     t_min: 300.0
-    evidence_tier: imported
-  record_id: local-state:900de43e0659b6cc5223
+    tier: imported
+  tier: curated
+  state:
+    kind: electronic
+    scope: level
+    label: 1S
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 1S
+  lifetime_class: unspecified

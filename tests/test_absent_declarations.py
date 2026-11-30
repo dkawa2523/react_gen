@@ -5,29 +5,42 @@ from dataclasses import asdict, replace
 import pytest
 
 from reactgen import outcomes
-from reactgen.assessment import assess_state, evaluate
+from reactgen.assessment import evaluate
 from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state
 from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import CandidateSet
-from reactgen.records import FormationReference, Property, StateRecord
+from reactgen.records import FormationReference, Property, StateRecord, calculation_record_reference
+from reactgen.state_support import assess_state_support
 
 
 def claim(*records):
     state = records[0].candidate
-    return assess_state(
-        state, StateEvidence("exact", tuple(records)), CandidateSet(states={state.id: state})
-    )
+    return assess_state_support(
+        state,
+        {state.id: state},
+        {state.id: StateEvidence("exact", tuple(records))},
+    )["state"]
 
 
 def label(result):
     return outcomes.assessment_outcome(asdict(result), {})
 
 
+def binding(*records):
+    neutral = records[0].candidate
+    anion = candidate_state(neutral.composition, -1)
+    return evaluate(
+        CandidateSet(states={neutral.id: neutral, anion.id: anion}),
+        EvidenceCatalog(state_records=records),
+        Conditions(),
+    ).state_assessments[anion.id]["electron_binding"]
+
+
 @pytest.mark.parametrize("tier", ["imported", "derived", "reviewed", "curated"])
 @pytest.mark.parametrize("status", ["imported", "conflicting"])
 def test_property_record_qualification_is_not_a_missing_existence_assertion_review(tier, status):
-    state = candidate_state({"H": 2, "O": 1}, 0)
+    state = candidate_state({"Ar": 1}, 0)
     record = StateRecord(
         state.id,
         state,
@@ -49,7 +62,7 @@ def test_property_record_qualification_is_not_a_missing_existence_assertion_revi
     assert label(result) == {"label": "data_missing", "blocking_causes": ["data_missing"]}
 
 
-@pytest.mark.parametrize("existence", ["unknown", "hypothetical", "transient"])
+@pytest.mark.parametrize("existence", ["unknown", "hypothetical"])
 def test_lifetime_and_unresolved_labels_need_existence_data(existence):
     state = candidate_state({"Ar": 1}, 0)
     result = claim(
@@ -66,10 +79,9 @@ def test_lifetime_and_unresolved_labels_need_existence_data(existence):
     assert {item.responsibility for item in result.requirements} == {"source_information"}
 
 
-@pytest.mark.parametrize("existence", ["confirmed", "unbound"])
-def test_a_supplied_unreviewed_existence_assertion_keeps_its_review_work(existence):
+def test_a_supplied_unreviewed_existence_assertion_keeps_its_review_work():
     state = candidate_state({"Ar": 1}, 0)
-    result = claim(StateRecord(state.id, state, existence=existence, existence_source="source"))
+    result = claim(StateRecord(state.id, state, existence="confirmed", existence_source="source"))
     assert result.verdict == "unknown"
     assert label(result) == {"label": "review_required", "blocking_causes": ["review_required"]}
 
@@ -90,10 +102,15 @@ def test_reviewed_exclusion_precedes_property_only_information_and_metadata_conf
     excluded = StateRecord(
         "exclusion",
         state,
-        existence="unbound",
-        existence_source="negative assertion",
-        tier="reviewed",
-        review_scope=("state_existence",),
+        properties={
+            "electron_affinity_eV": Property(
+                None,
+                "eV",
+                qualifier="unbound",
+                tier="reviewed",
+                review_scope=("electron_affinity_eV",),
+            )
+        },
     )
     quantities = StateRecord(
         "properties",
@@ -103,25 +120,44 @@ def test_reviewed_exclusion_precedes_property_only_information_and_metadata_conf
         properties={"enthalpy_formation_eV": Property(None, "eV")},
     )
     ordered = (quantities, excluded) if reverse else (excluded, quantities)
-    result = claim(*ordered)
+    result = binding(*ordered)
     assert result.verdict == "fail"
     assert result.requirements == ()
-    assert result.basis == ("snapshot:exclusion",)
+    assert {item.record_ref for item in result.record_inputs} == {
+        calculation_record_reference(excluded)
+    }
+    assert "snapshot:properties" not in result.basis
     assert label(result) == {"label": "not_satisfied", "blocking_causes": []}
 
 
-def test_reviewed_opposite_assertions_are_a_review_conflict_not_missing_data():
+def test_reviewed_opposite_affinities_are_a_review_conflict_not_missing_data():
     state = candidate_state({"Ar": 1}, 0)
     excluded = StateRecord(
         "exclusion",
         state,
-        existence="unbound",
-        existence_source="negative assertion",
-        tier="reviewed",
-        review_scope=("state_existence",),
+        properties={
+            "electron_affinity_eV": Property(
+                None,
+                "eV",
+                qualifier="unbound",
+                tier="reviewed",
+                review_scope=("electron_affinity_eV",),
+            )
+        },
     )
-    supported = replace(excluded, id="support", existence="confirmed", existence_source="positive")
-    result = claim(excluded, supported)
+    supported = replace(
+        excluded,
+        id="support",
+        properties={
+            "electron_affinity_eV": Property(
+                0.5,
+                "eV",
+                tier="reviewed",
+                review_scope=("electron_affinity_eV",),
+            )
+        },
+    )
+    result = binding(excluded, supported)
     assert result.verdict == "unknown"
     assert label(result) == {"label": "review_required", "blocking_causes": ["review_required"]}
 
@@ -142,7 +178,7 @@ def test_empty_affinity_placeholder_is_a_missing_value_not_an_assertion(tier):
         CandidateSet(states={neutral.id: neutral, anion.id: anion}),
         EvidenceCatalog(state_records=(record,)),
         Conditions(),
-    ).state_assessments[anion.id]["state"]
+    ).state_assessments[anion.id]["electron_binding"]
     assert result.verdict == "unknown"
     assert result.proposition == "ground_anion_electron_binding"
     assert {item.responsibility for item in result.requirements} == {"source_information"}
@@ -174,6 +210,6 @@ def test_null_with_a_scientific_nonbinding_declaration_is_not_discarded(tier, ve
         CandidateSet(states={neutral.id: neutral, anion.id: anion}),
         EvidenceCatalog(state_records=(record,)),
         Conditions(),
-    ).state_assessments[anion.id]["state"]
+    ).state_assessments[anion.id]["electron_binding"]
     assert result.verdict == verdict
     assert label(result)["label"] == cause

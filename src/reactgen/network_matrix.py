@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from hashlib import sha256
 from io import BytesIO
+from math import ceil
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
@@ -35,6 +36,7 @@ def network_matrix_png(
     state_names: dict[str, str],
     reactions: list[dict],
     exploration_status: str = "",
+    reaction_scope: str = "candidates",
 ) -> bytes:
     """Render one complete matrix; use ``network_matrix_pages`` for larger results."""
     if len(reactions) > MAX_MATRIX_COLUMNS:
@@ -49,6 +51,7 @@ def network_matrix_png(
             state_names=state_names,
             reactions=reactions,
             exploration_status=exploration_status,
+            reaction_scope=reaction_scope,
         )
     )[2]
 
@@ -60,6 +63,7 @@ def network_matrix_pages(
     state_names: dict[str, str],
     reactions: list[dict],
     exploration_status: str = "",
+    reaction_scope: str = "candidates",
 ) -> Iterator[tuple[int, int, bytes]]:
     """Yield disjoint PNG panels with zero-based, half-open reaction ranges.
 
@@ -82,6 +86,7 @@ def network_matrix_pages(
                 start,
                 count,
                 exploration_status,
+                reaction_scope,
             ),
         )
 
@@ -94,10 +99,22 @@ def _matrix_png(
     column_start: int,
     total_count: int,
     exploration_status: str,
+    reaction_scope: str,
 ) -> bytes:
     reaction_count = len(ordered_reactions)
     state_count = len(ordered_states)
-    label_width = 390
+    fonts = _Fonts()
+    label_width = max(
+        390,
+        77
+        + max(
+            (
+                ceil(fonts.row.getbbox(state_names.get(state["id"], state["id"]))[2])
+                for state in ordered_states
+            ),
+            default=0,
+        ),
+    )
     matrix_width = max(1400, min(MAX_MATRIX_COLUMNS, reaction_count * 3))
     row_height = 24
     header_height = 220
@@ -105,9 +122,10 @@ def _matrix_png(
     height = header_height + state_count * row_height + 28
     image = Image.new("RGB", (width, height), "#FFFFFF")
     draw = ImageDraw.Draw(image)
-    fonts = _Fonts()
 
-    draw.text((38, 30), f"{case_name} - reaction-state incidence", INK, fonts.title)
+    draw.text(
+        (38, 30), f"{case_name} - reaction-state incidence ({reaction_scope})", INK, fonts.title
+    )
     incidences = sum(_reaction_incidence_count(reaction) for reaction in ordered_reactions)
     split = reaction_count != total_count
     range_label = (
@@ -116,7 +134,7 @@ def _matrix_png(
     draw.text(
         (38, 74),
         (
-            f"{range_label if split else f'Saved candidates: {reaction_count:,} reactions'} | "
+            f"{range_label if split else f'{reaction_count:,} reactions'} | "
             f"{state_count:,} states | "
             f"{incidences:,} directed state-reaction incidences"
         ),
@@ -169,6 +187,7 @@ def _matrix_png(
     output = BytesIO()
     metadata = PngImagePlugin.PngInfo()
     metadata.add_text("reactgen.case", case_name)
+    metadata.add_text("reactgen.reaction_scope", reaction_scope)
     if exploration_status:
         metadata.add_text("reactgen.exploration_status", exploration_status)
     metadata.add_text("reactgen.state_count", str(state_count))
@@ -182,7 +201,7 @@ def _matrix_png(
         sha256("\n".join(reaction["id"] for reaction in ordered_reactions).encode()).hexdigest(),
     )
     metadata.add_text(
-        "reactgen.scope", "reaction_range_no_sampling" if split else "all_candidates_no_sampling"
+        "reactgen.scope", "reaction_range_no_sampling" if split else "all_rows_no_sampling"
     )
     image.save(output, format="PNG", optimize=True, pnginfo=metadata)
     return output.getvalue()

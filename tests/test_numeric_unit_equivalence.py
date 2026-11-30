@@ -8,6 +8,7 @@ import pytest
 
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.case import Case, Conditions, Limits
+from reactgen.data_requests import DataRequest, baseline_quantity_index
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import data_use
@@ -201,7 +202,7 @@ def test_table_and_unknown_model_unit_equivalence_are_not_inferred() -> None:
     first, second = copies()
     for form in ("table", "unknown_model"):
         assert not scientific_datasets_equivalent(
-            replace(first, form=form), replace(second, form=form)
+            replace(first, form=form, parameters={}), replace(second, form=form, parameters={})
         )
 
 
@@ -235,7 +236,12 @@ def test_numeric_unit_copies_survive_snapshot_ingest_adopt_and_saved_result(tmp_
         {
             "pair": {"family": "neutral", "projectile": "Ar", "target": "Ar"},
             "channels": [
-                {"id": "elastic", "type": "elastic", "products": [{"species": "Ar", "n": 2}]}
+                {
+                    "reactants": [{"species": "Ar"}, {"species": "Ar"}],
+                    "id": "elastic",
+                    "type": "elastic",
+                    "products": [{"species": "Ar", "n": 2}],
+                }
             ],
         },
     )
@@ -245,28 +251,40 @@ def test_numeric_unit_copies_survive_snapshot_ingest_adopt_and_saved_result(tmp_
         Conditions(electron_temperature_eV=350 * EV_PER_K),
         limits=Limits(max_atoms=1, max_depth=1),
     )
-    export.write(tmp_path / "bundle", analyze(case, EvidenceCatalog.load(root)))
+    export.write(tmp_path / "bundle", analyze(case, EvidenceCatalog.load_paths((root,))))
     original, converted = copies()
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     for index, source in enumerate((original, converted)):
         record = dataset_payload(source) | {"reaction": "Ar + Ar -> Ar + Ar", "type": "elastic"}
         snapshot = write(
             tmp_path / f"snapshot{index}.yaml",
             {
-                "snapshot_version": 1,
+                "snapshot_version": 3,
                 "kind": "rate_coefficient",
                 "records": [record],
             },
         )
-        assert ingest.ingest(snapshot, tmp_path / "bundle", overlay).accepted == 1
+        assert ingest.ingest(snapshot, tmp_path / "bundle", overlay.parent).accepted == 1
     assert adopt.adopt(overlay, root).values > 0
     records = Registry.load(root).channels[("neutral", "Ar", "Ar")][0].datasets
     assert len(records) == 2
     assert {item.unit for item in records} == {"m3/s", "cm3/s"}
-    result = analyze(case, EvidenceCatalog.load(root))
+    result = analyze(case, EvidenceCatalog.load_paths((root,)))
+    target = next(
+        item
+        for item in result.candidates.reactions.values()
+        if item.equation_key == REACTION.equation_key
+    )
+    result.query(DataRequest(target.id, "rate_coefficient"))
     export.write(tmp_path / "saved", result)
     stored = export.read(tmp_path / "saved", verify_views=True)
-    target = next(item for item in stored["reactions"] if item["data_use"]["dataset_id"] == "same")
-    assert target["data_use"]["status"] == "coefficient"
+    quantities = baseline_quantity_index(stored["quantity_results"], stored["input"]["conditions"])
+    target_id, selected = next(
+        (target, row["rate_coefficient"])
+        for target, row in quantities.items()
+        if row.get("rate_coefficient", {}).get("dataset_id") == "same"
+    )
+    target = next(item for item in stored["reactions"] if item["id"] == target_id)
+    assert selected["status"] == "available"
     assert len(target["evidence"]["records"][0]["datasets"]) == 2
     assert adopt.adopt(overlay, root).values == 0

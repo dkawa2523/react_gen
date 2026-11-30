@@ -151,11 +151,7 @@ def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acqui
             data.failures[request.target.id, None] = issue
             continue
         key = tuple(sorted(request.target.composition.items()))
-        identity = (
-            request.declared.get("source_species")
-            or request.declared.get("query")
-            or request.target.structure
-        )
+        identity = request.declared.get("query") or request.target.structure
         converted = records(
             found, {key: request.target.id}, citation, {key: identity} if identity else None
         )
@@ -173,8 +169,8 @@ def acquire_page(inputs: dict, data: Acquired) -> tuple[list[Listed], tuple[str,
         attempts: list[dict] = []
         if got.response is not None:
             data.pages, attempts = http_originals((got.response,), "nist_cccbdb")
-            data.source["acquisition"] = {"http_attempts": attempts}
         if got.body is None:
+            data.source["acquisition"] = {"http_attempts": attempts}
             return [], source_issue(got, got.error or "no CCCBDB response body")
         data.raw = snapshot.raw_input("cccbdb.html", got.body)
         data.raw[1]["source_manifest"] = {

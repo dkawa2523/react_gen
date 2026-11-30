@@ -1,22 +1,17 @@
-schema_version: 1
-id: O_3P1
-composition:
-  O: 1
 charge: 0
-phase: gas
 classes:
 - neutral
 - atom
 - radical
 - excited
-state:
-  kind: electronic
-  label: 3P1
+composition:
+  O: 1
+id: O_3P1
+phase: gas
 records:
 - J: '1'
   configuration: 2s2 2p4
   degeneracy: 3.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, O I level table.
   members: []
@@ -58,11 +53,11 @@ records:
         unit: cm-1
         value: 158.265
       status: reviewed
+      tier: reviewed
       uncertainty:
         note: The source level table supplies no numerical uncertainty for this entry.
       unit: cm-1
       value: 158.265
-      evidence_tier: reviewed
   provenance:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, O I level table, MG93.
@@ -71,6 +66,7 @@ records:
     release: 1.1.2
     source_id: registry:O_3P1
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+  record_id: local-state:2908114119f254296653
   review_scope:
   - state_existence
   source:
@@ -103,11 +99,17 @@ records:
       url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
     status: reviewed
     term: 3P
-  species: O@3p1
-  state:
-    kind: resolved
-    label: 3p1
-    resolution: resolved
+  species: O@3P1
   status: reviewed
   term: 3P
-  record_id: local-state:2908114119f254296653
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: level
+    label: 3P1
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 3P1
+  lifetime_class: unspecified

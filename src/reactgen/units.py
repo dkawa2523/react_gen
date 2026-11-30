@@ -17,7 +17,14 @@ BOHR_M = 5.29177210544e-11
 ATOMIC_MASS_KG = 1.66053906892e-27
 EV_PER_K = BOLTZMANN / JOULE_PER_EV
 TEMPERATURE_QUANTITIES = frozenset(
-    {"gas_temperature", "electron_temperature", "ion_temperature", "surface_temperature"}
+    {
+        "gas_temperature",
+        "electron_temperature",
+        "ion_temperature",
+        "surface_temperature",
+        "projectile_temperature",
+        "target_temperature",
+    }
 )
 
 
@@ -83,6 +90,8 @@ def canonical_axis_unit(quantity: str | None) -> str | None:
 def numerical_unit(unit: str | None, kind: str, order: float | None) -> tuple[str, float] | None:
     """Check the declared coefficient dimension against its required rate order."""
     basis = numerical_unit_basis(unit, kind)
+    if kind == "energy_transfer_coefficient":
+        return basis if order == 2 else None
     if basis is None or kind != "rate_coefficient":
         return basis
     if order is None or not isfinite(order):
@@ -102,6 +111,14 @@ def numerical_unit_basis(unit: str | None, kind: str) -> tuple[str, float] | Non
         return {"m2": ("m2", 1.0), "cm2": ("m2", 1e-4)}.get(written)
     if kind == "sticking_coefficient":
         return ("1", 1.0) if written in {"1", "dimensionless"} else None
+    if kind == "energy_transfer_coefficient":
+        match = re.fullmatch(r"(ev|j)\*?(m|cm)3/s", written)
+        if match is None:
+            return None
+        scale = (1.0 if match[1] == "ev" else 1.0 / JOULE_PER_EV) * (
+            1.0 if match[2] == "m" else 1e-6
+        )
+        return "eV*m3/s", scale
     if kind != "rate_coefficient":
         return None
     if written in {"s-1", "1/s"}:

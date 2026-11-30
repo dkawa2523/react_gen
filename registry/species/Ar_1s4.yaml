@@ -1,21 +1,16 @@
-schema_version: 1
-id: Ar_1s4
-composition:
-  Ar: 1
 charge: 0
-phase: gas
 classes:
 - neutral
 - atom
 - excited
-state:
-  kind: electronic
-  label: 1s4
+composition:
+  Ar: 1
+id: Ar_1s4
+phase: gas
 records:
 - J: '1'
   configuration: 3s2 3p5(2P°3/2) 4s
   degeneracy: 3.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar I level table.
   members: []
@@ -57,11 +52,11 @@ records:
         unit: cm-1
         value: 93750.6031
       status: reviewed
+      tier: reviewed
       uncertainty:
         note: The source level table supplies no numerical uncertainty for this entry.
       unit: cm-1
       value: 93750.6031
-      evidence_tier: reviewed
   provenance:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, Ar I level table, M73.
@@ -70,6 +65,7 @@ records:
     release: 1.1.2
     source_id: registry:Ar_1s4
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm
+  record_id: local-state:ac3f2852ea81616e2e45
   review_scope:
   - state_existence
   source:
@@ -103,10 +99,16 @@ records:
     status: reviewed
     term: 2[3/2]
   species: Ar@1s4
-  state:
-    kind: resolved
-    label: 1s4
-    resolution: resolved
   status: reviewed
   term: 2[3/2]
-  record_id: local-state:ac3f2852ea81616e2e45
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: level
+    label: 1s4
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 1s4
+  lifetime_class: unspecified

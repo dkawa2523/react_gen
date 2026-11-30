@@ -90,8 +90,8 @@ def test_portable_energy_roundtrip_preserves_independent_source_and_uncertainty(
             "threshold_eV": replace(record.energy_properties["threshold_eV"], value=17)
         },
     )
-    assert changed.threshold_eV == 17
-    assert record.threshold_eV == 16
+    assert changed.energy_properties["threshold_eV"].value == 17
+    assert record.energy_properties["threshold_eV"].value == 16
 
 
 @pytest.mark.parametrize("definition", [False, 0, "", " ", {}, []])
@@ -167,6 +167,7 @@ def write_registry_channel(tmp_path, channel: dict):
                 "pair": {"family": "electron", "projectile": "e", "target": "Ar"},
                 "channels": [
                     {
+                        "reactants": [{"species": "e"}, {"species": "Ar"}],
                         "id": "ionization",
                         "type": "ionization",
                         "products": [{"species": "e", "n": 2}, {"species": "Ar+"}],
@@ -199,10 +200,10 @@ def test_registry_top_channel_uses_independent_energy_and_portable_roundtrip(tmp
             },
         },
     )
-    catalog = EvidenceCatalog.load(root)
+    catalog = EvidenceCatalog.load_paths((root,))
     record = catalog.reaction_records[0]
     prop = record.energy_properties["threshold_eV"]
-    assert record.threshold_eV == 16
+    assert record.energy_properties["threshold_eV"].value == 16
     assert not record.reviewed_for("channel_assertion")
     assert prop.reviewed_for("threshold_eV")
     assert prop.provenance.provider == "energy-laboratory"
@@ -226,22 +227,22 @@ def test_registry_top_channel_does_not_promote_explicit_unreviewed_energy(tmp_pa
             "energy_properties": {"threshold_eV": {"value": 16, "unit": "eV"}},
         },
     )
-    record = EvidenceCatalog.load(root).reaction_records[0]
+    record = EvidenceCatalog.load_paths((root,)).reaction_records[0]
     assert record.reviewed_for("channel_assertion")
     assert not record.energy_properties["threshold_eV"].reviewed_for("threshold_eV")
 
 
 def encoded_energy(unit: str, scale: float, **annotations) -> Property:
+    declaration = {
+        "value": 10 * scale,
+        "unit": unit,
+        "uncertainty": {"absolute": scale},
+        "definition": "channel_threshold",
+        "tier": "reviewed",
+        "source": {"provider": "laboratory", "record_id": "energy-1"},
+    }
     return normalized_property(
-        {
-            "value": 10 * scale,
-            "unit": unit,
-            "uncertainty": {"absolute": scale},
-            "definition": "channel_threshold",
-            "tier": "reviewed",
-            "source": {"provider": "laboratory", "record_id": "energy-1"},
-            **annotations,
-        },
+        declaration | {"source_declaration": declaration | annotations},
         quantity="threshold_eV",
     )
 

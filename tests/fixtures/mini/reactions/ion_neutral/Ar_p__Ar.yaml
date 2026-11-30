@@ -1,10 +1,28 @@
-schema_version: 1
 pair:
-  family: ion_neutral
-  projectile: 'Ar+'
+  family: ion
+  projectile: Ar+
   target: Ar
 channels:
 - id: Arp_Ar_charge_transfer
-  type: charge_transfer
-  products: [{species: Ar, n: 1}, {species: 'Ar+', n: 1}]
+  type: charge_exchange
+  products:
+  - species: Ar
+    n: 1
+  - species: Ar+
+    n: 1
   status: curated
+  source_declaration:
+    id: Arp_Ar_charge_transfer
+    type: charge_transfer
+    products:
+    - species: Ar
+      n: 1
+    - species: Ar+
+      n: 1
+    status: curated
+    source: {}
+  reactants:
+  - species: Ar+
+    n: 1.0
+  - species: Ar
+    n: 1.0

@@ -1,42 +1,127 @@
-schema_version: 1
+channels:
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 0.0
+      status: curated
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_Ar_elastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: Ar
+  status: curated
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 0.0
+        status: curated
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_Ar_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: Ar
+    status: curated
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 15.76
+      status: curated
+      tier: curated
+      unit: eV
+      value: 15.76
+  id: e_Ar_ionization
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: Ar+
+  status: curated
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 15.76
+        status: curated
+        tier: curated
+        unit: eV
+        value: 15.76
+    id: e_Ar_ionization
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: Ar+
+    status: curated
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar
+    n: 1.0
 pair:
   family: electron
   projectile: e
   target: Ar
-channels:
-- id: e_Ar_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: Ar
-    n: 1
-  status: curated
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-- id: e_Ar_ionization
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: Ar+
-    n: 1
-  status: curated
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 15.76
-      evidence_tier: curated

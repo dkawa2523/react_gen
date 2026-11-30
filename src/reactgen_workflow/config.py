@@ -10,13 +10,11 @@ from reactgen import yamlio
 from reactgen.case import Case
 from reactgen.chemistry import parse_equation, parse_state_id
 from reactgen.data_requests import DataRequest
-from reactgen.quantities import REACTION_QUANTITIES, STATE_QUANTITIES
-from reactgen.reaction_selection import VERDICTS
+from reactgen.quantities import REACTION_QUANTITIES, STATE_QUANTITIES, validate_request
+from reactgen.reaction_selection import VERDICTS, selection_family, selection_process
 from reactgen_compute.operations import OPERATIONS as COMPUTE_OPERATIONS
 
-OPERATIONS = frozenset(
-    {"acquire", *(f"compute.{name}" for name in COMPUTE_OPERATIONS - {"prepare"})}
-)
+OPERATIONS = frozenset({"acquire", *(f"compute.{name}" for name in COMPUTE_OPERATIONS)})
 
 
 @dataclass(frozen=True)
@@ -122,9 +120,7 @@ def _strings(value: object, name: str) -> tuple[str, ...]:
 
 
 def _quantities(value: object, name: str, supported: frozenset[str]) -> tuple[str, ...]:
-    from reactgen.data_requests import normalize_quantity
-
-    quantities = tuple(dict.fromkeys(normalize_quantity(item) for item in _strings(value, name)))
+    quantities = _strings(value, name)
     if unknown := set(quantities) - supported:
         raise ValueError(f"{name}: unsupported quantities: {', '.join(sorted(unknown))}")
     return quantities
@@ -150,6 +146,7 @@ def _requirements(value: object, case: Case) -> Requirements:
             item.get("definition"),
             reference=item.get("reference", {}),
         )
+        validate_request(request)
         requests[name] = request
     return Requirements(
         _quantities(data.get("states", []), "requirements.states", STATE_QUANTITIES),
@@ -212,14 +209,15 @@ def _provider(
         raise ValueError("provider enabled must be boolean; when must be missing or always")
     source = data.get("source")
     if operation == "acquire":
-        from acquire.sources import BULK_SOURCES, canonical_source, capabilities
+        from acquire.sources import capabilities
 
-        source = canonical_source(_text(source, "provider.source"))
-        if capabilities(source) is None:
+        source = _text(source, "provider.source")
+        capability = capabilities(source)
+        if capability is None:
             raise ValueError(
                 f"no executable source adapter: {source}; use an explicit evidence snapshot"
             )
-        if enabled and source in BULK_SOURCES:
+        if enabled and capability.bulk:
             raise ValueError(
                 f"{source} is a bulk import; use acquire and add its snapshot to evidence"
             )
@@ -253,16 +251,22 @@ def _inputs(
         return bind_acquisition_inputs(source or "", value, base)
     from reactgen_compute.resolver import bind_inputs as bind_calculation_inputs
 
-    return bind_calculation_inputs(operation, value, base)
+    return bind_calculation_inputs(operation.removeprefix("compute."), value, base)
 
 
 def _selection(value: object) -> dict:
-    data = yamlio.mapping(
-        value, "output.selection", {"family", "process", "verdicts", "level_resolution"}
+    data = dict(
+        yamlio.mapping(
+            value, "output.selection", {"family", "process", "verdicts", "level_resolution"}
+        )
     )
     for key in ("family", "process", "level_resolution"):
         if key in data:
             _text(data[key], key)
+    if "family" in data:
+        data["family"] = selection_family(data["family"])
+    if "process" in data:
+        data["process"] = selection_process(data["process"])
     if data.get("level_resolution") not in (None, "group", "resolved"):
         raise ValueError("level_resolution must be group or resolved")
     verdicts = data.get("verdicts", {})

@@ -1,4 +1,3 @@
-schema_version: 1
 id: Si
 name: silicon
 notes: Exposed wafer surface during silicon etch.

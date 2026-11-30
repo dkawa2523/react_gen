@@ -1,50 +1,57 @@
-schema_version: 1
-pair:
-  family: ion_neutral
-  projectile: Ar+
-  target: SF6
 channels:
-- id: Arp_SF6_dissociative_charge_transfer_SF5p_F
-  type: dissociative_charge_transfer
-  products:
-  - species: Ar
-    n: 1
-  - species: SF5+
-    n: 1
-  - species: F
-    n: 1
-  status: literature_supported
-  data:
+- data:
     datasets:
-    - id: ds_Arp_SF6_dissociative_charge_transfer_rate_298K
-      kind: rate_coefficient
+    - form: constant
+      id: ds_Arp_SF6_dissociative_charge_transfer_rate_298K
       independent_variable: gas_temperature
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      kind: rate_coefficient
       parameters:
         value: 1.54e-15
-        source_value: 1.54e-09
-        source_unit: cm3/s
-        product_branching_fraction_minimum: 0.99
-      validity:
-        minimum: 298.0
-        maximum: 298.0
-        unit: K
-      source:
-        source_type: literature
-        source_id: doi:10.1016/S1387-3806(98)14189-1
-        citation: T. L. Williams, L. M. Babcock, and N. G. Adams, International Journal
-          of Mass Spectrometry 185-187, 759-772 (1999).
-        url: https://doi.org/10.1016/S1387-3806(98)14189-1
-      status: literature_supported
-      notes:
-      - Site-temperature point value; the SF5+ product branching was reported above
-        0.99.
-      form: constant
       review_scope:
       - rate_coefficient
+      source:
+        citation: T. L. Williams, L. M. Babcock, and N. G. Adams, International Journal
+          of Mass Spectrometry 185-187, 759-772 (1999).
+        source_id: doi:10.1016/S1387-3806(98)14189-1
+        source_type: literature
+        url: https://doi.org/10.1016/S1387-3806(98)14189-1
       source_declaration:
+        dependent_variable: rate_coefficient
         measurement_method: selected_ion_flow_tube
+        notes:
+        - Site-temperature point value; the SF5+ product branching was reported above
+          0.99.
+        parameters:
+          product_branching_fraction_minimum: 0.99
+          source_unit: cm3/s
+          source_value: 1.54e-09
+          value: 1.54e-15
+      status: literature_supported
+      unit: m3/s
+      validity:
+        maximum: 298.0
+        minimum: 298.0
+        unit: K
+  energy_properties:
+    delta_e_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - delta_e_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        status: literature_supported
+        unit: eV
+        value: -0.439612
+      status: literature_supported
+      tier: curated
+      unit: eV
+      value: -0.439612
+  id: Arp_SF6_dissociative_charge_transfer_SF5p_F
   notes:
   - Dissociative charge transfer of Ar+ with SF6 is reported by Williams, Babcock,
     and Adams, IJMS 185-187 (1999), doi:10.1016/S1387-3806(98)14189-1.
@@ -52,17 +59,96 @@ channels:
     15.7596119 eV Ar ionization energy; its negative sign denotes an exothermic channel.
   - This formation-limit estimate is distinct from the 15.9 +/- 0.2 eV electron-impact
     appearance energy.
-  energy_properties:
-    delta_e_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - delta_e_eV
-      status: literature_supported
-      unit: eV
-      value: -0.439612
-      evidence_tier: curated
+  products:
+  - n: 1
+    species: Ar
+  - n: 1
+    species: SF5+
+  - n: 1
+    species: F
+  status: literature_supported
+  type: dissociative_charge_transfer
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_Arp_SF6_dissociative_charge_transfer_rate_298K
+        independent_variable: gas_temperature
+        kind: rate_coefficient
+        parameters:
+          value: 1.54e-15
+        review_scope:
+        - rate_coefficient
+        source:
+          citation: T. L. Williams, L. M. Babcock, and N. G. Adams, International
+            Journal of Mass Spectrometry 185-187, 759-772 (1999).
+          source_id: doi:10.1016/S1387-3806(98)14189-1
+          source_type: literature
+          url: https://doi.org/10.1016/S1387-3806(98)14189-1
+        source_declaration:
+          dependent_variable: rate_coefficient
+          measurement_method: selected_ion_flow_tube
+          notes:
+          - Site-temperature point value; the SF5+ product branching was reported
+            above 0.99.
+          parameters:
+            product_branching_fraction_minimum: 0.99
+            source_unit: cm3/s
+            source_value: 1.54e-09
+            value: 1.54e-15
+        status: literature_supported
+        unit: m3/s
+        validity:
+          maximum: 298.0
+          minimum: 298.0
+          unit: K
+    energy_properties:
+      delta_e_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - delta_e_eV
+          status: literature_supported
+          unit: eV
+          value: -0.439612
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: -0.439612
+    id: Arp_SF6_dissociative_charge_transfer_SF5p_F
+    notes:
+    - Dissociative charge transfer of Ar+ with SF6 is reported by Williams, Babcock,
+      and Adams, IJMS 185-187 (1999), doi:10.1016/S1387-3806(98)14189-1.
+    - The energy defect uses the evaluated 15.32 eV SF5+ + F formation limit minus
+      the 15.7596119 eV Ar ionization energy; its negative sign denotes an exothermic
+      channel.
+    - This formation-limit estimate is distinct from the 15.9 +/- 0.2 eV electron-impact
+      appearance energy.
+    products:
+    - n: 1
+      species: Ar
+    - n: 1
+      species: SF5+
+    - n: 1
+      species: F
+    status: literature_supported
+    type: dissociative_charge_transfer
+    source: {}
+  reactants:
+  - species: Ar+
+    n: 1.0
+  - species: SF6
+    n: 1.0
 metadata:
-  status: curated
   notes:
   - This is a reusable Ar+-SF6 binary channel, not an Ar/SF6 mixture pack.
+pair:
+  family: ion
+  projectile: Ar+
+  target: SF6

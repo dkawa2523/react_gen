@@ -4,11 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from reactgen.assessment import assess_state
-from reactgen.evidence import StateEvidence, registry_state_candidate
+from reactgen.evidence import StateEvidence
 from reactgen.model import CandidateSet
 from reactgen.records import Thermo
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_state_candidate
+from reactgen.state_support import assess_state_support
 from reactgen.thermo import (
     AVOGADRO,
     GAS_CONSTANT,
@@ -109,4 +109,9 @@ def test_nasa_ions_and_outside_reference_temperature_are_not_promoted() -> None:
         candidate = registry_state_candidate(species)
         generated = CandidateSet(states={candidate.id: candidate})
         evidence = StateEvidence("exact", species.records)
-        assert assess_state(candidate, evidence, generated).verdict == "unknown"
+        assert (
+            assess_state_support(candidate, generated.states, {candidate.id: evidence})[
+                "state"
+            ].verdict
+            == "unknown"
+        )

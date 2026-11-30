@@ -1,35 +1,40 @@
-schema_version: 1
-phase: gas
-id: H
-molecular_identity:
-  smiles: '[H]'
-  source:
-    provider: ATcT
-    collection: Thermochemical Network
-    release: '1.228'
-    record_id: 12385-13-6*0
-    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-      Network v1.228, Argonne National Laboratory (2026)
-    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
-composition:
-  H: 1
 charge: 0
 classes:
 - neutral
 - atom
-state:
-  kind: ground
-  label: ''
+composition:
+  H: 1
+id: H
 metadata:
   notes:
   - Ground-state atom acquired for the gases that produce it.
+molecular_identity:
+  smiles: '[H]'
+  source:
+    citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+      Network v1.228, Argonne National Laboratory (2026)
+    collection: Thermochemical Network
+    provider: ATcT
+    record_id: 12385-13-6*0
+    release: '1.228'
+    url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Optical energy-level assignments identify the ground electronic
     level of neutral hydrogen. The assignment is at electronic resolution.
   members: []
   method: evaluated
+  molecular_identity:
+    smiles: '[H]'
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 12385-13-6*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
   phase: gas
   properties:
     dipole_moment_D:
@@ -44,9 +49,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -59,9 +64,9 @@ records:
         unit: eV
         value: 0.754195
       status: imported
+      tier: imported
       unit: eV
       value: 0.754195
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -74,9 +79,9 @@ records:
         unit: eV
         value: 2.25939
       status: imported
+      tier: imported
       unit: eV
       value: 2.25939
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -86,9 +91,9 @@ records:
       source: registry:H
       source_declaration: registry:H
       status: reviewed
+      tier: reviewed
       unit: eV
       value: 0.0
-      evidence_tier: reviewed
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -101,9 +106,9 @@ records:
         unit: eV
         value: 13.598434599702
       status: imported
+      tier: imported
       unit: eV
       value: 13.598434599702
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -116,9 +121,9 @@ records:
         unit: amu
         value: 1.008
       status: imported
+      tier: imported
       unit: amu
       value: 1.008
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -134,9 +139,9 @@ records:
         unit: A3
         value: 0.6679
       status: imported
+      tier: imported
       unit: A3
       value: 0.6679
-      evidence_tier: imported
   provenance:
     citation: J. E. Sansonetti and W. C. Martin, J. Phys. Chem. Ref. Data 34, 1559
       (2005)
@@ -144,6 +149,7 @@ records:
     provider: NIST
     source_id: registry:H
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/hydrogentable5.htm
+  record_id: local-state:55efeddbe77f600463a0
   review_scope:
   - state_existence
   source:
@@ -172,10 +178,6 @@ records:
     status: reviewed
     term: 1s 2S_1/2
   species: H@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: 1s 2S_1/2
   thermo:
@@ -226,22 +228,26 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:55efeddbe77f600463a0
+    tier: imported
+  tier: reviewed
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: '[H]'
     source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 12385-13-6*0
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
+      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
+        H, L 5/93
+      collection: NASA_TM_4513_gas
+      provider: NASA
+      record_id: H
+      release: Cantera-3.2.0
+      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -314,9 +320,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 2.259381615409511
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       H, L 5/93
@@ -385,10 +391,6 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: H@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: imported
   thermo:
     high:
@@ -483,21 +485,26 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
+    tier: reviewed
+  tier: imported
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
+  members: []
+  method: unknown
   molecular_identity:
     smiles: '[H]'
     source:
-      citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
-        H, L 5/93
-      collection: NASA_TM_4513_gas
-      provider: NASA
-      record_id: H
-      release: Cantera-3.2.0
-      url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
-- evidence_tier: imported
-  existence: unknown
-  members: []
-  method: unknown
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 12385-13-6*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -533,9 +540,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 216.034
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -598,18 +605,15 @@ records:
     status: imported
     tier: imported
   species: H@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
-  molecular_identity:
-    smiles: '[H]'
-    source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 12385-13-6*0
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=20
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

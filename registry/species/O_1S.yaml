@@ -1,22 +1,17 @@
-schema_version: 1
-id: O_1S
-composition:
-  O: 1
 charge: 0
-phase: gas
 classes:
 - neutral
 - atom
 - radical
 - excited
-state:
-  kind: electronic
-  label: 1S
+composition:
+  O: 1
+id: O_1S
+phase: gas
 records:
 - J: '0'
   configuration: 2s2 2p4
   degeneracy: 1.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, O I level table.
   members: []
@@ -36,9 +31,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     excitation_energy_eV:
       method: evaluated
       provenance:
@@ -73,11 +68,11 @@ records:
         unit: cm-1
         value: 33792.583
       status: reviewed
+      tier: reviewed
       uncertainty:
         note: The source level table supplies no numerical uncertainty for this entry.
       unit: cm-1
       value: 33792.583
-      evidence_tier: reviewed
     mass_amu:
       method: unknown
       provenance:
@@ -90,9 +85,9 @@ records:
         unit: amu
         value: 15.9994
       status: imported
+      tier: imported
       unit: amu
       value: 15.9994
-      evidence_tier: imported
   provenance:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, O I level table, MG93.
@@ -101,6 +96,7 @@ records:
     release: 1.1.2
     source_id: registry:O_1S
     url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
+  record_id: local-state:3b5e0e95fb55519c14ae
   review_scope:
   - state_existence
   source:
@@ -133,11 +129,17 @@ records:
       url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
     status: reviewed
     term: 1S
-  species: O@1s
-  state:
-    kind: resolved
-    label: 1s
-    resolution: resolved
+  species: O@1S
   status: reviewed
   term: 1S
-  record_id: local-state:3b5e0e95fb55519c14ae
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: level
+    label: 1S
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 1S
+  lifetime_class: unspecified

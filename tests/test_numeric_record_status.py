@@ -4,12 +4,12 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen import export, outcomes
 from reactgen.assessment import kinetics_assessment
-from reactgen.case import Case, Conditions
+from reactgen.case import Case, Conditions, RequestedReaction, Screening
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
-from reactgen.generate import candidates
 from reactgen.numeric import data_use
 from reactgen.pipeline import analyze
 from reactgen.records import NumericDataset, ReactionRecord, normalized_dataset
@@ -27,7 +27,7 @@ def source(tmp_path: Path, form: str, status: str) -> NumericDataset:
             "unit": "m3/s",
             "observable": "reaction_rate",
             "independent_variable": "gas_temperature",
-            "parameters": {"value": 1e-15},
+            "parameters": {"value": 1e-15} if form == "constant" else {},
             "asset": {"path": path.name},
             "validity": {
                 "quantity": "gas_temperature",
@@ -42,11 +42,7 @@ def source(tmp_path: Path, form: str, status: str) -> NumericDataset:
 
 
 def elastic_channel():
-    return next(
-        reaction
-        for reaction in candidates(("Ar",)).reactions.values()
-        if reaction.family == "electron" and reaction.process == "elastic"
-    )
+    return RequestedReaction("e + Ar -> e + Ar", "elastic").candidate
 
 
 @pytest.mark.parametrize(
@@ -122,13 +118,13 @@ def test_status_and_work_meanings_survive_result_storage(tmp_path: Path, status:
     record = source(tmp_path, "reference_only", status)
     reaction = elastic_channel()
     result = analyze(
-        Case("status", ("Ar",)),
+        Case("status", ("Ar",), screening=Screening(layers=("kinetics",))),
         EvidenceCatalog(overlay_datasets={reaction.id: (record,)}),
     )
     export.write(tmp_path / "result", result)
     saved = export.read(tmp_path / "result")
     held = next(item for item in saved["reactions"] if item["id"] == reaction.id)
-    assert held["data_use"]["datasets"][0]["label"] == (
+    assert saved_quantities(saved, held["id"])["rate_coefficient"]["datasets"][0]["label"] == (
         "excluded" if status == "rejected" else "conflicting_data"
     )
     assert held["assessments"]["kinetics"]["label"] == (

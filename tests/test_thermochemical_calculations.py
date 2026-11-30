@@ -11,17 +11,18 @@ from csv import DictReader
 from dataclasses import replace
 
 import pytest
+from quantity_helpers import calculation_payloads, quantity_payload, saved_quantities
 
 from reactgen import export
 from reactgen.assessment import assess_state_thermochemistry, evaluate
-from reactgen.case import Case, Conditions, Limits, RequestedReaction
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state, parse_state_id
 from reactgen.cli import main
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess as assess_quantity
+from reactgen.quantities import resolve as resolve_quantity
 from reactgen.records import (
     FormationReference,
     Property,
@@ -96,15 +97,15 @@ def result(reaction, records, temperature=300, *, quantities):
     conditions = Conditions(gas_temperature_K=temperature)
     evaluation = evaluate(candidates, catalog, conditions)
     for quantity in quantities:
-        assess_quantity(
+        resolve_quantity(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=evaluation,
             catalog=catalog,
             conditions=conditions,
-        )
+        ).document()
     return (
-        evaluation.thermochemical_calculations[reaction.id],
+        calculation_payloads(evaluation, reaction.id),
         evaluation.reaction_assessments[reaction.id]["thermochemistry"],
     )
 
@@ -113,13 +114,13 @@ def _analyze_quantities(case, catalog, requests):
     analysis = analyze(case, catalog)
     for target, quantities in requests.items():
         for quantity in quantities:
-            assess_quantity(
+            resolve_quantity(
                 DataRequest(target, quantity),
                 candidates=analysis.candidates,
                 evaluation=analysis.evaluation,
                 catalog=catalog,
                 conditions=Conditions.from_document(analysis.input["conditions"]),
-            )
+            ).document()
     return analysis
 
 
@@ -129,6 +130,7 @@ def test_thermal_calculations_keep_conditions_and_reaction_claim_separate():
         reaction,
         records,
         quantities=(
+            "state_energy_difference_eV",
             "delta_h_eV",
             "delta_h_standard_eV",
             "delta_g_eV",
@@ -171,6 +173,7 @@ def test_nonconserved_equation_cannot_supply_reaction_quantities_after_save(tmp_
             "conditions": {"gas_temperature_K": 300},
             "limits": {"max_atoms": 2, "max_depth": 1},
             "reactions": [{"equation": "F2 -> F", "process": "dissociation"}],
+            "screening": {"layers": ["state", "thermochemistry", "energy", "kinetics"]},
         }
     )
     target = case.reactions[0].candidate.id
@@ -207,11 +210,13 @@ def test_nonconserved_equation_cannot_supply_reaction_quantities_after_save(tmp_
     assert reaction["assessments"]["conservation"]["verdict"] == "fail"
     assert reaction["assessments"]["kinetics"]["verdict"] == "not_applicable"
     assert {
-        (calc["status"], calc["value"]) for calc in reaction["thermochemical_calculations"].values()
+        (calc["status"], calc["value"]) for calc in saved_quantities(saved, reaction["id"]).values()
     } == {("not_applicable", None)}
-    assert reaction["data_use"]["status"] == "not_applicable"
-    assert reaction["data_use"]["value"] is None
-    assert reaction["data_use"]["datasets"][0]["value"] == 1e5
+    assert saved_quantities(saved, reaction["id"])["rate_coefficient"]["status"] == "not_applicable"
+    assert saved_quantities(saved, reaction["id"])["rate_coefficient"]["value"] is None
+    assert (
+        saved_quantities(saved, reaction["id"])["rate_coefficient"]["datasets"][0]["value"] == 1e5
+    )
 
 
 def test_unresolved_isotope_inventory_blocks_only_the_unresolved_reaction_quantities(tmp_path):
@@ -265,15 +270,18 @@ def test_unresolved_isotope_inventory_blocks_only_the_unresolved_reaction_quanti
     inventory = incomplete["assessments"]["conservation"]
     assert inventory["verdict"] == "unknown"
     assert {need["quantity"] for need in inventory["requirements"]} == {"isotopic_composition"}
-    for calculation in incomplete["thermochemical_calculations"].values():
+    for calculation in saved_quantities(saved, incomplete["id"]).values():
         assert calculation["status"] == "unavailable"
         assert calculation["value"] is None
-        assert calculation["requirements"] == inventory["requirements"]
+        assert [
+            {name: value for name, value in item.items() if value is not None}
+            for item in calculation["requirements"]
+        ] == inventory["requirements"]
     assert exact["assessments"]["conservation"]["verdict"] == "pass"
-    assert exact["thermochemical_calculations"]["delta_h_eV"]["value"] == -1.0
+    assert saved_quantities(saved, exact["id"])["delta_h_eV"]["value"] == -1.0
     assert all(
-        calculation["status"] == "computed"
-        for calculation in exact["thermochemical_calculations"].values()
+        calculation["status"] == "available"
+        for calculation in saved_quantities(saved, exact["id"]).values()
     )
 
 
@@ -506,15 +514,20 @@ def _identity_evaluation(
     candidates = CandidateSet(states=states, reactions={reaction.id: reaction})
     catalog = evidence or EvidenceCatalog()
     conditions = Conditions(gas_temperature_K=temperature)
-    evaluation = evaluate(candidates, catalog, conditions)
+    evaluation = evaluate(
+        candidates,
+        catalog,
+        conditions,
+        layers=("state", "thermochemistry", "energy", "kinetics", "reaction_evidence"),
+    )
     for quantity in quantities:
-        assess_quantity(
+        resolve_quantity(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=evaluation,
             catalog=catalog,
             conditions=conditions,
-        )
+        ).document()
     return evaluation, reaction
 
 
@@ -533,7 +546,7 @@ def test_thermal_identity_does_not_require_or_consume_temperature_pressure_or_po
             "equilibrium_constant_number_density",
         ),
     )
-    calculations = evaluation.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(evaluation, reaction.id)
     for quantity, value in (("delta_g_eV", 0.0), ("equilibrium_constant_number_density", 1.0)):
         result = calculations[quantity]
         assert result.status == "computed"
@@ -563,7 +576,7 @@ def test_thermal_identity_does_not_require_or_consume_temperature_pressure_or_po
     [
         {"phase": "unknown"},
         {"phase": "solid"},
-        {"kind": "electronic", "label": "4s", "resolution": "resolved"},
+        {"kind": "electronic", "label": "4s", "scope": "level"},
     ],
 )
 def test_thermal_identity_stays_inside_the_identified_gas_ground_scope(state_changes, temperature):
@@ -573,7 +586,7 @@ def test_thermal_identity_stays_inside_the_identified_gas_ground_scope(state_cha
         temperature,
         quantities=("delta_g_eV", "equilibrium_constant_number_density"),
     )
-    calculations = evaluation.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(evaluation, reaction.id)
     for quantity in ("delta_g_eV", "equilibrium_constant_number_density"):
         result = calculations[quantity]
         assert result.status == "unavailable"
@@ -598,7 +611,7 @@ def test_thermal_identity_does_not_bypass_electron_or_surface_model_exclusions(
         surface="wall" if excluded_channel == "surface" else None,
         quantities=("delta_g_eV", "equilibrium_constant_number_density"),
     )
-    calculations = evaluation.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(evaluation, reaction.id)
     for quantity in ("delta_g_eV", "equilibrium_constant_number_density"):
         result = calculations[quantity]
         assert result.status == "unavailable"
@@ -637,7 +650,7 @@ def test_thermal_identity_does_not_resolve_a_conflicting_energy_declaration():
         evidence=EvidenceCatalog(reaction_records=(record,)),
         quantities=("delta_g_eV", "equilibrium_constant_number_density"),
     )
-    calculations = evaluation.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(evaluation, reaction.id)
     assert calculations["delta_g_eV"].value == 0.0
     assert calculations["equilibrium_constant_number_density"].value == 1.0
     claims = evaluation.reaction_assessments[reaction.id]
@@ -695,6 +708,7 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
         ("F2",),
         conditions=conditions,
         reactions=(request,),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
         limits=Limits(
             max_atoms=2,
             max_depth=1,
@@ -707,9 +721,7 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
         {request.candidate.id: ("delta_h_standard_eV",)},
     )
     assert (
-        baseline.evaluation.thermochemical_calculations[request.candidate.id][
-            "delta_h_standard_eV"
-        ].status
+        quantity_payload(baseline.evaluation, request.candidate.id, "delta_h_standard_eV").status
         == "out_of_range"
     )
     written = export.write(
@@ -737,13 +749,16 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
         assert {
             item["record_id"] for item in DictReader(stream) if item["id"] == request.candidate.id
         } == {"standard", "other pressure", "other temperature"}
-    calculations = row["thermochemical_calculations"]
+    calculations = saved_quantities(written, row["id"])
     assert calculations["delta_h_eV"]["value"] is None
     assert calculations["delta_h_standard_eV"]["value"] == -0.2
     assert calculations["delta_g_eV"]["value"] == 0.3
     assert calculations["delta_g_eV"]["inputs"][0]["record_id"] == good.id
     assert calculations["equilibrium_constant_number_density"]["inputs"] == [
-        {"calculation": "delta_g_eV", "coefficient": 1.0}
+        {
+            "request_key": DataRequest(**calculations["delta_g_eV"]["request"]).key,
+            "coefficient": 1.0,
+        }
     ]
     assert row["assessments"]["reaction_evidence"]["verdict"] == "unknown"
     assert (
@@ -755,7 +770,7 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
                 "csv",
                 "--judgment",
                 "thermochemistry",
-                "--require-computed",
+                "--require-available",
                 "delta_h_standard_eV",
             ]
         )
@@ -770,7 +785,7 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
     result["conditions"]["delta_h_standard_temperature_K"] = 500
     with pytest.raises(
         ValueError,
-        match="source value or conditions|quantity result contradicts its saved projection",
+        match="calculated quantity",
     ):
         export.validate(written)
 
@@ -788,9 +803,9 @@ def test_disagreeing_standard_source_can_be_selected_without_changing_other_quan
         limits=Limits(max_atoms=2, max_depth=1),
     )
     requested = {request.candidate.id: ("delta_h_eV", "delta_h_standard_eV", "delta_g_eV")}
-    results = _analyze_quantities(case, catalog, requested).evaluation.thermochemical_calculations[
-        request.candidate.id
-    ]
+    results = calculation_payloads(
+        _analyze_quantities(case, catalog, requested).evaluation, request.candidate.id
+    )
     enthalpy = results["delta_h_standard_eV"]
     assert enthalpy.status == "unavailable"
     assert {item["value"] for item in enthalpy.alternatives} == {0.0, 0.2}
@@ -799,7 +814,7 @@ def test_disagreeing_standard_source_can_be_selected_without_changing_other_quan
         {"targets": {request.candidate.id: {"delta_h_standard_eV": {"record": record.id}}}}
     )
     new = _analyze_quantities(replace(case, data_selection=selection), catalog, requested)
-    selected = new.evaluation.thermochemical_calculations[request.candidate.id]
+    selected = calculation_payloads(new.evaluation, request.candidate.id)
     assert selected["delta_h_standard_eV"].value == 0.2
     assert selected["delta_h_standard_eV"].alternatives[0]["value"] == 0.0
     assert selected["delta_h_eV"] == results["delta_h_eV"]
@@ -812,7 +827,7 @@ def test_disagreeing_standard_source_can_be_selected_without_changing_other_quan
         catalog,
         {request.candidate.id: ("delta_h_standard_eV",)},
     )
-    chosen = new.evaluation.thermochemical_calculations[request.candidate.id]["delta_h_standard_eV"]
+    chosen = quantity_payload(new.evaluation, request.candidate.id, "delta_h_standard_eV")
     assert chosen.value == 0.0
     assert chosen.alternatives[0]["value"] == 0.2
     reference = calculation_record_reference(record)
@@ -821,11 +836,14 @@ def test_disagreeing_standard_source_can_be_selected_without_changing_other_quan
         {"targets": {request.candidate.id: {"delta_h_standard_eV": {"record": reference}}}}
     )
     for records in ((record, shadow), (shadow, record)):
-        selected = _analyze_quantities(
-            replace(case, data_selection=exact),
-            EvidenceCatalog(state_records=state_records, reaction_records=records),
-            requested,
-        ).evaluation.thermochemical_calculations[request.candidate.id]
+        selected = calculation_payloads(
+            _analyze_quantities(
+                replace(case, data_selection=exact),
+                EvidenceCatalog(state_records=state_records, reaction_records=records),
+                requested,
+            ).evaluation,
+            request.candidate.id,
+        )
         assert selected["delta_h_standard_eV"].value == 0.2
         assert selected["delta_h_standard_eV"].inputs[0]["record_ref"] == reference
         assert selected["delta_h_eV"] == results["delta_h_eV"]
@@ -834,7 +852,7 @@ def test_disagreeing_standard_source_can_be_selected_without_changing_other_quan
 
 @pytest.mark.parametrize(
     ("temperature", "pressure", "expected"),
-    [(300, None, "computed"), (300, 100000, "unavailable"), (500, None, "unavailable")],
+    [(300, None, "available"), (300, 100000, "unavailable"), (500, None, "unavailable")],
 )
 def test_fixed_standard_record_uses_its_pressure_when_none_is_requested(
     tmp_path, temperature, pressure, expected
@@ -855,9 +873,9 @@ def test_fixed_standard_record_uses_its_pressure_when_none_is_requested(
         limits=Limits(max_atoms=2, max_depth=1),
     )
     requested = {request.candidate.id: (quantity,)}
-    natural = _analyze_quantities(case, catalog, requested).evaluation.thermochemical_calculations[
-        request.candidate.id
-    ]
+    natural = calculation_payloads(
+        _analyze_quantities(case, catalog, requested).evaluation, request.candidate.id
+    )
     assert natural[quantity].conditions["delta_h_standard_reference_pressure_Pa"] == 100000
     selection = DataSelection.from_document(
         {"targets": {request.candidate.id: {quantity: {"record": record.id}}}}
@@ -867,9 +885,9 @@ def test_fixed_standard_record_uses_its_pressure_when_none_is_requested(
     )
     assert export.read(tmp_path, verify_views=True) == saved
     reaction = next(row for row in saved["reactions"] if row["id"] == request.candidate.id)
-    result = reaction["thermochemical_calculations"][quantity]
+    result = saved_quantities(saved, reaction["id"])[quantity]
     assert result["status"] == expected
-    if expected == "computed":
+    if expected == "available":
         assert result["value"] == 0.2
         assert result["conditions"]["delta_h_standard_reference_pressure_Pa"] == 101325
         assert result["inputs"][0]["record_id"] == record.id

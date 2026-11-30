@@ -1,10 +1,6 @@
-include AGENTS.md .importlinter config.yaml
 recursive-include docs *.md
-recursive-include cases case.yaml
-recursive-include registry *.yaml *.csv *.txt
-recursive-include registry/assets/calculations *
-include external_data/README.md external_data/source_catalog.yaml
-recursive-include schemas *.yaml
-recursive-include tools *.py
-recursive-include tests *.py *.yaml *.html
+include cases/elastic/config.yaml
+prune registry
+prune tests
+prune external_data
 global-exclude __pycache__ *.py[cod]

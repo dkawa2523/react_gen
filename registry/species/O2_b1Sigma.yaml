@@ -1,34 +1,38 @@
-schema_version: 1
-id: O2_b1Sigma
-composition:
-  O: 2
 charge: 0
 classes:
 - neutral
 - molecule
 - metastable
-molecular_identity:
-  smiles: O=O
-  source:
-    provider: NIST
-    collection: SRD 69
-    record_id: C7782447
-    citation: NIST Chemistry WebBook, Oxygen diatomic structure and assigned electronic
-      terms.
-    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
-state:
-  kind: electronic
-  label: b1Sigma_g+
+composition:
+  O: 2
+id: O2_b1Sigma
 metadata:
   notes:
   - State-specific record; no ground-state transport property is silently reused.
+molecular_identity:
+  smiles: O=O
+  source:
+    citation: NIST Chemistry WebBook, Oxygen diatomic structure and assigned electronic
+      terms.
+    collection: SRD 69
+    provider: NIST
+    record_id: C7782447
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
 phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Assigned gas-phase 0–0 band in the oxygen diatomic compilation.
   members: []
   method: evaluated
+  molecular_identity:
+    smiles: O=O
+    source:
+      citation: NIST Chemistry WebBook, Oxygen diatomic structure and assigned electronic
+        terms.
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782447
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
   phase: gas
   properties:
     collision_radius_A:
@@ -49,8 +53,8 @@ records:
         unit: A
         value: null
       status: imported
+      tier: imported
       unit: A
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -63,9 +67,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     excitation_energy_eV:
       definition: level_energy_above_ground
       method: evaluated
@@ -85,9 +89,9 @@ records:
           Individual rovibronic and isotope-specific levels require their own energy
           zero and quantum numbers.
       status: reviewed
+      tier: reviewed
       unit: cm^-1
       value: 13120.91
-      evidence_tier: reviewed
     mass_amu:
       method: unknown
       provenance:
@@ -100,9 +104,9 @@ records:
         unit: amu
         value: 31.9988
       status: imported
+      tier: imported
       unit: amu
       value: 31.9988
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -121,8 +125,8 @@ records:
         unit: A3
         value: null
       status: imported
+      tier: imported
       unit: A3
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -141,8 +145,8 @@ records:
         unit: K
         value: null
       status: imported
+      tier: imported
       unit: K
-      evidence_tier: imported
   provenance:
     citation: Huber and Herzberg, Constants of Diatomic Molecules, oxygen.
     collection: SRD 69
@@ -150,6 +154,7 @@ records:
     record_id: C7782447
     source_id: registry:O2_b1Sigma
     url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
+  record_id: source-state:5b74465b75efae9d20a6
   review_scope:
   - state_existence
   source:
@@ -175,20 +180,17 @@ records:
       url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
     status: reviewed
     term: b1Sigma_g+
-  species: O2@b1sg%2B
-  state:
-    kind: resolved
-    label: b1sg+
-    resolution: resolved
+  species: O2@b1Sigma_g%2B
   status: reviewed
   term: b1Sigma_g+
-  record_id: source-state:5b74465b75efae9d20a6
-  molecular_identity:
-    smiles: O=O
-    source:
-      citation: NIST Chemistry WebBook, Oxygen diatomic structure and assigned electronic
-        terms.
-      collection: SRD 69
-      provider: NIST
-      record_id: C7782447
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782447&Mask=1000
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: term
+    label: b1Sigma_g+
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: term
+  label: b1Sigma_g+
+  lifetime_class: unspecified

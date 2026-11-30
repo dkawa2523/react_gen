@@ -1,21 +1,16 @@
-schema_version: 1
-id: Ar+_2P1_2
-composition:
-  Ar: 1
 charge: 1
-phase: gas
 classes:
 - positive_ion
 - atom
 - excited
-state:
-  kind: electronic
-  label: 2P1/2
+composition:
+  Ar: 1
+id: Ar+_2P1_2
+phase: gas
 records:
 - J: 1/2
   configuration: 3s2 3p5
   degeneracy: 2.0
-  evidence_tier: reviewed
   existence: confirmed
   existence_source: NIST Handbook of Basic Atomic Spectroscopic Data, Ar II level
     table.
@@ -58,11 +53,11 @@ records:
         unit: cm-1
         value: 1431.5831
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.0007
       unit: cm-1
       value: 1431.5831
-      evidence_tier: reviewed
   provenance:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, Ar II level table, YKH85.
@@ -71,6 +66,7 @@ records:
     release: 1.1.2
     source_id: registry:Ar+_2P1_2
     url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
+  record_id: local-state:e0174169cf2f0a0932bf
   review_scope:
   - state_existence
   source:
@@ -103,11 +99,17 @@ records:
       url: https://pml.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm
     status: reviewed
     term: 2P
-  species: Ar+@2p1%2F2
-  state:
-    kind: resolved
-    label: 2p1/2
-    resolution: resolved
+  species: Ar+@2P1%2F2
   status: reviewed
   term: 2P
-  record_id: local-state:e0174169cf2f0a0932bf
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: level
+    label: 2P1/2
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 2P1/2
+  lifetime_class: unspecified

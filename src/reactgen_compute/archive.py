@@ -3,30 +3,35 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import replace
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
-from reactgen import yamlio
+from reactgen import SNAPSHOT_VERSION, yamlio
 from reactgen.calculation_originals import check_endpoint_energy, finite_number
 from reactgen.data_requests import DataAttempt, DataResult
+from reactgen.output import require_empty_output
 from reactgen.records import source_information
-from reactgen.scientific_assets import ScientificAsset, calculation_assets, verified_asset
+from reactgen.scientific_assets import (
+    ScientificAsset,
+    ScientificAssetFile,
+    calculation_assets,
+    verified_asset,
+    write_asset_content,
+)
+from reactgen.scientific_assets import (
+    sha256_file as _sha256_file,
+)
 
 EndpointStage = Literal["requested", "baseline"]
-
-
-def sha256_file(path: Path) -> str:
-    with path.open("rb") as stream:
-        return file_digest(stream, "sha256").hexdigest()
 
 
 def asset_reference(path: Path, output: Path) -> dict[str, str]:
     return {
         "path": path.relative_to(output).as_posix(),
-        "sha256": sha256_file(path),
+        "sha256": _sha256_file(path),
     }
 
 
@@ -48,29 +53,29 @@ def endpoint_files(endpoint: dict) -> list[dict[str, str]]:
 
 def archived_endpoint_files(
     path: Path, digest: str, archive: dict
-) -> tuple[list[dict[str, str]], dict[str, bytes]]:
+) -> tuple[list[dict[str, str]], dict[str, bytes | ScientificAssetFile]]:
     """Retain the parent report and only the original files this reduction uses."""
     references = calculation_files(
         {"path": path.name, "sha256": digest},
         archive["input"],
         *(endpoint_files(state) for state in archive["states"].values()),
     )
-    copies = {}
-    contents: dict[str, bytes] = {}
+    copies: dict[str, bytes | ScientificAssetFile] = {}
     checked: dict[Path, str] = {}
     for item in references:
-        _, content = verified_asset(
-            ScientificAsset(item["path"], item["sha256"]), path.parent, checked
+        original, _ = verified_asset(
+            ScientificAsset(item["path"], item["sha256"]),
+            path.parent,
+            checked,
+            read_content=False,
         )
         relocated = (Path("parent") / digest / item["path"]).as_posix()
-        if content is not None:
-            contents[item["sha256"]] = content
-        copies[relocated] = contents[item["sha256"]]
+        copies[relocated] = ScientificAssetFile(original, item["sha256"])
         item["path"] = relocated
     return references, copies
 
 
-def publish_new_files(directory: Path, files: dict[str, bytes]) -> None:
+def publish_new_files(directory: Path, files: Mapping[str, bytes | ScientificAssetFile]) -> None:
     """Write new members in order and clean up only those created by this attempt."""
     directory.mkdir(parents=True, exist_ok=True)
     created_files: list[Path] = []
@@ -88,8 +93,8 @@ def publish_new_files(directory: Path, files: dict[str, bytes]) -> None:
                 created_dirs.append(parent)
             with path.open("xb") as stream:
                 created_files.append(path)
-                stream.write(content)
-    except OSError:
+                write_asset_content(stream, content)
+    except (OSError, ValueError):
         for path in reversed(created_files):
             path.unlink()
         for parent in reversed(created_dirs):
@@ -99,20 +104,22 @@ def publish_new_files(directory: Path, files: dict[str, bytes]) -> None:
 
 def archive_input(directory: Path, raw: bytes, *, path: str = "job.yaml") -> dict[str, str]:
     """Start a calculation in a new or empty directory and retain its exact input."""
-    if directory.exists() and (not directory.is_dir() or any(directory.iterdir())):
-        raise ValueError(f"calculation output directory must be new or empty: {directory}")
+    require_empty_output(directory)
     publish_new_files(directory, {path: raw})
     return {"path": path, "sha256": sha256(raw).hexdigest()}
 
 
 def publish_calculation(
-    directory: Path, files: dict[str, bytes], source: dict, records: list[dict]
+    directory: Path,
+    files: Mapping[str, bytes | ScientificAssetFile],
+    source: dict,
+    records: list[dict],
 ) -> None:
     """Publish original files before the reference-only records that depend on them."""
     content = dict(files)
     if records:
         snapshot = {
-            "snapshot_version": 1,
+            "snapshot_version": SNAPSHOT_VERSION,
             "kind": "calculated",
             "candidate_scope": "reference_only",
             "source": source,
@@ -124,15 +131,32 @@ def publish_calculation(
     publish_new_files(directory, content)
 
 
+def endpoint_report_checksum(job: dict) -> str | None:
+    """Validate a supplied native parent checksum; omission leaves it unbound."""
+    if "endpoint_report_sha256" not in job:
+        return None
+    (asset,) = calculation_assets(
+        {
+            "calculation_assets": [
+                {"path": job["endpoint_report"], "sha256": job["endpoint_report_sha256"]}
+            ]
+        }
+    )
+    return asset.sha256
+
+
 def read_endpoint_report(
     path: Path,
     *,
     required_states: Collection[str] | None = None,
     stage: EndpointStage = "requested",
+    expected_sha256: str | None = None,
 ) -> tuple[dict, str]:
-    """Verify the stages and endpoints used by the requested quantity."""
-    path = path / "report.json" if path.is_dir() else path
+    """Verify the consumed report bytes and the endpoints used by the quantity."""
     raw = path.read_bytes()
+    digest = sha256(raw).hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError(f"prepared endpoint asset checksum mismatch: {path.name}")
     report = json.loads(raw)
     if not isinstance(report, dict) or report.get("version") != 1:
         raise ValueError("not a supported 0 K endpoint report")
@@ -152,7 +176,7 @@ def read_endpoint_report(
         if stage == "baseline" and has_refinement:
             states[key] = state = _baseline_state(key, state)
         _verify_endpoint(path.parent, key, state, needs_refinement, checked)
-    return report, sha256(raw).hexdigest()
+    return report, digest
 
 
 def _verify_endpoint(
@@ -205,30 +229,39 @@ def _verify_asset(directory: Path, entry: object, checked: dict[Path, str]) -> N
     (asset,) = calculation_assets(
         {"calculation_assets": [{"path": entry.get("path"), "sha256": entry.get("sha256")}]}
     )
-    verified_asset(asset, directory, checked)
+    verified_asset(asset, directory, checked, read_content=False)
 
 
 def collect_results(
-    out: Path, results: list[DataResult], attempts: tuple[DataAttempt, ...]
+    out: Path,
+    results: list[tuple[DataResult, tuple[DataAttempt, ...]]],
+    pending: tuple[DataAttempt, ...] = (),
 ) -> DataResult:
     artifacts = {"input": out / "request.yaml"}
-    records = []
+    records: list[dict] = []
+    attempts = list(pending)
     checked: dict[Path, str] = {}
-    for index, result in enumerate(results, 1):
+    for index, (result, forwarded) in enumerate(results, 1):
         for name, artifact in result.artifacts.items():
             artifacts[f"calculation-{index}.{name}"] = artifact
-            if name in {"job", "endpoint_report"}:
-                artifacts[name] = artifact
         snapshot = result.artifacts.get("snapshot")
+        document = yamlio.load(snapshot.read_bytes()) if snapshot is not None else {}
+        entries = document.get("records", ())
+        if any(row >= len(entries) for attempt in forwarded for row in attempt.records):
+            raise ValueError("calculation output references a missing snapshot record")
+        offset = len(records)
+        attempts.extend(
+            replace(attempt, records=tuple(offset + row for row in attempt.records))
+            for attempt in forwarded
+        )
         if snapshot is None:
             continue
-        document = yamlio.load(snapshot.read_bytes())
-        for original in document["records"]:
+        for original in entries:
             source = original.get("source", document.get("source", {}))
             _, declaration = source_information(original, document.get("source", {}))
             references = []
             for asset in calculation_assets(original):
-                path, _ = verified_asset(asset, snapshot.parent, checked)
+                path, _ = verified_asset(asset, snapshot.parent, checked, read_content=False)
                 references.append(
                     replace(
                         asset,
@@ -251,7 +284,7 @@ def collect_results(
             {
                 path.name: yamlio.dump(
                     {
-                        "snapshot_version": 1,
+                        "snapshot_version": SNAPSHOT_VERSION,
                         "kind": "calculated",
                         "candidate_scope": "reference_only",
                         "records": records,
@@ -265,5 +298,5 @@ def collect_results(
     return DataResult(
         artifacts,
         tuple(attempts),
-        "failed" if any(result.status == "failed" for result in results) else "completed",
+        "failed" if any(result.status == "failed" for result, _ in results) else "completed",
     )

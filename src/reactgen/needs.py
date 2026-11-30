@@ -1,4 +1,4 @@
-"""Compact next-work summaries derived only from saved conclusions.
+"""Compact next-work summaries derived from saved conclusions and run preparation.
 
 Groups share a subject, named proposition, saved outcome and work responsibility;
 they do not declare their targets scientifically equivalent. Detailed saved
@@ -8,10 +8,18 @@ reasons and target identities remain available with ``detail=True``.
 from __future__ import annotations
 
 from collections import Counter
+from copy import deepcopy
+from typing import Literal
 
-from reactgen.data_requests import DataRequest, normalize_quantity, normalize_request
-from reactgen.outcomes import coverage, numerical_outcome
+from reactgen.data_requests import (
+    DataRequest,
+    baseline_quantity_index,
+    normalize_request,
+    source_quantity,
+)
+from reactgen.outcomes import coverage
 from reactgen.presentation import reaction_equation, state_name
+from reactgen.reaction_selection import scoped_reactions
 
 RESPONSIBILITIES = {
     "user_inputs": "Supply the listed accepted physical input fields.",
@@ -35,21 +43,36 @@ RESPONSIBILITIES = {
 }
 
 
+def diagnostic_scope(document: dict, scope: str | None) -> str:
+    return scope if scope is not None else ("requested" if "delivery" in document else "candidates")
+
+
 def build(
     document: dict,
     *,
     detail: bool = False,
     data_missing_only: bool = False,
     reactions: list[dict] | None = None,
+    scope: str | None = None,
+    preparation: list[dict] | None = None,
 ) -> dict:
     """Summarize existing findings without reassessing evidence or opening assets."""
 
+    if scope is None:
+        scope = diagnostic_scope(document, None) if reactions is None else "candidates"
+    quantity_scope = _quantity_scope(scope, reactions)
+    if scope != "candidates":
+        reactions = scoped_reactions(document, scope, reactions)
     selected = document["reactions"] if reactions is None else reactions
     states = document["states"] if reactions is None else _participant_states(document, selected)
     names = {state["id"]: state_name(state) for state in document["states"]}
-    items, labels = _findings(states, selected, names)
-    quantity_targets = None if reactions is None else {row["id"] for row in (*states, *selected)}
-    items.extend(_quantity_findings(document, names, quantity_targets))
+    baseline = baseline_quantity_index(
+        document["quantity_results"], document["input"]["conditions"]
+    )
+    items, labels = _findings(states, selected, names, baseline)
+    keys = _quantity_keys(document, quantity_scope, states, selected)
+    quantities = {key: document["quantity_results"][key] for key in keys}
+    items.extend(_quantity_findings(document, labels, keys))
     if data_missing_only:
         items = _data_missing(items)
     groups, details = _groups(items, detail=detail)
@@ -89,39 +112,125 @@ def build(
     if detail:
         output["details"] = details
         output["work_details"] = list(tasks.values())
-    if reactions is not None:
-        output["selection_scope"] = {"reactions": len(selected), "participant_states": len(states)}
+    output["selection_scope"] = {
+        "scope": scope,
+        "reactions": len(selected),
+        "states": len(states),
+        "participant_states": len(_participant_states(document, selected))
+        if reactions is None
+        else len(states),
+        "quantities": {
+            "all": "all",
+            "selected": "selected_and_dependencies",
+            "requested": "requested_and_dependencies",
+        }[quantity_scope],
+    }
     if delivery := document.get("delivery"):
-        output["delivery"] = {
-            "completion": delivery["completion"],
-            "representation": delivery["representation"],
-            "delivered_reactions": len(delivery["reaction_ids"]),
-            "selection_pending": delivery["selection_pending"],
-        }
+        output["delivery"] = _delivery_summary(delivery, selected, detail)
         if detail:
-            output["delivery"]["pending"] = [
-                row for row in delivery["coverage"] if row["disposition"] == "pending"
+            output["required_quantities"] = [
+                deepcopy(quantities[key])
+                for key in delivery["required_keys"]
+                if key in quantities and quantities[key]["status"] != "available"
             ]
     completion_tasks = tasks if data_missing_only else _tasks(_data_missing(items))
     output["coverage"] = (
-        document["summary"]["coverage"] if reactions is None else coverage(states, selected)
+        document["summary"]["coverage"]
+        if reactions is None
+        else coverage(states, selected, quantities)
     )
     output["data_completion"] = [
         task
         for task in completion_tasks.values()
         if task["responsibility"] in {"source_information", "investigation"}
     ]
+    if preparation is not None:
+        preparation_keys = (
+            set(document["quantity_results"]) if quantity_scope == "requested" else keys
+        )
+        output["run"] = {"preparation": _preparation(preparation, preparation_keys)}
     return output
 
 
-def _quantity_findings(
-    document: dict, names: dict[str, str], targets: set[str] | None
-) -> list[dict]:
+def _delivery_summary(delivery: dict, reactions: list[dict], detail: bool) -> dict:
+    identifiers = {row["id"] for row in reactions}
+    rows = [row for row in delivery["coverage"] if row["target"] in identifiers]
+    summary = {
+        "completion": delivery["completion"],
+        "representation": delivery["representation"],
+        "delivered_reactions": len(delivery["reaction_ids"]),
+        "selection_pending": delivery["selection_pending"],
+        "scope_issues": [issue for issue in delivery["excluded"] if "target" not in issue],
+        "scoped_dispositions": dict(sorted(Counter(row["disposition"] for row in rows).items())),
+    }
+    if detail:
+        summary["pending"] = [row for row in rows if row["disposition"] == "pending"]
+        summary["excluded"] = [
+            row for row in rows if row["disposition"] not in {"pending", "delivered"}
+        ]
+    return summary
+
+
+def _preparation(preparation: list[dict], keys: set[str]) -> list[dict]:
+    """Project saved pending operations onto the selected complete requests."""
+    if not isinstance(preparation, list):
+        raise ValueError("run preparation must be a list")
+    pending = []
+    for row in preparation:
+        if not isinstance(row, dict) or not isinstance(row.get("attempts"), list):
+            raise ValueError("run preparation must contain provider attempts")
+        attempts = []
+        for attempt in row["attempts"]:
+            if not isinstance(attempt, dict) or not isinstance(attempt.get("request"), dict):
+                raise ValueError("run preparation attempt must retain its complete request")
+            request = DataRequest(**attempt["request"])
+            if request.key not in keys:
+                continue
+            attempts.append(deepcopy(attempt))
+        if attempts:
+            pending.append(deepcopy(row) | {"attempts": attempts})
+    return pending
+
+
+def _quantity_scope(
+    scope: str, reactions: list[dict] | None
+) -> Literal["all", "selected", "requested"]:
+    if reactions is not None or scope == "delivered":
+        return "selected"
+    if scope == "requested":
+        return "requested"
+    return "all"
+
+
+def _quantity_keys(
+    document: dict, scope: str, states: list[dict], reactions: list[dict]
+) -> set[str]:
+    """Keep explicit goals, or selected subjects and their saved quantity dependencies."""
+    results = document["quantity_results"]
+    if scope == "all":
+        return set(results)
+    if scope not in {"selected", "requested"}:
+        raise ValueError("needs quantity scope must be all, requested or selected")
+    targets = {row["id"] for row in (*states, *reactions)}
+    selected = {key for key, result in results.items() if result["request"]["target"] in targets}
+    if scope == "requested":
+        if "delivery" not in document:
+            raise ValueError("requested quantities require a saved delivery decision")
+        selected.update(document["delivery"]["required_keys"])
+    pending = list(selected)
+    for key in pending:
+        for declaration in results[key].get("dependency_requests", ()):
+            dependency = DataRequest(**declaration).key
+            if dependency in results and dependency not in selected:
+                selected.add(dependency)
+                pending.append(dependency)
+    return selected
+
+
+def _quantity_findings(document: dict, names: dict[str, str], keys: set[str]) -> list[dict]:
     """Project unresolved requested uses, including subjects outside the candidate graph."""
-    results = document.get("quantity_results", {})
-    required = set(document.get("delivery", {}).get("required_keys", results))
+    results = document["quantity_results"]
     fallback = {
-        "not_supported": "external_models",
         "not_generated": "identity",
         "identity_unresolved": "identity",
         "conflict": "source_selection",
@@ -130,16 +239,11 @@ def _quantity_findings(
         "invalid": "excluded_data",
     }
     items = []
-    by_target = {row["id"]: row for row in document["reactions"]}
     for key, result in sorted(results.items()):
-        if key not in required or result["status"] in {"available", "not_applicable"}:
+        if key not in keys:
             continue
         request = result["request"]
         target, quantity = request["target"], request["quantity"]
-        if targets is not None and "delivery" not in document and target not in targets:
-            continue
-        if _represented_quantity(result, by_target.get(target), document["input"]["conditions"]):
-            continue
         base = {
             "subject": "quantity",
             "id": key,
@@ -150,33 +254,34 @@ def _quantity_findings(
             "reason": result.get("reason", ""),
             "request": request,
         }
-        projected = result | numerical_outcome(result)
-        items.extend(
-            _saved_work_items(base, projected, fallback.get(result["status"], "investigation"))
-        )
+        if result["status"] not in {"available", "not_applicable"}:
+            items.extend(
+                _saved_work_items(base, result, fallback.get(result["status"], "investigation"))
+            )
+        for dataset in result.get("datasets", ()):
+            if dataset["status"] == "valid":
+                continue
+            finding = {
+                "subject": "dataset",
+                "id": f"{key}/{dataset['dataset_id']}",
+                "dataset_id": dataset["dataset_id"],
+                "reaction_id": target,
+                "target": names.get(target, target),
+                "request": request,
+                "judgment": "dataset",
+                "proposition": "native_numerical_quantity_availability",
+                "scope": dataset["scope"],
+                "status": dataset["status"],
+                "reason": dataset["reason"],
+            }
+            items.extend(
+                _saved_work_items(
+                    finding,
+                    dataset,
+                    "excluded_data" if dataset["status"] == "out_of_range" else "investigation",
+                )
+            )
     return items
-
-
-def _represented_quantity(result: dict, row: dict | None, conditions: dict) -> bool:
-    """Avoid reporting the same baseline quantity again through its row projection."""
-    request = result["request"]
-    if any(request.get(name) for name in ("reference", "definition", "related_state")):
-        return False
-    if any(conditions.get(name) != value for name, value in request.get("conditions", {}).items()):
-        return False
-    if row is None:
-        return False
-    saved = (
-        row.get("data_use")
-        if request["quantity"] == "rate_coefficient"
-        else row.get("thermochemical_calculations", {}).get(request["quantity"])
-    )
-    if saved is None:
-        return False
-    status = "available" if saved["status"] in {"coefficient", "computed"} else saved["status"]
-    return status == result["status"] and all(
-        saved.get(name) == result.get(name) for name in ("value", "unit")
-    )
 
 
 def _participant_states(document: dict, reactions: list[dict]) -> list[dict]:
@@ -188,22 +293,19 @@ def _participant_states(document: dict, reactions: list[dict]) -> list[dict]:
     return [state for state in document["states"] if state["id"] in participants]
 
 
-def _findings(states: list[dict], reactions: list[dict], names: dict) -> tuple[list[dict], dict]:
+def _findings(
+    states: list[dict], reactions: list[dict], names: dict, quantities: dict[str, dict[str, dict]]
+) -> tuple[list[dict], dict]:
     labels = dict(names)
     for reaction in reactions:
         label = reaction_equation(reaction, names)
         labels[reaction["id"]] = label
-        for dataset in reaction.get("data_use", {}).get("datasets", ()):
-            labels.setdefault(dataset["dataset_id"], label)
     items = []
     for subject, candidates in (("state", states), ("reaction", reactions)):
         for candidate in sorted(candidates, key=lambda item: item["id"]):
             identifier = candidate["id"]
             target = {"subject": subject, "id": identifier, "target": labels[identifier]}
-            items.extend(_assessment_items(candidate, target))
-            if subject == "reaction":
-                items.extend(_numerical_items(candidate, target))
-                items.extend(_calculation_items(candidate, target))
+            items.extend(_assessment_items(candidate, target, quantities.get(identifier, {})))
     return items, labels
 
 
@@ -211,7 +313,7 @@ def _data_missing(items: list[dict]) -> list[dict]:
     return [item for item in items if "data_missing" in item["blocking_causes"]]
 
 
-def _assessment_items(candidate: dict, target: dict) -> list[dict]:
+def _assessment_items(candidate: dict, target: dict, quantities: dict[str, dict]) -> list[dict]:
     items = []
     for name, judgment in sorted(candidate["assessments"].items()):
         if judgment["verdict"] not in {"unknown", "fail"}:
@@ -232,9 +334,15 @@ def _assessment_items(candidate: dict, target: dict) -> list[dict]:
             target["subject"] == "reaction"
             and name == "kinetics"
             and judgment.get("proposition") == "rate_coefficient_availability"
+            and "rate_coefficient" in quantities
         ):
+            request = quantities["rate_coefficient"]["request"]
             base["derived_from"] = [
-                {"subject": "reaction", "id": target["id"], "judgment": "data_use"}
+                {
+                    "subject": "quantity",
+                    "id": DataRequest(**request).key,
+                    "judgment": "rate_coefficient",
+                }
             ]
         fallback = "failed_proposition" if judgment["verdict"] == "fail" else "investigation"
         items.extend(_saved_work_items(base, judgment, fallback))
@@ -264,57 +372,6 @@ def _saved_work_items(base: dict, result: dict, fallback: str) -> list[dict]:
         }
         for role, selected in sorted(by_role.items())
     ]
-
-
-def _numerical_items(candidate: dict, target: dict) -> list[dict]:
-    if (use := candidate.get("data_use")) is None:
-        return []
-    items = []
-    if use["status"] not in {"coefficient", "not_applicable"}:
-        base = target | {
-            "judgment": "data_use",
-            "proposition": "coefficient_use_under_supplied_conditions",
-            "scope": use["scope"],
-            "status": use["status"],
-            "reason": use["reason"],
-        }
-        items.extend(_saved_work_items(base, use, "investigation"))
-    for dataset in use["datasets"]:
-        if dataset["status"] == "valid":
-            continue
-        base = {
-            "subject": "dataset",
-            "reaction_id": target["id"],
-            "id": dataset["dataset_id"],
-            "target": target["target"],
-            "judgment": "dataset",
-            "proposition": "native_numerical_quantity_availability",
-            "scope": dataset["scope"],
-            "status": dataset["status"],
-            "reason": dataset["reason"],
-        }
-        fallback = "excluded_data" if dataset["status"] == "out_of_range" else "investigation"
-        items.extend(_saved_work_items(base, dataset, fallback))
-    return items
-
-
-def _calculation_items(candidate: dict, target: dict) -> list[dict]:
-    items = []
-    for quantity, result in sorted(candidate.get("thermochemical_calculations", {}).items()):
-        status, requirements = result["status"], result["requirements"]
-        if status in {"computed", "not_applicable"} or (
-            status == "unavailable" and not requirements
-        ):
-            continue
-        base = target | {
-            "judgment": f"calculation:{quantity}",
-            "proposition": f"calculation_availability:{quantity}",
-            "status": status,
-            "reason": result["reason"],
-        }
-        fallback = "excluded_data" if status == "out_of_range" else "investigation"
-        items.extend(_saved_work_items(base, result, fallback))
-    return items
 
 
 def _tasks(items: list[dict]) -> dict[tuple[str, ...], dict]:
@@ -362,22 +419,34 @@ def _work_request_context(requirement: dict, request: dict | None) -> dict | Non
     if (
         request
         and requirement["target"] == request["target"]
-        and normalize_quantity(requirement["quantity"]) == normalize_quantity(request["quantity"])
+        and requirement["quantity"] in {request["quantity"], source_quantity(request["quantity"])}
     ):
         return request
     return None
 
 
 def _include_dependents(tasks: dict, references: dict, items: list[dict]) -> None:
+    dependents: dict[tuple[str, str, str], list[tuple[tuple[str, str, str], dict]]] = {}
     for item in items:
-        if item["status"] == "fail":
+        if item["status"] in {"fail", "not_applicable"}:
             continue
+        identifier = (item["subject"], item["id"], item["judgment"])
         affected = {name: item[name] for name in ("subject", "id", "judgment", "proposition")}
         for reference in item.get("derived_from", []):
             key = (reference["subject"], reference["id"], reference["judgment"])
-            for task_key in references.get(key, []):
+            dependents.setdefault(key, []).append((identifier, affected))
+    pending = list(references)
+    while pending:
+        key = pending.pop()
+        for identifier, affected in dependents.get(key, ()):
+            additions = references[key] - references.get(identifier, set())
+            if not additions:
+                continue
+            references.setdefault(identifier, set()).update(additions)
+            for task_key in sorted(additions):
                 if affected not in tasks[task_key]["affected"]:
                     tasks[task_key]["affected"].append(affected)
+            pending.append(identifier)
 
 
 def _work_groups(tasks: dict, names: dict[str, str]) -> list[dict]:

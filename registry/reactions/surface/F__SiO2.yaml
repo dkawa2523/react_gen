@@ -1,11 +1,10 @@
-schema_version: 1
 pair:
   family: surface
   projectile: F
   target: SiO2
 channels:
 - id: F_SiO2_recombination
-  type: recombination
+  type: surface_recombination
   products:
   - species: F2
     n: 0.5
@@ -23,8 +22,31 @@ channels:
       form: reference_only
       review_scope:
       - sticking_coefficient
+  source_declaration:
+    id: F_SiO2_recombination
+    type: recombination
+    products:
+    - species: F2
+      n: 0.5
+    status: literature_supported
+    data:
+      datasets:
+      - id: ds_F_SiO2_gamma
+        kind: sticking_coefficient
+        unit: dimensionless
+        source:
+          source_type: acquisition_target
+          citation: Wall recombination probability for F on SiO2; acquire from a surface-loss
+            measurement stating material, temperature and coverage.
+        status: needs_import
+        form: reference_only
+        review_scope:
+        - sticking_coefficient
+    source: {}
+  reactants:
+  - species: F
+    n: 1.0
 metadata:
-  status: literature_supported
   notes:
   - Wall loss usually controls the F density; omitting it biases the radical balance
     by orders of magnitude. Gamma is an explicit acquisition gap.

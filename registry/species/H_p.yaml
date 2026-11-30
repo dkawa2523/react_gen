@@ -1,22 +1,17 @@
-schema_version: 1
-phase: gas
-id: H+
-composition:
-  H: 1
 charge: 1
 classes:
 - positive_ion
 - atom
-state:
-  kind: ground
-  label: ''
+composition:
+  H: 1
+id: H+
 metadata:
   notes:
   - Bare proton target used by the source-defined H(1s) ionization channel; no electronic
     excited population or electron thermochemical convention is inferred.
+phase: gas
 records:
-- evidence_tier: imported
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -30,11 +25,12 @@ records:
       source: registry:H+
       source_declaration: registry:H+
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
   provenance:
     source_id: registry:H+
+  record_id: local-state:2982d7b0d60a862640f4
   review_scope:
   - excitation_energy_eV
   source:
@@ -44,9 +40,15 @@ records:
     kind: ground
     label: ''
   species: H+@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
-  record_id: local-state:2982d7b0d60a862640f4
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

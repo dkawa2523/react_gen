@@ -1,6 +1,7 @@
 """Output judgments supply only their saved, queryable data prerequisites."""
 
 import pytest
+from quantity_helpers import required_run_quantities
 from workflow_fakes import operation_result
 
 from acquire.snapshot import write as write_snapshot
@@ -12,6 +13,13 @@ from reactgen_workflow.config import Config
 
 
 def _config(tmp_path, reaction, judgment, *, evidence=(), collision=True):
+    propositions = {
+        "energy": {"collision_energy_necessary_condition": "pass"},
+        "state": {
+            "participant_state_support": "pass",
+            "participant_ground_anion_electron_binding": "pass",
+        },
+    }[judgment]
     document = {
         "case": {
             "gases": ["H"],
@@ -29,7 +37,7 @@ def _config(tmp_path, reaction, judgment, *, evidence=(), collision=True):
         "providers": [
             {"id": "atomic_data", "operation": "acquire", "source": "atoms", "inputs": {}}
         ],
-        "output": {"directory": "out", "selection": {"verdicts": {judgment: "pass"}}},
+        "output": {"directory": "out", "selection": {"verdicts": propositions}},
     }
     if collision:
         document["case"]["conditions"] = {
@@ -57,7 +65,7 @@ def _quantity(out, name, partner, *, reviewed=True):
                 "related_state": partner,
                 "method": "evaluated",
                 "status": "reviewed" if reviewed else "imported",
-                "evidence_tier": "reviewed" if reviewed else "imported",
+                "tier": "reviewed" if reviewed else "imported",
                 "review_scope": [name] if reviewed else [],
                 "candidate_scope": "reference_only",
             }
@@ -83,13 +91,13 @@ def test_energy_selection_supplies_saved_ionization_dependency_without_explicit_
         ("H@ground", "ionization_energy_eV", "H+@ground")
     ]
     assert calls[0].conditions == {}
-    assert reaction.candidate.id in result.report["selection"]["reaction_ids"]
+    assert reaction.candidate.id in export.read(result.directory)["delivery"]["reaction_ids"]
     saved = export.read(result.directory / "result", verify_views=True)
     row = next(row for row in saved["reactions"] if row["id"] == reaction.candidate.id)
     assert row["assessments"]["energy"]["verdict"] == "pass"
-    assert result.report["selection_pending"] == []
+    assert export.read(result.directory)["delivery"]["selection_pending"] == []
     assert (
-        result.report["requirements"] == {}
+        required_run_quantities(result) == {}
     )  # This quantity supports the judgment, not an extra delivery goal.
 
 
@@ -110,14 +118,15 @@ def test_state_selection_follows_binding_claim_without_relabeling_existence_or_r
                 {"provider": "observations"},
                 [
                     {
-                        "species": "H@ground",
+                        "species": species,
                         "phase": "gas",
                         "existence": "confirmed",
                         "existence_source": "independent declaration",
                         "status": "reviewed",
-                        "evidence_tier": "reviewed",
+                        "tier": "reviewed",
                         "review_scope": ["state_existence"],
                     }
+                    for species in ("H@ground", "H-@ground")
                 ],
             )
         )
@@ -135,12 +144,18 @@ def test_state_selection_follows_binding_claim_without_relabeling_existence_or_r
     assert [(request.target, request.quantity, request.related_state) for request in calls] == [
         ("H@ground", "electron_affinity_eV", "H-@ground")
     ]
-    assert (reaction.candidate.id in result.report["selection"]["reaction_ids"]) == selected
-    assert bool(result.report["selection_pending"]) != selected
+    assert (
+        reaction.candidate.id in export.read(result.directory)["delivery"]["reaction_ids"]
+    ) == selected
+    assert bool(export.read(result.directory)["delivery"]["selection_pending"]) != selected
     saved = export.read(result.directory / "result")
     anion = next(row for row in saved["states"] if row["id"] == "H-@ground")
-    assert anion["assessments"]["state"]["proposition"] == "ground_anion_electron_binding"
-    assert (anion["assessments"]["state"]["verdict"] == "pass") == reviewed
+    assert anion["assessments"]["state"]["proposition"] == "state_existence_support"
+    assert (anion["assessments"]["state"]["verdict"] == "pass") == existence
+    assert (
+        anion["assessments"]["electron_binding"]["proposition"] == "ground_anion_electron_binding"
+    )
+    assert (anion["assessments"]["electron_binding"]["verdict"] == "pass") == reviewed
     if not existence:
         neutral = next(row for row in saved["states"] if row["id"] == "H@ground")
         assert neutral["assessments"]["state"]["verdict"] == "unknown"
@@ -154,9 +169,11 @@ def test_unknown_user_condition_does_not_trigger_an_unrelated_data_provider(tmp_
     config = _config(tmp_path, reaction, "energy", evidence=[local], collision=False)
     current = work.evaluate(config, EvidenceCatalog.load_paths(config.evidence))
     assert current.requests == {}
-    assert current.selection_pending
+    assert current.delivery.selection_pending
     assert {
-        row["responsibility"] for item in current.selection_pending for row in item["requirements"]
+        row["responsibility"]
+        for item in current.delivery.selection_pending
+        for row in item["requirements"]
     } == {"user_inputs"}
     monkeypatch.setattr(
         runner,

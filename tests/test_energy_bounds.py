@@ -3,26 +3,21 @@
 from dataclasses import replace
 
 import pytest
+from quantity_helpers import consistency_claim
 
-from reactgen.assessment import _preferred_state, assess_state, assess_thermochemistry
+from reactgen.assessment import _preferred_state, assess_thermochemistry
 from reactgen.case import Conditions
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import (
     Assessment,
     CandidateSet,
-    CandidateState,
     ReactionCandidate,
-    StateCandidate,
     Term,
 )
-from reactgen.process import (
-    assess_consistency,
-    checked_balance,
-    conservation_assessment,
-    equation_assessment,
-)
+from reactgen.process import checked_balance, conservation_assessment, equation_assessment
 from reactgen.records import Property, ReactionRecord, StateRecord, Uncertainty
+from reactgen.state_support import assess_state_support
 from reactgen.units import AVOGADRO, EV_PER_K, JOULE_PER_EV, quantity_value
 
 
@@ -270,7 +265,7 @@ def test_unit_conversion_roundoff_does_not_create_a_hard_exclusion() -> None:
 def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_support(
     existence: str, verdict: str
 ) -> None:
-    state = candidate_state({"Ar": 1}, 0, "electronic", label="level", resolution="resolved")
+    state = candidate_state({"Ar": 1}, 0, "electronic", label="level", scope="level")
     imported = StateRecord(
         "unreviewed-energy",
         state,
@@ -308,8 +303,8 @@ def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_s
         assert len(evidence.records) == len(records)
         assert all(original in evidence.records for original in records)
         assert all(original is not record for original in records for record in evidence.records)
-        judgment = assess_state(state, evidence, candidates)
-        baseline = assess_state(state, before, candidates)
+        judgment = assess_state_support(state, candidates.states, {state.id: evidence})["state"]
+        baseline = assess_state_support(state, candidates.states, {state.id: before})["state"]
         assert (judgment.verdict, judgment.message) == (baseline.verdict, baseline.message)
         assert judgment.verdict == verdict
 
@@ -325,7 +320,7 @@ def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_s
 def test_penning_uses_energy_property_qualification_instead_of_state_qualification(
     tier: str, energy_unit: str, energy: float, verdict: str
 ) -> None:
-    excited = candidate_state({"Ar": 1}, 0, "electronic", label="level", resolution="resolved")
+    excited = candidate_state({"Ar": 1}, 0, "electronic", label="level", scope="level")
     ground = candidate_state({"Ar": 1}, 0)
     target, ion = (candidate_state({"O": 2}, charge) for charge in (0, 1))
     reaction = ReactionCandidate(
@@ -399,7 +394,7 @@ def test_penning_uses_energy_property_qualification_instead_of_state_qualificati
 
 def _affinity_inference(*properties: Property) -> tuple[Assessment, Assessment]:
     neutral, anion = (candidate_state({"O": 2}, charge) for charge in (0, -1))
-    electron = StateCandidate("e", {}, -1, CandidateState("ground", "resolved"))
+    electron = electron_state()
     candidates = CandidateSet(states={state.id: state for state in (neutral, anion, electron)})
     evidence = {
         neutral.id: StateEvidence(
@@ -427,7 +422,9 @@ def _affinity_inference(*properties: Property) -> tuple[Assessment, Assessment]:
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     return (
-        assess_state(anion, StateEvidence("none", ()), candidates, evidence),
+        assess_state_support(
+            anion, candidates.states, {**evidence, anion.id: StateEvidence("none", ())}
+        )["electron_binding"],
         assess_thermochemistry(
             reaction,
             candidates,
@@ -467,7 +464,9 @@ def test_affinity_range_retains_all_declared_errors_and_sources(value: float) ->
     first, second = _affinity_inference(narrow, wide), _affinity_inference(wide, narrow)
     assert first == second
     assert first[0].verdict == first[1].verdict == "unknown"
-    assert set(first[0].basis) == {"narrow", "wide"}
+    assert {"narrow", "wide"} <= set(first[0].basis)
+    assert len({item.record_ref for item in first[0].record_inputs}) == 2
+    assert {item.quantity for item in first[0].record_inputs} == {"electron_affinity_eV"}
 
 
 def _penning_ranges(
@@ -482,13 +481,24 @@ def _penning_ranges(
     additional_excitation: Property | None = None,
     misidentify_donor: bool = False,
 ) -> tuple[Assessment, dict[str, float]]:
-    donor = candidate_state({"Ar": 1}, 0, "electronic", label="level", resolution="resolved")
+    donor = candidate_state({"Ar": 1}, 0, "electronic", label="level", scope="level")
     target = candidate_state({"O": 2}, 0)
     donor_product = candidate_state(
-        {"Ar": 1}, 0, donor_product_kind, resolution="resolved", structure=donor_product_structure
+        {"Ar": 1},
+        0,
+        donor_product_kind,
+        label="upper" if donor_product_kind != "ground" else "",
+        scope="level",
+        structure=donor_product_structure,
     )
-    ion = candidate_state({"O": 2}, ion_product_charge, ion_product_kind, resolution="resolved")
-    electron = StateCandidate("e", {}, -1, CandidateState("ground", "resolved"))
+    ion = candidate_state(
+        {"O": 2},
+        ion_product_charge,
+        ion_product_kind,
+        label="upper" if ion_product_kind != "ground" else "",
+        scope="term",
+    )
+    electron = electron_state()
     candidates = CandidateSet(
         states={state.id: state for state in (donor, target, donor_product, ion, electron)}
     )
@@ -541,7 +551,7 @@ def _penning_ranges(
         expected = "pass" if ground_donor_product else "unknown"
         if misidentify_donor:
             expected = "fail"
-        assert assess_consistency(reaction, candidates).verdict == expected
+        assert consistency_claim(reaction, candidates).verdict == expected
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     return assess_thermochemistry(
@@ -751,14 +761,16 @@ def test_affinity_parent_selection_respects_the_actual_phase_and_structure(phase
             ),
         )
     }
-    verdict = assess_state(anion, StateEvidence("none", ()), candidates, evidence)
+    verdict = assess_state_support(
+        anion, candidates.states, {**evidence, anion.id: StateEvidence("none", ())}
+    )["electron_binding"]
     assert verdict.verdict == "unknown"
 
 
 def test_parent_affinity_does_not_exclude_attachment_into_an_excited_anion() -> None:
     parent = candidate_state({"O": 2}, 0)
-    anion = candidate_state({"O": 2}, -1, "electronic", label="resonance", resolution="resolved")
-    electron = StateCandidate("e", {}, -1, CandidateState("ground", "resolved"))
+    anion = candidate_state({"O": 2}, -1, "electronic", label="resonance", scope="term")
+    electron = electron_state()
     candidates = CandidateSet(states={state.id: state for state in (parent, anion, electron)})
     evidence = {
         parent.id: StateEvidence(
@@ -790,7 +802,7 @@ def test_parent_affinity_does_not_exclude_attachment_into_an_excited_anion() -> 
         "test",
         0,
     )
-    assert assess_consistency(reaction, candidates).verdict == "pass"
+    assert consistency_claim(reaction, candidates).verdict == "pass"
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
     verdict, _ = assess_thermochemistry(
@@ -821,7 +833,9 @@ def test_energy_source_centers_are_invariant_under_unit_conversion_roundoff(valu
     first, second = _affinity_inference(ev, joule), _affinity_inference(joule, ev)
     assert first == second
     assert first[0].verdict == "pass"
-    assert set(first[0].basis) == {"eV source", "joule source"}
+    assert {"eV source", "joule source"} <= set(first[0].basis)
+    assert len({item.record_ref for item in first[0].record_inputs}) == 2
+    assert {item.quantity for item in first[0].record_inputs} == {"electron_affinity_eV"}
     ionization, values = _ionization(value + 1, ev, joule)
     assert ionization.verdict == "pass"
     assert values["ionization_energy_eV"] == pytest.approx(value, rel=1e-12, abs=0)

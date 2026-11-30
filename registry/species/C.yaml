@@ -1,22 +1,18 @@
-schema_version: 1
-phase: gas
-id: C
-composition:
-  C: 1
 charge: 0
 classes:
 - neutral
 - radical
 - atom
-state:
-  kind: ground
-  label: 3P
+composition:
+  C: 1
+id: C
 metadata:
   notes:
   - Ground-state carbon atom in the CF4/O2 volume mechanism.
+  source_state_label: 3P
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -33,9 +29,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -48,9 +44,9 @@ records:
         unit: eV
         value: 1.262119
       status: imported
+      tier: imported
       unit: eV
       value: 1.262119
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -66,9 +62,9 @@ records:
         unit: eV
         value: 7.429865
       status: imported
+      tier: imported
       unit: eV
       value: 7.429865
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -84,9 +80,9 @@ records:
         unit: J/mol/K
         value: 158.1
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 158.1
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -96,9 +92,9 @@ records:
       source: registry:C
       source_declaration: registry:C
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -111,9 +107,9 @@ records:
         unit: eV
         value: 11.260288
       status: imported
+      tier: imported
       unit: eV
       value: 11.260288
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -129,11 +125,12 @@ records:
         unit: A3
         value: 1.6745
       status: imported
+      tier: imported
       unit: A3
       value: 1.6745
-      evidence_tier: imported
   provenance:
     source_id: registry:C
+  record_id: local-state:bbb99e0a44866778d40a
   review_scope:
   - excitation_energy_eV
   source:
@@ -143,10 +140,6 @@ records:
     kind: ground
     label: 3P
   species: C@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -233,10 +226,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:bbb99e0a44866778d40a
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -275,9 +272,9 @@ records:
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=21
         target: C (g), ground atomic carbon
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 711.37
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -331,13 +328,14 @@ records:
     status: imported
     tier: imported
   species: C@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -412,9 +410,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 7.427822446032656
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       C, L11/88
@@ -483,8 +481,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: C@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

@@ -1,0 +1,11 @@
+name: ion_pair
+gases: [Ar, F2]
+supplies: [e, Ar+]
+screening:
+  families: [electron, ion]
+  processes: [ion_pair_formation]
+conditions:
+  collision_pairs:
+    - {projectile_state: e, target_state: F2, collision_energy_eV: 30, collision_energy_frame: com}
+    - {projectile_state: Ar+, target_state: F2, collision_energy_eV: 30, collision_energy_frame: com}
+limits: {max_atoms: 3, max_depth: 1, expand_unresolved_states: false}

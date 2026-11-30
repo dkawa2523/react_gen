@@ -1,14 +1,13 @@
-phase: gas
-id: F
-composition:
-  F: 1
 charge: 0
 classes:
 - neutral
 - radical
+composition:
+  F: 1
+id: F
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -25,20 +24,17 @@ records:
         unit: amu
         value: 18.998
       status: imported
+      tier: imported
       unit: amu
       value: 18.998
-      evidence_tier: imported
   provenance:
     source_id: registry:F
+  record_id: local-state:c9e82e5e68331094fcc7
   review_scope: []
   source:
     source_id: registry:F
   source_declaration: {}
   species: F@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: curated
   thermo:
     high:
@@ -88,6 +84,15 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: imported
-  record_id: local-state:c9e82e5e68331094fcc7
-state: {}
+    tier: imported
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

@@ -1,23 +1,19 @@
-schema_version: 1
-phase: gas
-id: C2F3
-composition:
-  C: 2
-  F: 3
 charge: 0
 classes:
 - neutral
 - radical
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  C: 2
+  F: 3
+id: C2F3
 metadata:
   notes:
   - Trifluorovinyl radical in the CF4/O2 volume mechanism.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -31,11 +27,12 @@ records:
       source: registry:C2F3
       source_declaration: registry:C2F3
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
   provenance:
     source_id: registry:C2F3
+  record_id: local-state:db2218ec5b5a002e7d93
   review_scope:
   - excitation_energy_eV
   source:
@@ -45,9 +42,15 @@ records:
     kind: ground
     label: X
   species: C2F3@ground
+  status: literature_supported
+  tier: curated
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: literature_supported
-  record_id: local-state:db2218ec5b5a002e7d93
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

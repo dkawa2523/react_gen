@@ -1,18 +1,14 @@
-schema_version: 1
-id: SiH2-
-composition:
-  Si: 1
-  H: 2
 charge: -1
-phase: gas
 classes:
 - negative_ion
 - molecule
-state:
-  kind: ground
+composition:
+  H: 2
+  Si: 1
+id: SiH2-
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase mass-selected SiH2- measured by laser photoelectron
     spectroscopy.
   members: []
@@ -25,6 +21,7 @@ records:
     provider: AIP
     source_id: registry:SiH2-
     url: https://doi.org/10.1063/1.430508
+  record_id: local-state:6d8287e904987bf91bda
   review_scope:
   - state_existence
   source:
@@ -48,9 +45,15 @@ records:
       url: https://doi.org/10.1063/1.430508
     status: reviewed
   species: SiH2-@ground
+  status: reviewed
+  tier: reviewed
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: reviewed
-  record_id: local-state:6d8287e904987bf91bda
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

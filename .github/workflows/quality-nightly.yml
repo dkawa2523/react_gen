@@ -26,6 +26,9 @@ jobs:
       - name: Run nightly quality gate
         run: python tools/quality.py quality-nightly
 
+      - name: Check source and wheel distributions
+        run: python tools/quality.py quality-distribution
+
       - name: Upload nightly analysis results
         if: always()
         uses: actions/upload-artifact@v4

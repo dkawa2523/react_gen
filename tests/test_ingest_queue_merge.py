@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
 
 from reactgen import adopt, export, ingest
-from reactgen.case import Case, Limits
+from reactgen.case import Case, Limits, Screening
 from reactgen.chemistry import declared_state_target
+from reactgen.cli import main
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
-from reactgen.records import qualified_channel_energy, qualified_reaction_observable
+from reactgen.records import channel_energy_offer, reaction_observable_offer
 from reactgen.structure import physical_state_id
 
 REGISTRY = Path(__file__).parent / "fixtures" / "mini"
@@ -28,7 +32,7 @@ def write(path: Path, payload: dict) -> Path:
 def bundle(path: Path, *gases: str) -> Path:
     # Queue matching needs the supplied atomic targets, not cluster growth or closure.
     case = Case("queue", gases, limits=Limits(max_atoms=1, max_depth=1))
-    export.write(path, analyze(case, EvidenceCatalog.load(REGISTRY)))
+    export.write(path, analyze(case, EvidenceCatalog.load_paths((REGISTRY,))))
     return path
 
 
@@ -36,7 +40,7 @@ def source(path: Path, species: str, *, provider: str = "lab") -> Path:
     return write(
         path,
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "state_property",
             "source": {"provider": provider},
             "records": [
@@ -60,15 +64,17 @@ def read(path: Path) -> dict:
 def test_reference_scope_survives_ingest_and_explicit_registry_adoption(tmp_path):
     registry = tmp_path / "registry"
     shutil.copytree(REGISTRY, registry)
-    original = EvidenceCatalog.load(registry)
-    case = Case("reference scope", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
+    original = EvidenceCatalog.load_paths((registry,))
+    case = Case(
+        "reference scope", ("Ar",), supplies=("e",), limits=Limits(max_atoms=1, max_depth=1)
+    )
     result = tmp_path / "result"
     analysis = analyze(case, original)
     export.write(result, analysis)
     unmarked = source(tmp_path / "unmarked.yaml", "Ar")
     record = read(unmarked)["records"][0]
     document = {
-        "snapshot_version": 1,
+        "snapshot_version": 3,
         "kind": "state_property",
         "source": {"provider": "lab"},
         "records": [
@@ -89,8 +95,8 @@ def test_reference_scope_survives_ingest_and_explicit_registry_adoption(tmp_path
         ],
     }
     marked = write(tmp_path / "marked.yaml", document | {"candidate_scope": "reference_only"})
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(marked, result, overlay).accepted == 2
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(marked, result, overlay.parent).accepted == 2
     for catalog in (EvidenceCatalog.load_paths((marked,)), EvidenceCatalog.load_paths((overlay,))):
         assert all(record.candidate_scope == "reference_only" for record in catalog.state_records)
         assert catalog.reaction_records[0].candidate_scope == "reference_only"
@@ -100,7 +106,7 @@ def test_reference_scope_survives_ingest_and_explicit_registry_adoption(tmp_path
         )
 
     assert adopt.adopt(overlay, registry).values == 2
-    reloaded = EvidenceCatalog.load(registry)
+    reloaded = EvidenceCatalog.load_paths((registry,))
     assert any(record.candidate_scope == "reference_only" for record in reloaded.state_records)
     assert any(record.candidate_scope == "reference_only" for record in reloaded.reaction_records)
     observed = analyze(case, reloaded)
@@ -109,9 +115,9 @@ def test_reference_scope_survives_ingest_and_explicit_registry_adoption(tmp_path
     saved = export.document(observed)
     argon = next(state for state in saved["states"] if state["id"] == "Ar@ground")
     assert {record.get("candidate_scope") for record in argon["evidence"]["records"]} == {
-        None,
         "reference_only",
     }
+    assert "Ar@ground" in {state["id"] for state in saved["metadata"]["model_state_definitions"]}
 
 
 def test_structure_records_follow_exact_variants_without_assigning_existence(tmp_path):
@@ -135,7 +141,7 @@ def test_structure_records_follow_exact_variants_without_assigning_existence(tmp
             "screening": {"processes": ["dissociation"]},
         }
     )
-    original = analyze(case, EvidenceCatalog.load(registry))
+    original = analyze(case, EvidenceCatalog.load_paths((registry,)))
     result = tmp_path / "result"
     export.write(result, original)
     declarations = [
@@ -159,16 +165,16 @@ def test_structure_records_follow_exact_variants_without_assigning_existence(tmp
     snapshot = write(
         tmp_path / "structures.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "state_property",
             "records": [*declarations, wrong_charge],
         },
     )
-    overlay = tmp_path / "overlay.yaml"
-    report = ingest.ingest(snapshot, result, overlay)
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    report = ingest.ingest(snapshot, result, overlay.parent)
     assert report.accepted == len(declarations)
     assert report.review[0]["reason"] == "SMILES composition or charge contradicts its input state"
-    staged = EvidenceCatalog.load(registry, overlay)
+    staged = EvidenceCatalog.load_paths((registry, overlay))
     assert analyze(case, staged).candidates.reactions == original.candidates.reactions
 
     observed = []
@@ -184,10 +190,10 @@ def test_structure_records_follow_exact_variants_without_assigning_existence(tmp
     for item in (record for records in pending["state_records"].values() for record in records):
         if item["provenance"]["record_id"] == "ethanol carbon isotope":
             continue
-        item.update(candidate_scope="nominate", evidence_tier="reviewed", status="reviewed")
+        item.update(candidate_scope="nominate", tier="reviewed", status="reviewed")
     write(overlay, pending)
     assert adopt.adopt(overlay, registry).values == len(declarations)
-    reread = EvidenceCatalog.load(registry)
+    reread = EvidenceCatalog.load_paths((registry,))
     nominated = {
         physical_state_id(state.id) for state in reread.declared_states(nomination_only=True)
     }
@@ -202,7 +208,10 @@ def test_structure_records_follow_exact_variants_without_assigning_existence(tmp
         for state in observed[:2]
     )
     assert any(
-        state.state.kind == "composition" and state.composition == {"C": 2, "H": 6, "O": 1}
+        state.identity_scope == "composition"
+        and state.state.kind == "unspecified"
+        and state.state.scope == "hypothesis"
+        and state.composition == {"C": 2, "H": 6, "O": 1}
         for state in analysis.candidates.states.values()
     )
 
@@ -216,7 +225,7 @@ def test_directional_reaction_properties_survive_ingest_and_adoption(tmp_path):
         supplies=("Ar+",),
         limits=Limits(max_atoms=2, max_depth=1),
     )
-    original = EvidenceCatalog.load(registry)
+    original = EvidenceCatalog.load_paths((registry,))
     baseline = analyze(case, original)
     result = tmp_path / "result"
     export.write(result, baseline)
@@ -268,19 +277,19 @@ def test_directional_reaction_properties_survive_ingest_and_adoption(tmp_path):
     source = write(
         tmp_path / "calculation.yaml",
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "reaction_energy",
             "candidate_scope": "reference_only",
             "source": {"provider": "test_calculation"},
             "records": records,
         },
     )
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(source, result, overlay).accepted == len(records)
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(source, result, overlay.parent).accepted == len(records)
     assert adopt.adopt(overlay, registry).values == len(records)
 
     raw_catalog = EvidenceCatalog.load_paths((source,))
-    adopted_catalog = EvidenceCatalog.load(registry)
+    adopted_catalog = EvidenceCatalog.load_paths((registry,))
     raw = raw_catalog.reaction(target)
     adopted = adopted_catalog.reaction(target)
     assert not raw.observable_records
@@ -294,20 +303,22 @@ def test_directional_reaction_properties_survive_ingest_and_adoption(tmp_path):
         assert {record.provenance.provider for record in found} == {"test_calculation"}
         assert {record.source_declaration["reaction"] for record in found} == {equation}
         assert sorted(
-            record.energy_value(temperature)
+            record.energy_properties[temperature].value
             for record in found
             if temperature in record.energy_properties
         ) == [-0.3, -0.2]
         assert sorted(
-            record.energy_value(barrier) for record in found if barrier in record.energy_properties
+            record.energy_properties[barrier].value
+            for record in found
+            if barrier in record.energy_properties
         ) == [-0.1, 0.5]
         assert [
             property_value.value
             for record in found
-            if (property_value := qualified_reaction_observable(record, temperature)) is not None
+            if (property_value := reaction_observable_offer(record, temperature)) is not None
         ] == [-0.2]
         assert all(not record.reviewed_for("channel_assertion") for record in found)
-        assert all(qualified_channel_energy(record, "delta_e_eV") is None for record in found)
+        assert all(channel_energy_offer(record, "delta_e_eV") is None for record in found)
     reversed_target = replace(target, reactants=target.products, products=target.reactants)
     for catalog in (raw_catalog, adopted_catalog):
         reversed_evidence = catalog.reaction(reversed_target)
@@ -327,13 +338,13 @@ def test_directional_reaction_properties_survive_ingest_and_adoption(tmp_path):
 
 def test_different_source_ingest_does_not_erase_previous_unresolved_input(tmp_path):
     result = bundle(tmp_path / "result", "Ar")
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     first = source(tmp_path / "one.yaml", "Xe", provider="one")
     second = source(tmp_path / "two.yaml", "Ne", provider="two")
     for item in (first, second, first):
-        report = ingest.ingest(item, result, overlay)
+        report = ingest.ingest(item, result, overlay.parent)
         assert report.accepted == 0
-    queue = read(tmp_path / "review_queue.yaml")["review"]
+    queue = read(tmp_path / "matching" / "review_queue.yaml")["review"]
     assert len(queue) == 2
     assert {entry["source"]["provider"] for entry in queue} == {"one", "two"}
     assert {entry["original_record"]["species"] for entry in queue} == {"Xe", "Ne"}
@@ -342,19 +353,121 @@ def test_different_source_ingest_does_not_erase_previous_unresolved_input(tmp_pa
     assert len(report.review) == 1
 
 
-def test_same_input_later_matched_removes_only_its_unresolved_entry(tmp_path):
+def test_same_input_later_matched_removes_only_its_unresolved_entry(tmp_path, capsys):
     result = bundle(tmp_path / "result", "Ar")
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     first = source(tmp_path / "one.yaml", "Xe", provider="one")
     second = source(tmp_path / "two.yaml", "Ne", provider="two")
-    ingest.ingest(first, result, overlay)
-    ingest.ingest(second, result, overlay)
+    ingest.ingest(first, result, overlay.parent)
+    ingest.ingest(second, result, overlay.parent)
+    queue_path = overlay.parent / "review_queue.yaml"
+    original_queue = queue_path.read_bytes()
+    baseline = sha256((result / "result.yaml").read_bytes()).hexdigest()
+    assert {item["result_sha256"] for item in read(queue_path)["review"]} == {baseline}
     result = bundle(tmp_path / "new-result", "Ar", "Xe")
-    assert ingest.ingest(first, result, overlay).accepted == 1
-    queue = read(tmp_path / "review_queue.yaml")["review"]
+    alternative = tmp_path / "another-case"
+    assert main(["ingest", str(first), "--result", str(result), "--out", str(alternative)]) == 0
+    assert str(alternative / "overlay.yaml") in capsys.readouterr().out
+    assert not read(alternative / "review_queue.yaml")["review"]
+    assert queue_path.read_bytes() == original_queue
+
+    moved = first.rename(tmp_path / "renamed.yaml")
+    assert ingest.ingest(moved, result, overlay.parent).accepted == 1
+    assert ingest.ingest(moved, result, overlay.parent).accepted == 1
+    document = read(queue_path)
+    queue = document["review"]
     assert len(queue) == 1
     assert queue[0]["source"]["provider"] == "two"
-    assert "Xe@ground" in read(overlay)["state_records"]
+    assert queue[0]["result_sha256"] == baseline
+    expected = {
+        "record": 0,
+        "snapshot": str(moved.resolve()),
+        "snapshot_sha256": sha256(moved.read_bytes()).hexdigest(),
+        "result_sha256": sha256((result / "result.yaml").read_bytes()).hexdigest(),
+        "target": "Xe@ground",
+    }
+    assert list(document["matches"].values()) == [expected]
+    assert len(read(overlay)["state_records"]["Xe@ground"]) == 1
+
+
+def test_concurrent_case_writer_retries_without_losing_pending_records(tmp_path, monkeypatch):
+    result = bundle(tmp_path / "result", "Ar")
+    first = source(tmp_path / "one.yaml", "Xe")
+    second = source(tmp_path / "two.yaml", "Ne")
+    case = tmp_path / "matching"
+    prepared, release = Event(), Event()
+    write_outputs = ingest._write_outputs
+
+    def pause_commit(payloads, assets):
+        prepared.set()
+        assert release.wait(20)
+        write_outputs(payloads, assets)
+
+    monkeypatch.setattr(ingest, "_write_outputs", pause_commit)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(ingest.ingest, first, result, case)
+        try:
+            assert prepared.wait(20)
+            with pytest.raises(BlockingIOError, match="active writer"):
+                ingest.ingest(second, result, case)
+        finally:
+            release.set()
+        assert worker.result(timeout=20).pending_total == 1
+    assert ingest.ingest(second, result, case).pending_total == 2
+    assert {item["wrote"] for item in read(case / "review_queue.yaml")["review"]} == {"Xe", "Ne"}
+
+
+def test_changed_process_for_the_same_equation_requires_review_before_reassignment(tmp_path):
+    equation = "Ar+ + Ar -> Ar + Ar+"
+    offered = write(
+        tmp_path / "enthalpy.yaml",
+        {
+            "snapshot_version": 3,
+            "kind": "reaction_energy",
+            "records": [
+                {
+                    "reaction": equation,
+                    "channel_scope": "energy_relation",
+                    "energy_properties": {
+                        "delta_h_standard_eV": {
+                            "value": 0,
+                            "unit": "eV",
+                            "definition": "standard_reaction_enthalpy",
+                            "reaction_conditions": {
+                                "temperature_K": 300,
+                                "standard_pressure_Pa": 100000,
+                            },
+                        }
+                    },
+                }
+            ],
+        },
+    )
+    catalog = EvidenceCatalog.load_paths((REGISTRY,))
+    for process in ("elastic", "resonant_charge_exchange"):
+        case = Case(
+            "argon",
+            ("Ar",),
+            supplies=("Ar+",),
+            limits=Limits(max_atoms=1, max_depth=1),
+            screening=Screening(processes=(process,), layers=()),
+        )
+        export.write(tmp_path / process, analyze(case, catalog))
+
+    destination = tmp_path / "matching"
+    assert ingest.ingest(offered, tmp_path / "elastic", destination).accepted == 1
+    prior = (destination / "overlay.yaml").read_bytes()
+    queue = destination / "review_queue.yaml"
+    prior_matches = read(queue)["matches"]
+    report = ingest.ingest(offered, tmp_path / "resonant_charge_exchange", destination)
+    assert report.accepted == 0
+    assert report.pending_total == 1
+    previous, proposed = report.review[0]["candidates"]
+    assert previous == next(iter(prior_matches.values()))["target"]
+    assert previous != proposed
+    assert read(queue)["matches"] == prior_matches
+    assert (destination / "overlay.yaml").read_bytes() == prior
+    assert ingest.ingest(offered, tmp_path / "elastic", destination).pending_total == 0
 
 
 def test_state_ingest_uses_the_complete_source_declaration_for_identity(tmp_path):
@@ -372,8 +485,8 @@ def test_state_ingest_uses_the_complete_source_declaration_for_identity(tmp_path
     direct = EvidenceCatalog.load_paths((offered,)).state_records[0]
     result = tmp_path / "result"
     export.write(result, analyze(case, EvidenceCatalog()))
-    overlay = tmp_path / "overlay.yaml"
-    report = ingest.ingest(offered, result, overlay)
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    report = ingest.ingest(offered, result, overlay.parent)
     assert report.accepted == 1
     placed = EvidenceCatalog.load_paths((overlay,)).state_records[0]
     assert placed.candidate.key == direct.candidate.key
@@ -382,37 +495,38 @@ def test_state_ingest_uses_the_complete_source_declaration_for_identity(tmp_path
 
 def test_reordered_rows_do_not_duplicate_unresolved_work(tmp_path):
     result = bundle(tmp_path / "result", "Ar")
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     one = source(tmp_path / "source.yaml", "Xe")
     document = read(one)
+    document["records"][0]["source"] = document["source"]
     document["records"].append(document["records"][0] | {"species": "Ne"})
     write(one, document)
-    ingest.ingest(one, result, overlay)
+    ingest.ingest(one, result, overlay.parent)
+    for row in document["records"]:
+        row["source"] = dict(row["source"])
     write(
         one,
         document | {"records": list(reversed(document["records"]))},
     )
-    ingest.ingest(one, result, overlay)
-    assert len(read(tmp_path / "review_queue.yaml")["review"]) == 2
+    ingest.ingest(one, result, overlay.parent)
+    assert len(read(tmp_path / "matching" / "review_queue.yaml")["review"]) == 2
 
 
 @pytest.mark.parametrize("field", ["original_record", "kind", "source", "snapshot"])
 def test_corrupt_queue_does_not_get_overwritten_or_change_overlay(tmp_path, field):
     result = bundle(tmp_path / "result", "Ar")
-    overlay = tmp_path / "overlay.yaml"
-    one = source(tmp_path / "source.yaml", "Ar")
-    entry = {
-        "original_record": read(one)["records"][0],
-        "kind": "state_property",
-        "source": {"provider": "lab"},
-        "snapshot": str(one.resolve()),
-    }
-    entry[field] = None
-    queue = write(tmp_path / "review_queue.yaml", {"queue_version": 1, "review": [entry]})
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    one = source(tmp_path / "source.yaml", "Xe")
+    ingest.ingest(one, result, overlay.parent)
+    queue = overlay.parent / "review_queue.yaml"
+    queue_document = read(queue)
+    queue_document["review"][0][field] = None
+    write(queue, queue_document)
     original = queue.read_bytes()
+    original_overlay = overlay.read_bytes()
     with pytest.raises(ValueError, match=field):
-        ingest.ingest(one, result, overlay)
-    assert not overlay.exists()
+        ingest.ingest(one, result, overlay.parent)
+    assert overlay.read_bytes() == original_overlay
     assert queue.read_bytes() == original
 
 
@@ -436,6 +550,27 @@ def test_overlay_and_queue_restore_when_second_replace_fails(tmp_path, monkeypat
     assert {path: path.read_bytes() for path in originals} == originals
     assert not list(tmp_path.glob(".*.tmp"))
     assert not list(tmp_path.glob(".*.backup"))
+
+
+def test_failed_first_save_removes_new_asset_directories_and_allows_retry(tmp_path, monkeypatch):
+    case = tmp_path / "matching"
+    queue = case / "review_queue.yaml"
+    contents = {case / "overlay.yaml": {}, queue: {"queue_version": 2, "matches": {}, "review": []}}
+    assets = {case / "assets" / "original" / "report": b"original"}
+    replace = Path.replace
+
+    def fail_publication(path, target):
+        if target == queue:
+            raise OSError("queue publication failed")
+        return replace(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_publication)
+        with pytest.raises(OSError, match="queue publication"):
+            ingest._write_outputs(contents, assets)
+    assert not case.exists()
+    supplied = source(tmp_path / "source.yaml", "Ar")
+    assert ingest.ingest(supplied, bundle(tmp_path / "result", "Ar"), case).accepted == 1
 
 
 def test_failed_restore_preserves_named_recovery_backup(tmp_path, monkeypatch):

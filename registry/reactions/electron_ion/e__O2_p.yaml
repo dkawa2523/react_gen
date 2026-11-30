@@ -1,54 +1,158 @@
-schema_version: 1
-pair:
-  family: electron_ion
-  projectile: e
-  target: O2+
 channels:
-- id: e_O2p_dissociative_recombination
-  type: dissociative_recombination
-  products:
-  - species: O
-    n: 2
-  status: needs_review
-  data:
+- data:
     datasets:
-    - id: ds_e_O2p_dissociative_recombination_rate_1977
-      kind: rate_coefficient
+    - channel_scope: total_process
+      form: constant
+      id: ds_e_O2p_dissociative_recombination_rate_1977
       independent_variable: null
-      dependent_variable: rate_coefficient
+      kind: rate_coefficient
       observable: reaction_rate
-      channel_scope: total_process
-      unit: m3/s
-      reaction_order: 2
       parameters:
         value: 8.2e-15
-        source_value: 8.2e-09
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature
-        source_id: doi:10.1016/0020-7381(77)80050-8
-        citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
-          and Ion Physics 25, 211-227 (1977).
-        url: https://doi.org/10.1016/0020-7381(77)80050-8
-        primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
-        measurement: Rarefied plasma-jet recombination coefficient 8.2e-9 cm3/s for
-          O2+ + e -> O + O; electronic product states are not resolved in the abstract.
         applicability_review: Numerical electron and ion temperatures, electron-energy
           distribution, parent-ion internal-state population and product-state branching
           are not verified in the accessible primary abstract.
+        citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+          and Ion Physics 25, 211-227 (1977).
+        measurement: Rarefied plasma-jet recombination coefficient 8.2e-9 cm3/s for
+          O2+ + e -> O + O; electronic product states are not resolved in the abstract.
+        primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+        source_id: doi:10.1016/0020-7381(77)80050-8
+        source_type: literature
+        url: https://doi.org/10.1016/0020-7381(77)80050-8
+      source_declaration:
+        channel_scope: total_process
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_e_O2p_dissociative_recombination_rate_1977
+        independent_variable: null
+        kind: rate_coefficient
+        notes:
+        - Measured rarefied-plasma-jet value; no unsupported electron-temperature
+          dependence is assumed.
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 8.2e-09
+          value: 8.2e-15
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Numerical electron and ion temperatures, electron-energy
+            distribution, parent-ion internal-state population and product-state branching
+            are not verified in the accessible primary abstract.
+          citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+            and Ion Physics 25, 211-227 (1977).
+          measurement: Rarefied plasma-jet recombination coefficient 8.2e-9 cm3/s
+            for O2+ + e -> O + O; electronic product states are not resolved in the
+            abstract.
+          primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+          source_id: doi:10.1016/0020-7381(77)80050-8
+          source_type: literature
+          url: https://doi.org/10.1016/0020-7381(77)80050-8
+        status: literature_supported
+        unit: m3/s
       status: literature_supported
-      notes:
-      - Measured rarefied-plasma-jet value; no unsupported electron-temperature dependence
-        is assumed.
-      form: constant
-      review_scope:
-      - rate_coefficient
+      unit: m3/s
+  id: e_O2p_dissociative_recombination
   notes:
   - This loss channel consumes O2+ produced by ionization or charge transfer.
   - Product-state branching and temperature dependence remain unresolved.
   - The candidate equation is retained; the accessible primary abstract does not establish
     the full exact-state product channel.
+  products:
+  - n: 2
+    species: O
+  status: needs_review
+  type: dissociative_recombination
+  source_declaration:
+    data:
+      datasets:
+      - channel_scope: total_process
+        form: constant
+        id: ds_e_O2p_dissociative_recombination_rate_1977
+        independent_variable: null
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 8.2e-15
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Numerical electron and ion temperatures, electron-energy
+            distribution, parent-ion internal-state population and product-state branching
+            are not verified in the accessible primary abstract.
+          citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+            and Ion Physics 25, 211-227 (1977).
+          measurement: Rarefied plasma-jet recombination coefficient 8.2e-9 cm3/s
+            for O2+ + e -> O + O; electronic product states are not resolved in the
+            abstract.
+          primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+          source_id: doi:10.1016/0020-7381(77)80050-8
+          source_type: literature
+          url: https://doi.org/10.1016/0020-7381(77)80050-8
+        source_declaration:
+          channel_scope: total_process
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_e_O2p_dissociative_recombination_rate_1977
+          independent_variable: null
+          kind: rate_coefficient
+          notes:
+          - Measured rarefied-plasma-jet value; no unsupported electron-temperature
+            dependence is assumed.
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 8.2e-09
+            value: 8.2e-15
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: Numerical electron and ion temperatures, electron-energy
+              distribution, parent-ion internal-state population and product-state
+              branching are not verified in the accessible primary abstract.
+            citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+              and Ion Physics 25, 211-227 (1977).
+            measurement: Rarefied plasma-jet recombination coefficient 8.2e-9 cm3/s
+              for O2+ + e -> O + O; electronic product states are not resolved in
+              the abstract.
+            primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+            source_id: doi:10.1016/0020-7381(77)80050-8
+            source_type: literature
+            url: https://doi.org/10.1016/0020-7381(77)80050-8
+          status: literature_supported
+          unit: m3/s
+        status: literature_supported
+        unit: m3/s
+    id: e_O2p_dissociative_recombination
+    notes:
+    - This loss channel consumes O2+ produced by ionization or charge transfer.
+    - Product-state branching and temperature dependence remain unresolved.
+    - The candidate equation is retained; the accessible primary abstract does not
+      establish the full exact-state product channel.
+    products:
+    - n: 2
+      species: O
+    status: needs_review
+    type: dissociative_recombination
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2+
+    n: 1.0
 metadata:
-  status: curated
   notes:
   - This reusable electron-ion pair is discovered after O2+ enters the network.
+pair:
+  family: electron
+  projectile: e
+  target: O2+

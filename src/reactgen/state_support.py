@@ -8,7 +8,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
+from reactgen.data_requests import DataRequest
 from reactgen.energy import (
+    charge_pair_name_requirement,
     charge_references,
 )
 from reactgen.evidence import (
@@ -19,7 +21,6 @@ from reactgen.model import (
     ELECTRON,
     VERIFIED_STRUCTURE_BASIS,
     Assessment,
-    CandidateSet,
     Requirement,
     ScientificRecordReference,
     StateCandidate,
@@ -33,13 +34,11 @@ from reactgen.qualification import (
     property_offers,
 )
 from reactgen.records import (
-    REVIEWED_TIERS,
     Property,
     StateRecord,
     calculation_record_reference,
     energy_declarations_agree,
     property_energy_bounds,
-    review_scope_covers,
     selectable_state_record_id,
 )
 from reactgen.structure import (
@@ -50,6 +49,10 @@ from reactgen.structure import (
 VERDICT_PASS = "pass"  # noqa: S105 - scientific verdict
 VERDICT_FAIL = "fail"
 VERDICT_UNKNOWN = "unknown"
+_IDENTITY_SCOPE = (
+    "Distinguishability of the explicitly declared target and internal-state domain; "
+    "spectroscopic assignment, observation and source equivalence are separate."
+)
 
 
 def _state_identity_requirements(
@@ -57,7 +60,7 @@ def _state_identity_requirements(
 ) -> dict[str, tuple[Requirement, ...]]:
     result = {}
     for state_id, claims in state_assessments.items():
-        if support := claims.get("state"):
+        if support := claims.get("identity"):
             requirements = tuple(
                 item for item in support.requirements if item.responsibility == "identity"
             )
@@ -66,21 +69,26 @@ def _state_identity_requirements(
     return result
 
 
-def _state_support_claims(
+def assess_state_support(
     state: StateCandidate,
     reference_states: Mapping[str, StateCandidate],
     evidence: dict[str, StateEvidence],
     related_aliases: Mapping[str, str] | None = None,
+    *,
+    ground_role: StateCandidate | None = None,
 ) -> dict[str, Assessment]:
+    """Keep target identification, existence evidence and electron binding distinct."""
     matched = evidence[state.id]
+    identity = _state_identity_assessment(state, matched)
     binding = (
-        _assess_anion_from_affinity(state, reference_states, evidence, related_aliases)
-        if state.charge == -1 and state.state.kind == "ground"
+        _assess_anion_from_affinity(
+            state, reference_states, evidence, related_aliases, ground_role=ground_role
+        )
+        if state.charge == -1 and (state.state.kind == "ground" or ground_role is not None)
         else None
     )
-    support = _state_assessment(state, matched, binding)
-    claims = {"state": support}
-    if binding is not None and support.proposition != binding.proposition:
+    claims = {"identity": identity, "state": _state_existence_assessment(state, matched, identity)}
+    if binding is not None:
         claims["electron_binding"] = binding
     return claims
 
@@ -136,71 +144,133 @@ def _state_consistency(state: StateCandidate) -> Assessment:
     return Assessment(VERDICT_PASS, basis, "candidate representation is well formed")
 
 
-def assess_state(
-    state: StateCandidate,
-    evidence: StateEvidence,
-    candidates: CandidateSet,
-    all_evidence: dict[str, StateEvidence] | None = None,
-) -> Assessment:
-    binding = (
-        _assess_anion_from_affinity(state, candidates.states, all_evidence)
-        if all_evidence is not None and state.charge == -1 and state.state.kind == "ground"
-        else None
-    )
-    return _state_assessment(state, evidence, binding)
+def _state_identity_assessment(state: StateCandidate, evidence: StateEvidence) -> Assessment:
+    """Identify the declared state domain without asserting an observed population.
 
-
-def _state_assessment(
-    state: StateCandidate, evidence: StateEvidence, binding: Assessment | None
-) -> Assessment:
-    if has_negative_electron_count(state):
-        return Assessment(
-            VERDICT_FAIL,
-            ("nuclear_charge_and_electron_count",),
-            "the declared positive charge exceeds the total nuclear charge",
-            proposition="state_existence_support",
-            scope="Nonnegative electron count for a particle with the declared nuclear inventory.",
+    A level or term declares its intended domain; this is not verification of
+    spectroscopic assignment or observed existence. A group needs a named range
+    declaration, while completeness is a separate member-calculation prerequisite.
+    Hypotheses do not identify their constituent states. No isotope, rovibrational
+    population or omitted quantum number is supplied here.
+    """
+    requirements = []
+    basis = list(evidence.sources)
+    if state.phase == "unknown":
+        requirements.append(
+            Requirement("identity", state.id, "phase", "identify the particle's physical phase")
         )
-    if state.state.kind == "composition":
-        return _inventory_state_assessment(state)
-    result = _assess_state_support(state, evidence, binding)
-    if result.proposition == "ground_anion_electron_binding":
-        return result
+    if sum(state.composition.values()) > 2:
+        needs_structure = not state.structure or (
+            not state.structure.startswith("smiles:")
+            and not any(record.reviewed_for("structure_identity") for record in evidence.records)
+        )
+        if needs_structure:
+            requirements.append(
+                Requirement(
+                    "identity",
+                    state.id,
+                    "structure_identity",
+                    "identify the molecular structure; matching composition or numerical "
+                    "properties do not distinguish isomers",
+                    data_request=DataRequest(state.id, "structure_identity"),
+                )
+            )
+    if state.identity_scope == "composition" or state.state.scope == "hypothesis":
+        unresolved = _unresolved_state_identity(state)
+        requirements.extend(unresolved.requirements)
+        basis.extend(unresolved.basis)
+    if requirements:
+        return Assessment(
+            VERDICT_UNKNOWN,
+            tuple(basis),
+            "; ".join(item.reason for item in requirements),
+            proposition="state_identity_resolution",
+            scope=_IDENTITY_SCOPE,
+            requirements=tuple(requirements),
+        )
+    representation = assess_state_consistency(state)
+    if representation.verdict != VERDICT_PASS:
+        return replace(
+            representation,
+            proposition="state_identity_resolution",
+            scope=_IDENTITY_SCOPE,
+            requirements=(),
+            dependencies=((state.id, "consistency"),),
+        )
+    declared_group = state.state.scope == "group" and bool(state.state.label or state.members)
+    if state.id == ELECTRON or state.state.scope in {"level", "term"} or declared_group:
+        return Assessment(
+            VERDICT_PASS,
+            ("declared particle and internal-state domain",),
+            "the particle and internal-state domain are identified at their declared scope; "
+            "group membership completeness and observational existence are separate",
+            proposition="state_identity_resolution",
+            scope=_IDENTITY_SCOPE,
+        )
+    reason = "declare the source-defined group's physical range or known member identities"
+    return Assessment(
+        VERDICT_UNKNOWN,
+        evidence.sources,
+        reason,
+        proposition="state_identity_resolution",
+        scope=_IDENTITY_SCOPE,
+        requirements=(Requirement("identity", state.id, "state_group_definition", reason),),
+    )
+
+
+def _state_existence_assessment(
+    state: StateCandidate, evidence: StateEvidence, identity: Assessment
+) -> Assessment:
+    result = (
+        _existence_support(state, evidence)
+        if identity.verdict == VERDICT_PASS
+        else Assessment(
+            VERDICT_UNKNOWN,
+            (),
+            "existence evidence requires an identified state domain",
+            dependencies=((state.id, "identity"),),
+        )
+    )
     return replace(
         result,
         proposition="state_existence_support",
         scope=(
-            "Evidence supporting the represented state identity; its population, "
-            "lifetime and reaction rates are undetermined."
+            "Evidence that the identified state is observed or otherwise established; "
+            "electron binding, population, lifetime and reaction rates are separate."
         ),
     )
 
 
-def _inventory_state_assessment(state: StateCandidate) -> Assessment:
+def _unresolved_state_identity(state: StateCandidate) -> Assessment:
     if (state.structure or "").startswith("smiles:"):
         quantity = "internal_state_identity"
         basis = "Lewis graph hypothesis"
         reason = (
             "identify the internal state for the specified graph and charge before using its energy"
         )
-    else:
+    elif state.identity_scope == "composition":
         quantity = "state_identity"
         basis = "composition hypothesis"
         reason = "identify an actual structure and state before assigning its existence or energy"
+    else:
+        quantity = "internal_state_identity"
+        basis = "internal-state hypothesis"
+        reason = (
+            "identify the levels, electronic term or source-defined group behind this hypothesis"
+        )
     return Assessment(
         VERDICT_UNKNOWN,
         (basis,),
         reason,
         proposition="state_identity_resolution",
-        scope="The generated candidate does not establish an observed or bound molecular state.",
+        scope=_IDENTITY_SCOPE,
         requirements=(Requirement("identity", state.id, quantity, reason),),
     )
 
 
-def _assess_state_support(
+def _existence_support(
     state: StateCandidate,
     evidence: StateEvidence,
-    binding: Assessment | None,
 ) -> Assessment:
     if state.id == ELECTRON:
         return Assessment(VERDICT_PASS, ("physical carrier",), "electron is explicitly represented")
@@ -219,22 +289,7 @@ def _assess_state_support(
             ),
         )
     if evidence.match == "exact":
-        recorded = _assess_exact_state(state, evidence)
-        if (
-            recorded.verdict == VERDICT_UNKNOWN
-            and binding is not None
-            and binding.verdict != VERDICT_UNKNOWN
-            and all(
-                not review_scope_covers(record.review_scope, "state_existence")
-                or (record.existence in {"unknown", "transient"} and record.status != "conflicting")
-                for record in evidence.records
-            )
-        ):
-            # Unknown or short-lived declarations do not decide electron
-            # binding. Retain its independent evidence, without overriding an
-            # explicit bound, unbound, hypothetical, or conflicting assertion.
-            return binding
-        return recorded
+        return _exact_existence_support(state, evidence)
     if evidence.match == "compatible":
         return Assessment(
             VERDICT_UNKNOWN,
@@ -266,8 +321,6 @@ def _assess_state_support(
                 ),
             ),
         )
-    if binding is not None:
-        return binding
     return Assessment(
         VERDICT_UNKNOWN,
         (),
@@ -277,29 +330,15 @@ def _assess_state_support(
                 "source_information",
                 state.id,
                 "state_existence",
-                "obtain evidence supporting or excluding this exact state",
+                "obtain evidence supporting this exact state",
             ),
         ),
     )
 
 
-def _assess_exact_state(state: StateCandidate, evidence: StateEvidence) -> Assessment:
-    declarations = tuple(
-        record for record in evidence.records if record.existence in {"confirmed", "unbound"}
-    )
-    reviewed = tuple(
-        record
-        for record in declarations
-        if record.tier in REVIEWED_TIERS
-        and review_scope_covers(record.review_scope, "state_existence")
-    )
-    declared_conflicts = tuple(
-        record
-        for record in evidence.records
-        if record in reviewed
-        or (record.status == "conflicting" and "state_existence" in record.review_scope)
-    )
-    if state_existence_conflicts(declared_conflicts):
+def _exact_existence_support(state: StateCandidate, evidence: StateEvidence) -> Assessment:
+    declarations = tuple(record for record in evidence.records if record.existence == "confirmed")
+    if state_existence_conflicts(evidence.records):
         return Assessment(
             VERDICT_UNKNOWN,
             evidence.sources,
@@ -320,28 +359,24 @@ def _assess_exact_state(state: StateCandidate, evidence: StateEvidence) -> Asses
         record for record in declarations if record.reviewed and record.existence_source is not None
     ]
     if qualified:
-        excluded = qualified[0].existence == "unbound"
         return Assessment(
-            VERDICT_FAIL if excluded else VERDICT_PASS,
+            VERDICT_PASS,
             tuple(sorted({record.label for record in qualified})),
-            "the source explicitly identifies this state as unbound"
-            if excluded
-            else "reviewed existence evidence supports this identity; population is undetermined",
+            "reviewed existence evidence supports this identity; electron binding and "
+            "population are undetermined",
         )
     if not declarations:
         return Assessment(
             VERDICT_UNKNOWN,
             evidence.sources,
-            "short lifetime is declared; this alone does not establish or exclude a bound state"
-            if any(record.existence == "transient" for record in evidence.records)
-            else "no supporting or excluding existence assertion is supplied for this state",
+            "no supporting existence assertion is supplied for this state",
             requirements=(
                 Requirement(
                     "source_information",
                     state.id,
                     "state_existence",
                     (
-                        "obtain evidence supporting or excluding this exact state; numerical "
+                        "obtain evidence supporting this exact state; numerical "
                         "properties, lifetime and hypothetical labels do not establish existence"
                     ),
                 ),
@@ -381,22 +416,60 @@ def _assess_anion_from_affinity(
     states: Mapping[str, StateCandidate],
     evidence: dict[str, StateEvidence],
     related_aliases: Mapping[str, str] | None = None,
+    *,
+    ground_role: StateCandidate | None = None,
 ) -> Assessment:
     quantity = "electron_affinity_eV"
     pairs = []
-    for parent, named in charge_references(state, states):
+    matched_state = evidence.get(state.id)
+    for parent, named in charge_references(
+        ground_role or state,
+        states,
+        correspondences=matched_state.charge_pairs if matched_state else None,
+    ):
+        parent_evidence = evidence.get(parent.id, StateEvidence("none", ()))
+        actual_parent = states.get(parent_evidence.target or parent.id, parent)
+        actual_named = charge_pair_name_requirement(
+            actual_parent,
+            state,
+            quantity,
+            matched_state.charge_pairs if matched_state else None,
+        )
+        if actual_named is None:
+            continue
         matched = paired_property_evidence(
-            evidence.get(parent.id, StateEvidence("none", ())),
+            parent_evidence,
             quantity,
             parent.id,
             state.id,
             related_aliases,
-            require_named=named,
+            require_named=named or actual_named,
         )
         offers = property_offers(matched, quantity) if matched.match == "exact" else []
         if offers or not named:
             pairs.append((parent, matched, offers))
     selected = [pair for pair in pairs if pair[2]] or pairs
+    routes: dict[tuple[str, str], tuple[StateCandidate, StateEvidence, list]] = {}
+    for parent, matched, offers in selected:
+        key = (matched.target or parent.id, state.id)
+        if key in routes:
+            previous_parent, previous, previous_offers = routes[key]
+            combined = {
+                calculation_record_reference(record): (record, prop)
+                for record, prop in (*previous_offers, *offers)
+            }
+            records = {
+                calculation_record_reference(record): record
+                for record in (*previous.records, *matched.records)
+            }
+            routes[key] = (
+                previous_parent,
+                replace(previous, records=tuple(records[name] for name in sorted(records))),
+                [combined[name] for name in sorted(combined)],
+            )
+        else:
+            routes[key] = (parent, matched, offers)
+    selected = list(routes.values())
     if len(selected) != 1:
         result = Assessment(
             VERDICT_UNKNOWN,
@@ -419,7 +492,7 @@ def _assess_anion_from_affinity(
             result = replace(
                 result,
                 requirements=energy_requirements(
-                    parent.id, matched, quantity, related_state=state.id
+                    matched.target or parent.id, matched, quantity, related_state=state.id
                 ),
             )
     return replace(

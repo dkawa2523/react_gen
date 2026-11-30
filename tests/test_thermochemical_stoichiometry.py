@@ -4,6 +4,7 @@ from dataclasses import replace
 from math import log
 
 import pytest
+from quantity_helpers import calculation_payloads
 
 from reactgen.assessment import evaluate
 from reactgen.case import Conditions
@@ -11,7 +12,7 @@ from reactgen.chemistry import candidate_state
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
-from reactgen.quantities import assess as assess_quantity
+from reactgen.quantities import resolve as resolve_quantity
 from reactgen.records import FormationReference, Property, StateRecord, Thermo
 from reactgen.thermo import net_stoichiometry
 
@@ -22,13 +23,13 @@ def _requested_thermal_results(candidates, catalog, conditions):
     result = evaluate(candidates, catalog, conditions)
     for target in candidates.reactions:
         for quantity in THERMAL_QUANTITIES:
-            assess_quantity(
+            resolve_quantity(
                 DataRequest(target, quantity),
                 candidates=candidates,
                 evaluation=result,
                 catalog=catalog,
                 conditions=conditions,
-            )
+            ).document()
     return result
 
 
@@ -54,7 +55,7 @@ def test_small_nonzero_contributors_still_require_their_own_physical_data(scale:
     reaction, candidates = inputs(scale)
     assert net_stoichiometry(reaction) == {"O2@ground": -scale, "O@ground": 2 * scale}
     evaluation = _requested_thermal_results(candidates, EvidenceCatalog(), Conditions())
-    calculations = evaluation.thermochemical_calculations[reaction.id]
+    calculations = calculation_payloads(evaluation, reaction.id)
     assert {calculations[name].status for name in THERMAL_QUANTITIES} == {"unavailable"}
     assert all(calculations[name].value is None for name in THERMAL_QUANTITIES)
 
@@ -100,8 +101,8 @@ def test_fractional_scale_changes_gibbs_enthalpy_and_equilibrium_exponent_consis
     small = _requested_thermal_results(
         scaled_candidates, catalog, Conditions(gas_temperature_K=300)
     )
-    actual = small.thermochemical_calculations[scaled.id]
-    expected = full.thermochemical_calculations[base.id]
+    actual = calculation_payloads(small, scaled.id)
+    expected = calculation_payloads(full, base.id)
     # Extensive thermodynamic quantities scale with the written reaction.
     # They do not assert a 0 K endpoint or a single binary-collision event.
     assert {actual[name].status for name in THERMAL_QUANTITIES} == {"computed"}

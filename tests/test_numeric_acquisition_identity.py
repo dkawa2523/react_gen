@@ -10,6 +10,7 @@ import pytest
 from acquire import snapshot
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.case import Case, Conditions, Limits
+from reactgen.data_requests import DataRequest, baseline_quantity_index
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import data_use
@@ -74,8 +75,14 @@ def _acquired_snapshot(directory: Path, index: int, record: dict) -> Path:
             "original_access_note": f"operation {index}",
         },
     )
+    captured = snapshot.input_acquisition(raw)
     return snapshot.write(
-        directory / "converted", "rate_coefficient", SOURCE, [record], input_path=raw
+        directory / "converted",
+        "rate_coefficient",
+        SOURCE,
+        [record],
+        input_data=captured,
+        raw_pages=snapshot.acquisition_pages(raw, captured[1]),
     )
 
 
@@ -112,10 +119,25 @@ def test_reacquisition_keeps_one_number_and_all_context_in_public_output(
         ),
         catalog,
     )
+    target = next(
+        item
+        for item in result.candidates.reactions.values()
+        if item.equation_key == REACTION.equation_key
+    )
+    result.query(DataRequest(target.id, "rate_coefficient"))
     export.write(tmp_path / "public", result)
     document = export.read(tmp_path / "public", verify_views=True)
-    selected = next(item for item in document["reactions"] if item["data_use"]["dataset_id"])
-    assert selected["data_use"]["value"] == pytest.approx(1e-15)
+    quantities = baseline_quantity_index(
+        document["quantity_results"], document["input"]["conditions"]
+    )
+    target, value = next(
+        (target, row["rate_coefficient"])
+        for target, row in quantities.items()
+        if row.get("rate_coefficient", {}).get("dataset_id")
+    )
+    selected = next(item for item in document["reactions"] if item["id"] == target)
+    assert value["status"] == "available"
+    assert value["value"] == pytest.approx(1e-15)
     saved = [item for row in selected["evidence"]["records"] for item in row["datasets"]]
     assert {
         item["source_declaration"]["snapshot_source"]["acquisition"]["input_name"] for item in saved
@@ -148,13 +170,11 @@ def test_scientific_changes_to_one_native_record_are_still_conflicts(tmp_path, c
 
 def test_reserved_acquisition_paths_are_ignored_without_mutating_declarations() -> None:
     first = _record(native=False)
-    first["acquisition"] = {"raw_path": "old.txt"}
     first["source"]["acquisition"] = {"retrieved_at": "old-time"}
-    first["source_declaration"]["acquisition"] = deepcopy(first["acquisition"])
+    first["source_declaration"]["acquisition"] = {"raw_path": "old.txt"}
     second = deepcopy(first)
-    second["acquisition"] = {"raw_path": "renamed.txt"}
     second["source"]["acquisition"] = {"retrieved_at": "new-time"}
-    second["source_declaration"]["acquisition"] = deepcopy(second["acquisition"])
+    second["source_declaration"]["acquisition"] = {"raw_path": "renamed.txt"}
     left = normalized_dataset(first, default_source=SOURCE)
     right = normalized_dataset(second, default_source=SOURCE)
     before = deepcopy(left.source_declaration)
@@ -232,17 +252,18 @@ def test_local_asset_resolution_is_operational_context_in_saved_evidence(tmp_pat
     paths = []
     for index in (1, 2):
         directory = tmp_path / str(index)
+        converted = directory / "converted"
+        converted.mkdir(parents=True)
+        asset = "curve.csv"
+        (converted / asset).write_text(
+            "temperature_K,k_m3_s\n300,1e-15\n500,2e-15\n", encoding="utf-8"
+        )
         record = _record()
         record.update(
             form="table",
             parameters={},
             independent_variable="gas_temperature",
-            asset=snapshot.write_table(
-                directory / "converted",
-                "curve",
-                [(300, 1e-15), (500, 2e-15)],
-                "temperature_K,k_m3_s",
-            ),
+            asset=asset,
             validity={"quantity": "gas_temperature", "minimum": 300, "maximum": 500, "unit": "K"},
         )
         paths.append(_acquired_snapshot(directory, index, record))
@@ -259,10 +280,22 @@ def test_local_asset_resolution_is_operational_context_in_saved_evidence(tmp_pat
         ),
         catalog,
     )
+    target = next(
+        item
+        for item in result.candidates.reactions.values()
+        if item.equation_key == REACTION.equation_key
+    )
+    result.query(DataRequest(target.id, "rate_coefficient"))
     export.write(tmp_path / "public", result)
     read = export.read(tmp_path / "public", verify_views=True)
-    selected = next(item for item in read["reactions"] if item["data_use"]["dataset_id"])
-    assert selected["data_use"]["value"] == pytest.approx(1.25e-15)
+    quantities = baseline_quantity_index(read["quantity_results"], read["input"]["conditions"])
+    selected = next(
+        row["rate_coefficient"]
+        for row in quantities.values()
+        if row.get("rate_coefficient", {}).get("dataset_id")
+    )
+    assert selected["status"] == "available"
+    assert selected["value"] == pytest.approx(1.25e-15)
 
 
 def test_ingest_and_adoption_keep_distinct_acquisitions_without_silent_replacement(
@@ -278,23 +311,28 @@ def test_ingest_and_adoption_keep_distinct_acquisitions_without_silent_replaceme
         {
             "pair": {"family": "neutral", "projectile": "Ar", "target": "Ar"},
             "channels": [
-                {"id": "elastic", "type": "elastic", "products": [{"species": "Ar", "n": 2}]}
+                {
+                    "reactants": [{"species": "Ar"}, {"species": "Ar"}],
+                    "id": "elastic",
+                    "type": "elastic",
+                    "products": [{"species": "Ar", "n": 2}],
+                }
             ],
         },
     )
     result = analyze(
         Case("argon", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
-        EvidenceCatalog.load(root),
+        EvidenceCatalog.load_paths((root,)),
     )
     export.write(tmp_path / "bundle", result)
     paths = (
         _acquired_snapshot(tmp_path / "first", 1, _record()),
         _acquired_snapshot(tmp_path / "second", 2, _record()),
     )
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     for path in (*paths, paths[1]):
-        assert ingest.ingest(path, tmp_path / "bundle", overlay).accepted == 1
-    records = next(iter(EvidenceCatalog.load(None, overlay).overlay_datasets.values()))
+        assert ingest.ingest(path, tmp_path / "bundle", overlay.parent).accepted == 1
+    records = next(iter(EvidenceCatalog.load_paths((overlay,)).overlay_datasets.values()))
     assert len(records) == 2
     assert adopt.adopt(overlay, root).values == 4
     repeated = adopt.adopt(overlay, root)
@@ -318,7 +356,7 @@ def test_ingest_and_adoption_keep_distinct_acquisitions_without_silent_replaceme
     changed["source_declaration"]["native_condition"]["pressure_Pa"] = 99
     bad = _acquired_snapshot(tmp_path / "bad", 3, changed)
     before = overlay.read_bytes()
-    report = ingest.ingest(bad, tmp_path / "bundle", overlay)
+    report = ingest.ingest(bad, tmp_path / "bundle", overlay.parent)
     assert report.accepted == 0
     assert report.review[0]["original_record"]["source_declaration"]["native_condition"] == {
         "pressure_Pa": 99
@@ -328,7 +366,7 @@ def test_ingest_and_adoption_keep_distinct_acquisitions_without_silent_replaceme
     offered["datasets"][next(iter(offered["datasets"]))][0]["source_declaration"][
         "native_condition"
     ]["pressure_Pa"] = 99
-    invalid = _write(tmp_path / "invalid-overlay.yaml", offered)
+    invalid = _write(overlay.with_name("invalid-overlay.yaml"), offered)
     registry_before = (root / "reactions" / "neutral" / "pair.yaml").read_bytes()
     with pytest.raises(ValueError, match="different content"):
         adopt.adopt(invalid, root)

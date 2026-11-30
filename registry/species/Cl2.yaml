@@ -1,22 +1,18 @@
-schema_version: 1
-phase: gas
-id: Cl2
-composition:
-  Cl: 2
 charge: 0
 classes:
 - neutral
 - molecule
 - input_feedstock
-state:
-  kind: ground
-  label: X
+composition:
+  Cl: 2
+id: Cl2
 metadata:
   notes:
   - Semiconductor etch feedstock identity; reaction acquisition remains explicit.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -33,9 +29,9 @@ records:
         unit: A
         value: 2.1085
       status: imported
+      tier: imported
       unit: A
       value: 2.1085
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -48,9 +44,27 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.062
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.062
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -66,9 +80,9 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -84,9 +98,9 @@ records:
         unit: J/mol/K
         value: 223.1
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 223.1
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -96,9 +110,9 @@ records:
       source: registry:Cl2
       source_declaration: registry:Cl2
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     polarizability_A3:
       method: unknown
       provenance:
@@ -114,27 +128,9 @@ records:
         unit: A3
         value: 4.61
       status: imported
+      tier: imported
       unit: A3
       value: 4.61
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.062
-      status: imported
-      unit: eV
-      value: 0.062
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -147,11 +143,12 @@ records:
         unit: K
         value: 316.0
       status: imported
+      tier: imported
       unit: K
       value: 316.0
-      evidence_tier: imported
   provenance:
     source_id: registry:Cl2
+  record_id: local-state:efb01bc0aa8f4fa3441b
   review_scope:
   - excitation_energy_eV
   source:
@@ -161,10 +158,6 @@ records:
     kind: ground
     label: X
   species: Cl2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -272,10 +265,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:efb01bc0aa8f4fa3441b
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -350,9 +347,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 3.376725932666997e-10
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       CL2, TPIS89
@@ -421,13 +418,14 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: Cl2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -462,9 +460,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=11
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 0.0
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -514,8 +512,15 @@ records:
     status: imported
     tier: imported
   species: Cl2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

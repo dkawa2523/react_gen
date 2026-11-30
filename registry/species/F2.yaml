@@ -1,31 +1,35 @@
-schema_version: 1
-phase: gas
-id: F2
-molecular_identity:
-  smiles: FF
-  source:
-    provider: NIST
-    collection: SRD 69
-    record_id: C7782414
-    citation: NIST Chemistry WebBook, SRD 69, Fluorine (molecular structure)
-    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782414
-composition:
-  F: 2
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
-  label: X
+composition:
+  F: 2
+id: F2
 metadata:
   notes:
   - Molecular fluorine formed by fluorine recombination.
+  source_state_label: X
+molecular_identity:
+  smiles: FF
+  source:
+    citation: NIST Chemistry WebBook, SRD 69, Fluorine (molecular structure)
+    collection: SRD 69
+    provider: NIST
+    record_id: C7782414
+    url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782414
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
+  molecular_identity:
+    smiles: FF
+    source:
+      citation: NIST Chemistry WebBook, SRD 69, Fluorine (molecular structure)
+      collection: SRD 69
+      provider: NIST
+      record_id: C7782414
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782414
   phase: gas
   properties:
     collision_radius_A:
@@ -40,9 +44,9 @@ records:
         unit: A
         value: 1.6785
       status: imported
+      tier: imported
       unit: A
       value: 1.6785
-      evidence_tier: imported
     dipole_moment_D:
       method: unknown
       provenance:
@@ -55,9 +59,27 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
+    effective_vibrational_quantum:
+      method: unknown
+      provenance:
+        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
+          300-1500 K
+      review_scope:
+      - effective_vibrational_quantum
+      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+        K
+      source_declaration:
+        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
+          K
+        unit: eV
+        value: 0.0991
+      status: imported
+      tier: imported
+      unit: eV
+      value: 0.0991
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -73,9 +95,9 @@ records:
         unit: eV
         value: 0.0
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -91,9 +113,9 @@ records:
         unit: J/mol/K
         value: 202.8
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 202.8
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -103,9 +125,9 @@ records:
       source: registry:F2
       source_declaration: registry:F2
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     polarizability_A3:
       method: unknown
       provenance:
@@ -121,27 +143,9 @@ records:
         unit: A3
         value: 1.16
       status: imported
+      tier: imported
       unit: A3
       value: 1.16
-      evidence_tier: imported
-    vibrational_quantum_eV:
-      method: unknown
-      provenance:
-        citation: chemicals TRC gas heat capacity, effective Einstein mode fitted
-          300-1500 K
-      review_scope:
-      - vibrational_quantum_eV
-      source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-        K
-      source_declaration:
-        source: chemicals TRC gas heat capacity, effective Einstein mode fitted 300-1500
-          K
-        unit: eV
-        value: 0.0991
-      status: imported
-      unit: eV
-      value: 0.0991
-      evidence_tier: imported
     well_depth_K:
       method: unknown
       provenance:
@@ -154,11 +158,12 @@ records:
         unit: K
         value: 112.6
       status: imported
+      tier: imported
       unit: K
       value: 112.6
-      evidence_tier: imported
   provenance:
     source_id: registry:F2
+  record_id: local-state:0b9bb64689f20d6f5d76
   review_scope:
   - excitation_energy_eV
   source:
@@ -168,10 +173,6 @@ records:
     kind: ground
     label: X
   species: F2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -279,18 +280,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:0b9bb64689f20d6f5d76
-  molecular_identity:
-    smiles: FF
-    source:
-      citation: NIST Chemistry WebBook, SRD 69, Fluorine (molecular structure)
-      collection: SRD 69
-      provider: NIST
-      record_id: C7782414
-      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7782414
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -365,9 +362,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: -1.306531194852968e-10
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       F2, TPIS89
@@ -436,15 +433,26 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: F2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-- evidence_tier: imported
-  existence: unknown
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
+  molecular_identity:
+    smiles: FF
+    source:
+      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
+        Network v1.228, Argonne National Laboratory (2026)
+      collection: Thermochemical Network
+      provider: ATcT
+      record_id: 7782-41-4*0
+      release: '1.228'
+      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
   phase: gas
   properties:
     enthalpy_formation_eV:
@@ -477,9 +485,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 0.0
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -539,18 +547,15 @@ records:
     status: imported
     tier: imported
   species: F2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
-  molecular_identity:
-    smiles: FF
-    source:
-      citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
-        Network v1.228, Argonne National Laboratory (2026)
-      collection: Thermochemical Network
-      provider: ATcT
-      record_id: 7782-41-4*0
-      release: '1.228'
-      url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=7
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

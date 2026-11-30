@@ -5,6 +5,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from quantity_helpers import required_run_quantities
 from workflow_fakes import operation_result
 
 from acquire.snapshot import write as write_snapshot
@@ -27,8 +28,8 @@ from reactgen_compute import resolver, seeds, states
 from reactgen_workflow import runner, work
 from reactgen_workflow.config import Config
 
-TARGET = parse_state_id("C2H6O@ground").id
-UPPER = parse_state_id("C2H6O@upper").id
+TARGET = parse_state_id("H6C2O@ground").id
+UPPER = parse_state_id("H6C2O@upper").id
 
 
 @pytest.fixture
@@ -70,7 +71,9 @@ def graph_boundary(monkeypatch):
                 state.charge,
                 state.state.kind,
                 state.state.label,
-                resolution=state.state.resolution,
+                scope=state.state.scope,
+                lifetime_class=state.state.lifetime_class,
+                identity_scope=state.identity_scope,
                 phase=state.phase,
                 structure=target.structure,
             ),
@@ -82,7 +85,7 @@ def graph_boundary(monkeypatch):
 
 
 def _record(identifier, graph, provider="fixture"):
-    candidate = parse_state_id("C2H6O@ground;structure=smiles:" + graph)
+    candidate = parse_state_id("H6C2O@ground;structure=smiles%3A" + graph)
     return StateRecord(
         identifier,
         candidate,
@@ -194,7 +197,7 @@ def test_case_accepts_a_source_structure_for_an_explicit_product_and_preserves_t
     assert Case.from_document(case.document()).document() == case.document()
     assert case.document()["structures"][UPPER] == {"from": "evidence"}
     with pytest.raises(ValueError, match="explicit reaction state"):
-        replace(case, structures={"C2H6O@other": {"from": "evidence"}})
+        replace(case, structures={"H6C2O@other": {"from": "evidence"}})
 
 
 def test_calculation_binding_retains_the_selected_raw_structure_reference_without_mutating_inputs():
@@ -251,7 +254,7 @@ def test_two_path_inputs_cannot_silently_collapse_after_a_structure_alias():
 
 def test_real_graph_source_binds_the_explicit_product_without_asserting_existence():
     source = _record("product-graph", "CCO")
-    source = replace(source, candidate=parse_state_id("C2H6O@upper;structure=smiles:CCO"))
+    source = replace(source, candidate=parse_state_id("H6C2O@upper;structure=smiles%3ACCO"))
     try:
         structure_key(source.candidate)
     except StructureUnavailable as error:
@@ -279,7 +282,7 @@ def test_real_graph_source_binds_the_explicit_product_without_asserting_existenc
 def test_source_product_binding_survives_case_normalization_and_saved_references(graph_boundary):
     source = replace(
         _record("product-graph", "CCO"),
-        candidate=parse_state_id("C2H6O@upper;structure=smiles:CCO"),
+        candidate=parse_state_id("H6C2O@upper;structure=smiles%3ACCO"),
     )
     case = Case(
         "explicit product routing",
@@ -311,7 +314,9 @@ def test_unresolved_source_input_cannot_fall_back_to_an_existing_verified_alias(
     # A pre-existing alias is a separate scientific input. It must not resolve
     # an explicitly requested, competing set of raw source structures.
     monkeypatch.setattr(
-        EvidenceCatalog, "verified_state_aliases", lambda _self: {TARGET: records[0].candidate}
+        EvidenceCatalog,
+        "verified_state_aliases",
+        lambda _self, _targets=None: {TARGET: records[0].candidate},
     )
     config_file = tmp_path / "config.yaml"
     config_file.write_text(
@@ -336,8 +341,9 @@ def test_unresolved_source_input_cannot_fall_back_to_an_existing_verified_alias(
     assert current.analysis.target_aliases.get(TARGET, TARGET) == TARGET
     (goal,) = current.goals.values()
     assert goal.target == TARGET
-    assert current.outcomes[goal.key]["status"] == "identity_unresolved"
-    assert set(current.outcomes[goal.key]["record_refs"]) == {
+    outcome = current.analysis.quantity_results[goal.key].document()
+    assert outcome["status"] == "identity_unresolved"
+    assert set(outcome["record_refs"]) == {
         calculation_record_reference(record) for record in records
     }
     export.validate(export.document(current.analysis))
@@ -392,8 +398,15 @@ def test_source_resolution_prepares_calculation_only_after_the_graph_is_availabl
         snapshot = write_snapshot(
             out,
             "state_property",
-            {"provider": "fixture"},
-            [{"species": original_target, "phase": "gas", "candidate_scope": "reference_only"}],
+            {"provider": "fixture", "citation": "fixture identity declaration"},
+            [
+                {
+                    "species": original_target,
+                    "phase": "gas",
+                    "candidate_scope": "reference_only",
+                    "review_scope": ["structure_identity"],
+                }
+            ],
         )
         return operation_result(job, {"snapshot": snapshot}, identified_target=identified)
 
@@ -431,7 +444,7 @@ def test_source_resolution_prepares_calculation_only_after_the_graph_is_availabl
                     "definition": "adiabatic",
                     "method": "evaluated",
                     "status": "reviewed",
-                    "evidence_tier": "reviewed",
+                    "tier": "reviewed",
                     "review_scope": [request.quantity],
                 }
                 for request in requests
@@ -467,7 +480,7 @@ def test_source_resolution_prepares_calculation_only_after_the_graph_is_availabl
     assert result.complete
     assert all(
         value == "available"
-        for value in (outcome["status"] for outcome in result.report["requirements"].values())
+        for value in (outcome["status"] for outcome in required_run_quantities(result).values())
     )
     assert [[request.target for request in call] for call in calculated] == [[identified]]
     # The refined target needs a new scientific projection; HTTP-session tests
@@ -513,8 +526,8 @@ def test_out_of_scope_structure_policy_is_queried_without_a_second_analysis(
     result = work.evaluate(config, catalog)
     assert calls == [1]
     assert TARGET not in result.analysis.candidates.states
-    assert result.pending_targets == []
-    (outcome,) = result.outcomes.values()
+    assert result.delivery.selection_pending == []
+    (outcome,) = (value.document() for value in result.analysis.quantity_results.values())
     assert outcome["status"] == "available"
     assert outcome["identified_target"] == physical_state_id(records[1].candidate.id)
     assert outcome["record_refs"] == [calculation_record_reference(records[1])]
@@ -561,9 +574,7 @@ def test_embedding_provenance_keeps_the_source_reference_through_input_validatio
 
     monkeypatch.setattr(seeds, "structure_key", graph_key)
     monkeypatch.setattr(seeds, "_embed", embed)
-    monkeypatch.setattr(
-        seeds, "import_module", lambda _name: SimpleNamespace(__version__="fixture")
-    )
+    monkeypatch.setattr(seeds, "rdkit_version", lambda: "fixture")
     inputs = {
         "initial_geometry": {"method": "etkdgv3", "seed": 42, "structure_record": reference},
         "multiplicity": 1,

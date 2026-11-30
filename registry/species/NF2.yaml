@@ -1,18 +1,14 @@
-schema_version: 1
-id: NF2
-phase: gas
-composition:
-  N: 1
-  F: 2
 charge: 0
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
+composition:
+  F: 2
+  N: 1
+id: NF2
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Gas-phase rotational spectroscopy assigned to X2B1.
   members: []
   method: unknown
@@ -24,6 +20,7 @@ records:
     provider: literature
     source_id: registry:NF2
     url: https://doi.org/10.1016/j.jms.2008.02.014
+  record_id: local-state:a6be888063252c223ad2
   review_scope:
   - state_existence
   source:
@@ -47,15 +44,15 @@ records:
     status: reviewed
     term: X2B1
   species: NF2@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X2B1
-  record_id: local-state:a6be888063252c223ad2
-- evidence_tier: imported
-  existence: unknown
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -93,9 +90,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=664
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 36.21
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory.
@@ -148,8 +145,15 @@ records:
     status: imported
     tier: imported
   species: NF2@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

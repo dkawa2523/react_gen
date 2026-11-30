@@ -8,13 +8,20 @@ a channel or supplies missing physical conditions.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from typing import TYPE_CHECKING, TypeVar
 
 from reactgen import yamlio
+from reactgen.data_requests import DataRequest, bound_request, normalize_request, source_quantity
 from reactgen.records import REACTION_BARRIER_DEFINITIONS, source_selection_identity
 
-NUMERICAL_QUANTITIES = frozenset({"rate_coefficient", "cross_section", "sticking_coefficient"})
+if TYPE_CHECKING:
+    from reactgen.case import Conditions
+
+NUMERICAL_QUANTITIES = frozenset(
+    {"rate_coefficient", "cross_section", "sticking_coefficient", "energy_transfer_coefficient"}
+)
 STATE_QUANTITIES = frozenset(
     {
         "enthalpy_formation_eV",
@@ -40,7 +47,9 @@ REFERENCE_STATE_QUANTITIES = frozenset(
         "structure_identity",
     }
 )
-REACTION_ENERGY_QUANTITIES = frozenset({"delta_e_eV", "delta_h_standard_eV", "delta_g_standard_eV"})
+REACTION_ENERGY_QUANTITIES = frozenset(
+    {"state_energy_difference_eV", "delta_h_standard_eV", "delta_g_eV"}
+)
 REACTION_RECORD_QUANTITIES = frozenset({"threshold_eV", *REACTION_BARRIER_DEFINITIONS})
 SELECTABLE_QUANTITIES = (
     NUMERICAL_QUANTITIES
@@ -49,6 +58,23 @@ SELECTABLE_QUANTITIES = (
     | REACTION_RECORD_QUANTITIES
 )
 METHODS = frozenset({"measured", "evaluated", "calculated", "estimated", "unknown"})
+_Candidate = TypeVar("_Candidate")
+
+
+def ranked_candidates(
+    candidates: Iterable[tuple[_Candidate, tuple[int, ...] | None]], *, prefer: bool
+) -> list[_Candidate]:
+    """Select already eligible, comparable offers by their source ranks.
+
+    Callers own scientific qualification, common scope and rank construction.
+    None excludes an offer; an empty rank is a valid tie. With only restrictions
+    every allowed offer remains. Source-free identities stay with their quantity.
+    """
+    eligible = [(value, rank) for value, rank in candidates if rank is not None]
+    if not eligible:
+        return []
+    best = min(rank for _, rank in eligible)
+    return [value for value, rank in eligible if not prefer or rank == best]
 
 
 @dataclass(frozen=True)
@@ -177,12 +203,37 @@ def _quantity_selection(quantity: str, value: object) -> QuantitySelection:
     return QuantitySelection.from_document(value)
 
 
+def _normalized_request_policies(
+    values: tuple[tuple[DataRequest, QuantitySelection], ...],
+) -> tuple[tuple[DataRequest, QuantitySelection], ...]:
+    if not isinstance(values, tuple) or any(
+        not isinstance(item, tuple)
+        or len(item) != 2
+        or not isinstance(item[0], DataRequest)
+        or not isinstance(item[1], QuantitySelection)
+        for item in values
+    ):
+        raise ValueError("data_selection.requests requires DataRequest/QuantitySelection pairs")
+    requests: dict[str, tuple[DataRequest, QuantitySelection]] = {}
+    for request, policy in values:
+        if request.quantity not in SELECTABLE_QUANTITIES:
+            raise ValueError("data_selection.requests contain unsupported quantity names")
+        request = normalize_request(request)
+        if request.quantity == "structure_identity" and policy.use != "reviewed":
+            raise ValueError("structure inputs do not use numerical qualification overrides")
+        if request.key in requests and requests[request.key][1] != policy:
+            raise ValueError("conflicting data_selection policies for the same complete request")
+        requests[request.key] = request, policy
+    return tuple(requests[key] for key in sorted(requests))
+
+
 @dataclass(frozen=True)
 class DataSelection:
     """An owned, immutable source policy for an analysis and its quantity cache."""
 
     quantities: Mapping[str, QuantitySelection] = field(default_factory=dict)
     targets: Mapping[str, Mapping[str, QuantitySelection]] = field(default_factory=dict)
+    requests: tuple[tuple[DataRequest, QuantitySelection], ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.quantities, Mapping):
@@ -202,6 +253,7 @@ class DataSelection:
                 raise ValueError("data_selection.targets contain unsupported quantity names")
             if any(not isinstance(value, QuantitySelection) for value in policies.values()):
                 raise ValueError("data_selection requires validated QuantitySelection values")
+        object.__setattr__(self, "requests", _normalized_request_policies(self.requests))
         groups = [self.quantities, *self.targets.values()]
         if any(
             group.get("structure_identity", QuantitySelection()).use != "reviewed"
@@ -221,18 +273,34 @@ class DataSelection:
         )
 
     def __deepcopy__(self, memo: dict[int, object]) -> DataSelection:
-        # Both mapping levels are owned; QuantitySelection and its axes are frozen.
+        # Policy mappings and request payloads are owned; selections are frozen.
         return self
 
     @classmethod
     def from_document(cls, value: object) -> DataSelection:
-        data = yamlio.mapping(value, "data_selection", {"quantities", "targets"})
+        data = yamlio.mapping(value, "data_selection", {"quantities", "targets", "requests"})
         quantities = yamlio.mapping(
             data.get("quantities", {}), "data_selection.quantities", set(SELECTABLE_QUANTITIES)
         )
         targets = data.get("targets", {})
         if not isinstance(targets, dict):
             raise ValueError("data_selection.targets must be a mapping")
+        requests = data.get("requests", [])
+        if not isinstance(requests, list):
+            raise ValueError("data_selection.requests must be a list")
+        exact = []
+        for item in requests:
+            entry = yamlio.mapping(item, "data_selection request", {"request", "selection"})
+            request = yamlio.mapping(
+                entry.get("request"),
+                "data_selection request",
+                {"target", "quantity", "related_state", "definition", "conditions", "reference"},
+            )
+            try:
+                target = DataRequest(**request)
+            except TypeError as error:
+                raise ValueError("data_selection request needs target and quantity") from error
+            exact.append((target, _quantity_selection(target.quantity, entry.get("selection"))))
         return cls(
             {name: _quantity_selection(name, value) for name, value in quantities.items()},
             {
@@ -244,10 +312,11 @@ class DataSelection:
                 }
                 for target, policies in targets.items()
             },
+            tuple(exact),
         )
 
     def document(self) -> dict:
-        document = {
+        document: dict = {
             "quantities": {
                 name: policy.document() for name, policy in sorted(self.quantities.items())
             }
@@ -259,10 +328,88 @@ class DataSelection:
                 }
                 for target, policies in sorted(self.targets.items())
             }
+        if self.requests:
+            document["requests"] = [
+                {"request": request.document(), "selection": policy.document()}
+                for request, policy in self.requests
+            ]
         return document
 
     def for_quantity(self, quantity: str, target: str | None = None) -> QuantitySelection | None:
-        return self.targets.get(target or "", {}).get(quantity, self.quantities.get(quantity))
+        if target is not None:
+            return self.for_request(DataRequest(target, quantity))
+        return self.quantities.get(quantity)
+
+    def for_request(self, request: DataRequest) -> QuantitySelection | None:
+        """Select an exact complete request before the target/quantity fallback."""
+        key = normalize_request(request).key
+        return next(
+            (policy for declared, policy in self.requests if declared.key == key),
+            self.targets.get(request.target, {}).get(
+                request.quantity, self.quantities.get(request.quantity)
+            ),
+        )
+
+    def for_leaf(self, request: DataRequest) -> DataSelection:
+        """Bind one request to a leaf evaluator using quantity-only helpers.
+
+        The leaf must not evaluate dependencies or other definitions of this
+        same quantity. Their owners select each complete request separately.
+        """
+        if not any(
+            (declared.target, declared.quantity) == (request.target, request.quantity)
+            for declared, _ in self.requests
+        ):
+            return self
+        policy = self.for_request(request)
+        targets = dict(self.targets)
+        if policy is not None:
+            targets[request.target] = dict(targets.get(request.target, {})) | {
+                request.quantity: policy
+            }
+        # A leaf's minimal helper request must see this bound policy as well.
+        requests = tuple(
+            (declared, selected)
+            for declared, selected in self.requests
+            if (declared.target, declared.quantity) != (request.target, request.quantity)
+        )
+        return replace(self, targets=targets, requests=requests)
+
+    def bound(self, conditions: Conditions) -> DataSelection:
+        """Use the quantity owner's existing condition binding for exact policies."""
+        if not self.requests:
+            return self
+        return replace(
+            self,
+            requests=tuple(
+                (bound_request(request, conditions), policy) for request, policy in self.requests
+            ),
+        )
+
+    def target_quantities(self) -> dict[str, set[str]]:
+        """Declared policy targets, including exact requests; not generated states."""
+        targets = {target: set(policies) for target, policies in self.targets.items()}
+        for request, _ in self.requests:
+            targets.setdefault(request.target, set()).add(request.quantity)
+        return targets
+
+    def for_record_quantity(
+        self, field: str, target: str | None = None, *, request: DataRequest | None = None
+    ) -> QuantitySelection | None:
+        """Find a request policy while evaluating an original record field.
+
+        Input policies use request quantities only. Scientific record owners
+        retain their native fields and explicitly cross this boundary.
+        """
+        quantity = next(
+            (name for name in REACTION_ENERGY_QUANTITIES if source_quantity(name) == field),
+            field,
+        )
+        if request is not None:
+            if request.quantity != quantity or (target is not None and request.target != target):
+                raise ValueError("record selection request has a different target or quantity")
+            return self.for_request(request)
+        return self.for_quantity(quantity, target)
 
     def validate_targets(
         self,
@@ -275,7 +422,7 @@ class DataSelection:
         """Validate requested identities/quantity domains, without evaluating data."""
         state_ids, reaction_ids = set(states), set(reactions)
         reference_ids = set(reference_states)
-        for target, policies in self.targets.items():
+        for target, policies in self.target_quantities().items():
             if target in state_ids:
                 supported = STATE_QUANTITIES
             elif target in reaction_ids:

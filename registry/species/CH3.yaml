@@ -1,24 +1,20 @@
-schema_version: 1
-phase: gas
-id: CH3
-composition:
-  C: 1
-  H: 3
 charge: 0
 classes:
 - neutral
 - molecule
 - radical
-state:
-  kind: ground
-  label: X
+composition:
+  C: 1
+  H: 3
+id: CH3
 metadata:
   notes:
   - Gas-phase ground species target added for reusable thermochemistry. The NASA fit
     does not approve state existence, population, lifetime, or reaction channels.
+  source_state_label: X
+phase: gas
 records:
-- evidence_tier: imported
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -32,11 +28,12 @@ records:
       source: registry:CH3
       source_declaration: registry:CH3
       status: imported
+      tier: imported
       unit: eV
       value: 0.0
-      evidence_tier: imported
   provenance:
     source_id: registry:CH3
+  record_id: local-state:33c0691ae59f7bfe47d6
   review_scope:
   - excitation_energy_eV
   source:
@@ -46,10 +43,6 @@ records:
     kind: ground
     label: X
   species: H3C@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: imported
   thermo:
     high:
@@ -137,10 +130,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:33c0691ae59f7bfe47d6
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: imported
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -215,9 +212,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 1.5225025398735614
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       CH3, L11/89
@@ -287,8 +284,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: H3C@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

@@ -9,16 +9,17 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import calculation_payloads, quantity_payload, saved_quantities
 
 from reactgen import adopt, derive, export, ingest, yamlio
 from reactgen.assessment import assess_state_thermochemistry, evaluate
 from reactgen.case import Case, Conditions, Limits, RequestedReaction
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.data_requests import DataRequest
-from reactgen.evidence import EvidenceCatalog, StateEvidence, registry_state_candidate
+from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess as assess_quantity
+from reactgen.quantities import resolve as resolve_quantity
 from reactgen.records import (
     FormationReference,
     Property,
@@ -28,7 +29,7 @@ from reactgen.records import (
     normalized_property,
     state_record_payload,
 )
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_state_candidate
 from reactgen.selection import DataSelection
 from reactgen.thermo import formation_delta, formation_reference
 
@@ -76,29 +77,29 @@ def _thermal_evaluation(channel, candidates, states, conditions, *, quantities=(
     )
     evaluation = evaluate(candidates, catalog, conditions)
     for quantity in quantities:
-        assess_quantity(
+        resolve_quantity(
             DataRequest(channel.id, quantity),
             candidates=candidates,
             evaluation=evaluation,
             catalog=catalog,
             conditions=conditions,
-        )
+        ).document()
     return (
         evaluation.reaction_assessments[channel.id]["thermochemistry"],
-        evaluation.thermochemical_calculations[channel.id],
+        calculation_payloads(evaluation, channel.id),
     )
 
 
 def _analyze_formation(case, catalog, target, *, quantities=("delta_h_eV",)):
     analysis = analyze(case, catalog)
     for quantity in quantities:
-        assess_quantity(
+        resolve_quantity(
             DataRequest(target, quantity),
             candidates=analysis.candidates,
             evaluation=analysis.evaluation,
             catalog=catalog,
             conditions=Conditions.from_document(analysis.input["conditions"]),
-        )
+        ).document()
     return analysis
 
 
@@ -188,9 +189,9 @@ def test_zero_kelvin_gas_difference_can_retain_an_unstated_pressure(tmp_path):
     )
     saved = export.read(tmp_path, verify_views=True)
     row = next(item for item in saved["reactions"] if item["id"] == requested.candidate.id)
-    calculations = row["thermochemical_calculations"]
+    calculations = saved_quantities(saved, row["id"])
     formation = calculations["delta_h_eV"]
-    assert formation["status"] == "computed"
+    assert formation["status"] == "available"
     assert formation["value"] == pytest.approx(1.6)
     assert formation["conditions"] == {"delta_h_reference_temperature_K": 0}
     assert {item["record_ref"] for item in formation["inputs"]} == {
@@ -198,7 +199,8 @@ def test_zero_kelvin_gas_difference_can_retain_an_unstated_pressure(tmp_path):
         calculation_record_reference(molecule),
     }
     assert calculations["state_energy_difference_eV"]["value"] == pytest.approx(1.6)
-    assert row["assessments"]["energy"]["verdict"] == "pass"
+    assert row["assessments"]["energy"]["verdict"] == "unknown"
+    assert calculations["collision_energy_margin_eV"]["status"] != "available"
     assert calculations["delta_h_standard_eV"]["status"] == "unavailable"
     assert calculations["delta_g_eV"]["status"] == "unavailable"
     assert calculations["equilibrium_constant_number_density"]["status"] == "unavailable"
@@ -366,7 +368,7 @@ def test_distinct_complete_references_are_saved_as_alternatives(tmp_path):
     export.write(path, result)
     saved = export.read(path, verify_views=True)
     row = next(item for item in saved["reactions"] if item["id"] == requested.candidate.id)
-    calculation = row["thermochemical_calculations"]["delta_h_eV"]
+    calculation = saved_quantities(saved, row["id"])["delta_h_eV"]
     assert calculation["status"] == "unavailable"
     assert {item["responsibility"] for item in calculation["requirements"]} == {"source_selection"}
     assert {
@@ -395,7 +397,7 @@ def test_distinct_complete_references_are_saved_as_alternatives(tmp_path):
         EvidenceCatalog(state_records=(*zero_records, *records)),
         requested.candidate.id,
     )
-    answer = selected.evaluation.thermochemical_calculations[requested.candidate.id]["delta_h_eV"]
+    answer = quantity_payload(selected.evaluation, requested.candidate.id, "delta_h_eV")
     assert answer.value == 2.0
     assert answer.conditions["delta_h_reference_temperature_K"] == 0
 
@@ -597,30 +599,30 @@ def test_reference_survives_normalization_ingest_adopt_and_reload(tmp_path: Path
         yamlio.dump(
             {
                 "records": [state_record_payload(original)],
-                "snapshot_version": 1,
+                "snapshot_version": 3,
                 "kind": "scientific_records",
             }
         ),
         encoding="utf-8",
     )
-    overlay = tmp_path / "overlay.yaml"
+    overlay = tmp_path / "matching" / "overlay.yaml"
     bundle = tmp_path / "result"
     export.write(
         bundle,
         analyze(
             Case("reference", ("F",), Conditions(), limits=Limits(max_atoms=1, max_depth=1)),
-            EvidenceCatalog.load(root),
+            EvidenceCatalog.load_paths((root,)),
         ),
     )
-    ingest.ingest(snapshot, bundle, overlay)
-    actual = EvidenceCatalog.load(root, overlay=overlay).state(original.candidate)
+    ingest.ingest(snapshot, bundle, overlay.parent)
+    actual = EvidenceCatalog.load_paths((root, overlay)).state(original.candidate)
     assert any(
         item.properties["enthalpy_formation_eV"].formation_reference == reference
         for item in actual.records
         if "enthalpy_formation_eV" in item.properties
     )
     adopt.adopt(overlay, root)
-    saved = EvidenceCatalog.load(root).state(original.candidate)
+    saved = EvidenceCatalog.load_paths((root,)).state(original.candidate)
     assert [
         item.properties["enthalpy_formation_eV"].formation_reference
         for item in saved.records

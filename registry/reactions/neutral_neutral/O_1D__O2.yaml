@@ -2,36 +2,19 @@ channels:
 - data:
     datasets:
     - channel_scope: product_resolved
-      evidence_tier: derived
+      form: arrhenius
       id: ds_O1D_O2_quenching_b1Sigma_rate_O3P_term_jpl_25_1
       independent_variable: gas_temperature
       kind: rate_coefficient
       method: evaluated
-      notes:
-      - Branch rate is the evaluated total disappearance rate multiplied by the recommended
-        0.80 yield.
-      - Ea in K denotes Ea/kB; the negative value gives exp(+55/T). Tref=298 K is
-        a normalization convention with b=0.
       observable: reaction_rate
       parameter_units:
         A: m3/s
         Ea: K
-        branching_fraction: '1'
-        branching_fraction_uncertainty: '1'
-        source_f_298_K: '1'
-        source_g_K: K
-        source_total_A: cm3/s
-        total_A: m3/s
       parameters:
         A: 2.64e-17
         Ea: -55.0
         b: 0.0
-        branching_fraction: 0.8
-        branching_fraction_uncertainty: 0.2
-        source_f_298_K: 1.1
-        source_g_K: 10.0
-        source_total_A: 3.3e-11
-        total_A: 3.3e-17
       reaction_order: 2
       reference_temperature_K: 298.0
       review_scope:
@@ -59,7 +42,78 @@ channels:
         url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
         value_origin: Nominal electronic-term channel rate derived from evaluated
           O(1D) loss times its recommended electronic-product branching fraction.
+      source_declaration:
+        channel_scope: product_resolved
+        evidence_tier: derived
+        form: arrhenius
+        id: ds_O1D_O2_quenching_b1Sigma_rate_O3P_term_jpl_25_1
+        independent_variable: gas_temperature
+        kind: rate_coefficient
+        method: evaluated
+        notes:
+        - Branch rate is the evaluated total disappearance rate multiplied by the
+          recommended 0.80 yield.
+        - Ea in K denotes Ea/kB; the negative value gives exp(+55/T). Tref=298 K is
+          a normalization convention with b=0.
+        observable: reaction_rate
+        parameter_units:
+          A: m3/s
+          Ea: K
+          branching_fraction: '1'
+          branching_fraction_uncertainty: '1'
+          source_f_298_K: '1'
+          source_g_K: K
+          source_total_A: cm3/s
+          total_A: m3/s
+        parameters:
+          A: 2.64e-17
+          Ea: -55.0
+          b: 0.0
+          branching_fraction: 0.8
+          branching_fraction_uncertainty: 0.2
+          source_f_298_K: 1.1
+          source_g_K: 10.0
+          source_total_A: 3.3e-11
+          total_A: 3.3e-17
+        reaction_order: 2
+        reference_temperature_K: 298.0
+        review_scope:
+        - rate_coefficient
+        source:
+          accessed_date: '2026-10-12'
+          applicability_review: Note A3 recommends 100-400 K; the Table 1A experimental-data
+            range 104-424 K is retained separately and is not a validity interval.
+          citation: Burkholder et al., NASA/JPL Evaluation 20, JPL Publication 25-1
+            (2025), Table 1A, pp. 1-7 and Note A3, pp. 1-15 to 1-16.
+          collection: evaluated_gas_kinetics
+          experimental_temperature_range_K: 104-424
+          product_state_scope: O(3P) fine-structure products summed over J; O2 electronic
+            product yield summed over vibration. No J- or v-resolved branch is inferred.
+          provider: NASA_JPL
+          record_id: A3
+          release: 25-1
+          rights_review: Four factual evaluated expressions and their derivations
+            are transcribed; original PDF pages, tables, and prose are not redistributed.
+          source_file_sha256: 835496c8fd180b29ff9fc456e038dc8fd34e829e5f6e00346b0837ad71b4169c
+          source_id: JPL-25-1:A3
+          source_type: evaluated_kinetics
+          total_rate_uncertainty: 'Table 1A: f(T)=1.10 exp(10 K * abs(1/T - 1/298
+            K)); total-rate uncertainty is not combined with branching uncertainty.'
+          url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
+          value_origin: Nominal electronic-term channel rate derived from evaluated
+            O(1D) loss times its recommended electronic-product branching fraction.
+        status: literature_supported
+        uncertainty:
+          note: Source branching fraction is 0.80 +/- 0.20; no combined channel-rate
+            uncertainty is assigned.
+        unit: m3/s
+        validity:
+          maximum: 400.0
+          minimum: 100.0
+          quantity: gas_temperature
+          unit: K
       status: literature_supported
+      tier: derived
       uncertainty:
         note: Source branching fraction is 0.80 +/- 0.20; no combined channel-rate
           uncertainty is assigned.
@@ -69,7 +123,6 @@ channels:
         minimum: 100.0
         quantity: gas_temperature
         unit: K
-      form: arrhenius
   id: O1D_O2_quenching_O2_b1Sigma_O3P_term
   method: evaluated
   products:
@@ -77,20 +130,6 @@ channels:
     species: O_3P
   - n: 1
     species: O2_b1Sigma
-  review_scope:
-  - channel_assertion
-  status: literature_supported
-  source_declaration:
-    original_process: reactive_scattering
-  transformation:
-    kind: two_level_transition
-    initial:
-    - O_1D
-    - O2
-    final:
-    - O_3P
-    - O2_b1Sigma
-  type: level_transfer
   provenance:
     accessed_date: '2026-10-12'
     citation: Burkholder et al., NASA/JPL Evaluation 20, JPL Publication 25-1 (2025),
@@ -105,41 +144,41 @@ channels:
     source_id: JPL-25-1:A3
     source_type: evaluated_kinetics
     url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
+  review_scope:
+  - channel_assertion
+  source_declaration:
+    original_process: reactive_scattering
+  status: literature_supported
+  transformation:
+    final:
+    - O_3P
+    - O2_b1Sigma
+    initial:
+    - O_1D
+    - O2
+    kind: two_level_transition
+  type: level_transfer
+  reactants:
+  - species: O_1D
+    n: 1.0
+  - species: O2
+    n: 1.0
 - data:
     datasets:
     - channel_scope: product_resolved
-      evidence_tier: derived
+      form: arrhenius
       id: ds_O1D_O2_quenching_a1Delta_rate_O3P_term_jpl_25_1
       independent_variable: gas_temperature
       kind: rate_coefficient
       method: evaluated
-      notes:
-      - The 0.20 branch is the balance of the evaluated b1Sigma yield and therefore
-        has a 0.0-0.4 range.
-      - Ea in K denotes Ea/kB; the negative value gives exp(+55/T). Tref=298 K is
-        a normalization convention with b=0.
       observable: reaction_rate
       parameter_units:
         A: m3/s
         Ea: K
-        branching_fraction: '1'
-        branching_fraction_maximum: '1'
-        branching_fraction_minimum: '1'
-        source_f_298_K: '1'
-        source_g_K: K
-        source_total_A: cm3/s
-        total_A: m3/s
       parameters:
         A: 6.6e-18
         Ea: -55.0
         b: 0.0
-        branching_fraction: 0.2
-        branching_fraction_maximum: 0.4
-        branching_fraction_minimum: 0.0
-        source_f_298_K: 1.1
-        source_g_K: 10.0
-        source_total_A: 3.3e-11
-        total_A: 3.3e-17
       reaction_order: 2
       reference_temperature_K: 298.0
       review_scope:
@@ -169,7 +208,82 @@ channels:
         url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
         value_origin: Nominal electronic-term channel rate derived from evaluated
           O(1D) loss times its recommended electronic-product branching fraction.
+      source_declaration:
+        channel_scope: product_resolved
+        evidence_tier: derived
+        form: arrhenius
+        id: ds_O1D_O2_quenching_a1Delta_rate_O3P_term_jpl_25_1
+        independent_variable: gas_temperature
+        kind: rate_coefficient
+        method: evaluated
+        notes:
+        - The 0.20 branch is the balance of the evaluated b1Sigma yield and therefore
+          has a 0.0-0.4 range.
+        - Ea in K denotes Ea/kB; the negative value gives exp(+55/T). Tref=298 K is
+          a normalization convention with b=0.
+        observable: reaction_rate
+        parameter_units:
+          A: m3/s
+          Ea: K
+          branching_fraction: '1'
+          branching_fraction_maximum: '1'
+          branching_fraction_minimum: '1'
+          source_f_298_K: '1'
+          source_g_K: K
+          source_total_A: cm3/s
+          total_A: m3/s
+        parameters:
+          A: 6.6e-18
+          Ea: -55.0
+          b: 0.0
+          branching_fraction: 0.2
+          branching_fraction_maximum: 0.4
+          branching_fraction_minimum: 0.0
+          source_f_298_K: 1.1
+          source_g_K: 10.0
+          source_total_A: 3.3e-11
+          total_A: 3.3e-17
+        reaction_order: 2
+        reference_temperature_K: 298.0
+        review_scope:
+        - rate_coefficient
+        source:
+          accessed_date: '2026-10-12'
+          applicability_review: Note A3 recommends 100-400 K; the Table 1A experimental-data
+            range 104-424 K is retained separately and is not a validity interval.
+          branching_relation: The a1Delta yield is the complement of the b1Sigma yield,
+            not an independent branch measurement.
+          citation: Burkholder et al., NASA/JPL Evaluation 20, JPL Publication 25-1
+            (2025), Table 1A, pp. 1-7 and Note A3, pp. 1-15 to 1-16.
+          collection: evaluated_gas_kinetics
+          experimental_temperature_range_K: 104-424
+          product_state_scope: O(3P) fine-structure products summed over J; O2 electronic
+            product yield summed over vibration. No J- or v-resolved branch is inferred.
+          provider: NASA_JPL
+          record_id: A3
+          release: 25-1
+          rights_review: Four factual evaluated expressions and their derivations
+            are transcribed; original PDF pages, tables, and prose are not redistributed.
+          source_file_sha256: 835496c8fd180b29ff9fc456e038dc8fd34e829e5f6e00346b0837ad71b4169c
+          source_id: JPL-25-1:A3
+          source_type: evaluated_kinetics
+          total_rate_uncertainty: 'Table 1A: f(T)=1.10 exp(10 K * abs(1/T - 1/298
+            K)); total-rate uncertainty is not combined with branching uncertainty.'
+          url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
+          value_origin: Nominal electronic-term channel rate derived from evaluated
+            O(1D) loss times its recommended electronic-product branching fraction.
+        status: literature_supported
+        uncertainty:
+          note: Source branching fraction is 0.20 with range 0.0-0.4; no combined
+            channel-rate uncertainty is assigned.
+        unit: m3/s
+        validity:
+          maximum: 400.0
+          minimum: 100.0
+          quantity: gas_temperature
+          unit: K
       status: literature_supported
+      tier: derived
       uncertainty:
         note: Source branching fraction is 0.20 with range 0.0-0.4; no combined channel-rate
           uncertainty is assigned.
@@ -179,7 +293,6 @@ channels:
         minimum: 100.0
         quantity: gas_temperature
         unit: K
-      form: arrhenius
   id: O1D_O2_quenching_O2_a1Delta_O3P_term
   method: evaluated
   products:
@@ -187,20 +300,6 @@ channels:
     species: O_3P
   - n: 1
     species: O2_a1Delta
-  review_scope:
-  - channel_assertion
-  status: literature_supported
-  source_declaration:
-    original_process: reactive_scattering
-  transformation:
-    kind: two_level_transition
-    initial:
-    - O_1D
-    - O2
-    final:
-    - O_3P
-    - O2_a1Delta
-  type: level_transfer
   provenance:
     accessed_date: '2026-10-12'
     citation: Burkholder et al., NASA/JPL Evaluation 20, JPL Publication 25-1 (2025),
@@ -215,6 +314,25 @@ channels:
     source_id: JPL-25-1:A3
     source_type: evaluated_kinetics
     url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
+  review_scope:
+  - channel_assertion
+  source_declaration:
+    original_process: reactive_scattering
+  status: literature_supported
+  transformation:
+    final:
+    - O_3P
+    - O2_a1Delta
+    initial:
+    - O_1D
+    - O2
+    kind: two_level_transition
+  type: level_transfer
+  reactants:
+  - species: O_1D
+    n: 1.0
+  - species: O2
+    n: 1.0
 metadata:
   notes:
   - Earlier JPL Evaluation 19-5, Note A3, reports electronic-term yields; no J=2 channel
@@ -223,9 +341,7 @@ metadata:
     rate and sum to unit branching at the recommended values.
   - Current Note A3 validity is 100-400 K. Fine-structure, vibrational branching,
     and correlated channel-rate uncertainties are not independently determined.
-  status: curated
 pair:
-  family: neutral_neutral
+  family: neutral
   projectile: O_1D
   target: O2
-schema_version: 1

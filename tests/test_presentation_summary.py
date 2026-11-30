@@ -48,7 +48,10 @@ def test_cli_leads_with_targets_and_saved_values_then_next_work_and_files(
     output = capsys.readouterr().out
     saved = export.read(tmp_path)
     assert output.startswith("Targets: Ar\nConditions: none supplied\n")
-    assert f"Usable coefficients: {saved['summary']['data_use'].get('coefficient', 0)}" in output
+    assert "rate_coefficient" not in saved["summary"]["quantities"]
+    assert "Rate coefficient requests available:" not in output
+    energy = saved["summary"]["judgments"]["reactions"]["energy"]
+    assert f"Collision-energy check: {energy.get('pass', 0)} pass" in output
     assert output.index("Results:") < output.index("Optional graphs and source inspection:")
     assert str(tmp_path / "judgments") in output
     assert "--kind pathway --target STATE_ID" in output

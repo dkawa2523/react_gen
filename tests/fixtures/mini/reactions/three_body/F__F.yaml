@@ -1,36 +1,120 @@
-schema_version: 1
-pair:
-  family: three_body
-  projectile: F
-  target: F
 channels:
-- id: F_F_M_recombination
-  type: recombination
-  third_body: M
-  products:
-  - species: F2
-    n: 1
-  status: curated
-  data:
+- data:
     datasets:
-    - id: ds_F_F_M_recombination
+    - form: arrhenius
+      id: ds_F_F_M_recombination
       kind: rate_coefficient
-      unit: m6/s
+      parameter_units:
+        Ea: eV
       parameters:
         A: 1.0e-45
-        n: -1.0
-        T_ref: 300.0
-        Ea_eV: 0.0
-      validity:
-        minimum: 200.0
-        maximum: 1000.0
-        unit: K
-      uncertainty:
-        factor: 2.0
-      source:
-        source_type: fixture
-        citation: synthetic test value
-      status: curated
-      form: arrhenius
+        Ea: 0.0
+        b: -1.0
+      reference_temperature_K: 300.0
       review_scope:
       - rate_coefficient
+      source:
+        citation: synthetic test value
+        source_type: fixture
+      source_declaration:
+        form: arrhenius
+        id: ds_F_F_M_recombination
+        kind: rate_coefficient
+        parameters:
+          A: 1.0e-45
+          Ea_eV: 0.0
+          T_ref: 300.0
+          n: -1.0
+        review_scope:
+        - rate_coefficient
+        source:
+          citation: synthetic test value
+          source_type: fixture
+        status: curated
+        uncertainty:
+          factor: 2.0
+        unit: m6/s
+        validity:
+          maximum: 1000.0
+          minimum: 200.0
+          unit: K
+      status: curated
+      uncertainty:
+        factor: 2.0
+      unit: m6/s
+      validity:
+        maximum: 1000.0
+        minimum: 200.0
+        unit: K
+  id: F_F_M_recombination
+  products:
+  - n: 1
+    species: F2
+  status: curated
+  third_body: M
+  type: three_body_association
+  source_declaration:
+    data:
+      datasets:
+      - form: arrhenius
+        id: ds_F_F_M_recombination
+        kind: rate_coefficient
+        parameter_units:
+          Ea: eV
+        parameters:
+          A: 1.0e-45
+          Ea: 0.0
+          b: -1.0
+        reference_temperature_K: 300.0
+        review_scope:
+        - rate_coefficient
+        source:
+          citation: synthetic test value
+          source_type: fixture
+        source_declaration:
+          form: arrhenius
+          id: ds_F_F_M_recombination
+          kind: rate_coefficient
+          parameters:
+            A: 1.0e-45
+            Ea_eV: 0.0
+            T_ref: 300.0
+            n: -1.0
+          review_scope:
+          - rate_coefficient
+          source:
+            citation: synthetic test value
+            source_type: fixture
+          status: curated
+          uncertainty:
+            factor: 2.0
+          unit: m6/s
+          validity:
+            maximum: 1000.0
+            minimum: 200.0
+            unit: K
+        status: curated
+        uncertainty:
+          factor: 2.0
+        unit: m6/s
+        validity:
+          maximum: 1000.0
+          minimum: 200.0
+          unit: K
+    id: F_F_M_recombination
+    products:
+    - n: 1
+      species: F2
+    status: curated
+    third_body: M
+    type: recombination
+    source: {}
+  reactants:
+  - species: F
+    n: 1.0
+  - species: F
+    n: 1.0
+pair:
+  family: neutral
+  projectile: F
+  target: F

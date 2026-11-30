@@ -1,84 +1,245 @@
-schema_version: 1
+channels:
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 0.0
+      status: curated
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_Ar_elastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: Ar
+  status: curated
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 0.0
+        status: curated
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_Ar_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: Ar
+    status: curated
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 11.6
+      status: curated
+      tier: curated
+      unit: eV
+      value: 11.6
+  id: e_Ar_excitation_4s_lumped
+  notes:
+  - The excited manifold is a tracked species, so stepwise ionization and pooling
+    are reachable rather than silently absent.
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: Ar_4s
+  status: curated
+  type: excitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 11.6
+        status: curated
+        tier: curated
+        unit: eV
+        value: 11.6
+    id: e_Ar_excitation_4s_lumped
+    notes:
+    - The excited manifold is a tracked species, so stepwise ionization and pooling
+      are reachable rather than silently absent.
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: Ar_4s
+    status: curated
+    type: excitation
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance:
+        citation: Ar ground-ionization candidate; the declared internal-energy threshold
+          follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+        source_id: registry:e_Ar_ionization
+        source_type: registry_model
+        url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+      review_scope:
+      - threshold_eV
+      source: Ar ground-ionization candidate; the declared internal-energy threshold
+        follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: Ar ground-ionization candidate; the declared internal-energy threshold
+            follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+          source_id: registry:e_Ar_ionization
+          source_type: registry_model
+          url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+        review_scope:
+        - threshold_eV
+        source: Ar ground-ionization candidate; the declared internal-energy threshold
+          follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+        status: curated
+        unit: eV
+        value: 15.7596119
+      status: curated
+      tier: curated
+      unit: eV
+      value: 15.7596119
+  id: e_Ar_ionization
+  notes:
+  - The threshold declaration refers to the NIST ASD ionization energy (L9217); it
+    does not report a measured electron-impact cross-section onset.
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: Ar+
+  provenance:
+    citation: Ar ground-ionization candidate; the declared internal-energy threshold
+      follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+    source_id: registry:e_Ar_ionization
+    source_type: registry_model
+    url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+  status: curated
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: Ar ground-ionization candidate; the declared internal-energy threshold
+            follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+          source_id: registry:e_Ar_ionization
+          source_type: registry_model
+          url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+        review_scope:
+        - threshold_eV
+        source: Ar ground-ionization candidate; the declared internal-energy threshold
+          follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: Ar ground-ionization candidate; the declared internal-energy
+              threshold follows NIST ASD 5.12 L9217. A measured cross-section onset
+              is not acquired.
+            source_id: registry:e_Ar_ionization
+            source_type: registry_model
+            url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+          review_scope:
+          - threshold_eV
+          source: Ar ground-ionization candidate; the declared internal-energy threshold
+            follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+          status: curated
+          unit: eV
+          value: 15.7596119
+        status: curated
+        tier: curated
+        unit: eV
+        value: 15.7596119
+    id: e_Ar_ionization
+    notes:
+    - The threshold declaration refers to the NIST ASD ionization energy (L9217);
+      it does not report a measured electron-impact cross-section onset.
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: Ar+
+    provenance: &id001
+      citation: Ar ground-ionization candidate; the declared internal-energy threshold
+        follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
+      source_id: registry:e_Ar_ionization
+      source_type: registry_model
+      url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
+    status: curated
+    type: ionization
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: Ar
+    n: 1.0
+metadata:
+  notes:
+  - Compact electron-Ar set for network generation; replace with state-resolved LXCat/Phelps
+    assets for EEDF/rate work.
 pair:
   family: electron
   projectile: e
   target: Ar
-channels:
-- id: e_Ar_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: Ar
-    n: 1
-  status: curated
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-- id: e_Ar_excitation_4s_lumped
-  type: excitation
-  products:
-  - species: e
-    n: 1
-  - species: Ar_4s
-    n: 1
-  status: curated
-  notes:
-  - The excited manifold is a tracked species, so stepwise ionization and pooling
-    are reachable rather than silently absent.
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 11.6
-      evidence_tier: curated
-- id: e_Ar_ionization
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: Ar+
-    n: 1
-  status: curated
-  energy_properties:
-    threshold_eV:
-      value: 15.7596119
-      unit: eV
-      source: Ar ground-ionization candidate; the declared internal-energy threshold
-        follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
-      provenance:
-        citation: Ar ground-ionization candidate; the declared internal-energy threshold
-          follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
-        url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
-        source_id: registry:e_Ar_ionization
-        source_type: registry_model
-      method: unknown
-      review_scope:
-      - threshold_eV
-      status: curated
-      evidence_tier: curated
-  provenance:
-    source_type: registry_model
-    source_id: registry:e_Ar_ionization
-    citation: Ar ground-ionization candidate; the declared internal-energy threshold
-      follows NIST ASD 5.12 L9217. A measured cross-section onset is not acquired.
-    url: https://physics.nist.gov/cgi-bin/ASD/ie.pl?at_num_out=on&biblio=on&e_out=0&el_name_out=on&level_out=on&seq_out=on&shells_out=on&spectra=Ar&unc_out=on&units=1
-  notes:
-  - The threshold declaration refers to the NIST ASD ionization energy (L9217); it
-    does not report a measured electron-impact cross-section onset.
-metadata:
-  status: curated
-  notes:
-  - Compact electron-Ar set for network generation; replace with state-resolved LXCat/Phelps
-    assets for EEDF/rate work.

@@ -3,34 +3,61 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 
 from reactgen.balance import Balance, conservation, retained_nuclide_correspondence
-from reactgen.chemistry import electron_partition_process, merge, subtract
+from reactgen.chemistry import (
+    electron_partition_process,
+    merge,
+    parse_equation,
+    parse_state_id,
+    single_charge_partition,
+    subtract,
+)
+from reactgen.fragmentation import (
+    HEAVY_FRAGMENT_MODES as _HEAVY_FRAGMENTS,
+)
+from reactgen.fragmentation import (
+    canonical_fragment_reaction,
+    collision_fragment_matches,
+    collision_fragment_pattern,
+)
 from reactgen.model import (
     ELECTRON,
     Assessment,
-    CandidateSet,
+    EquationKey,
+    QuantityCalculation,
     ReactionCandidate,
     Requirement,
     StateCandidate,
-    ThermochemicalCalculation,
     binary_collision_partners,
+    canonical_family,
+    canonical_process,
+    event_description_processes,
     has_negative_electron_count,
+    internal_transition_axis,
+    reaction_id,
     reaction_scope_processes,
     validate_stoichiometric_terms,
 )
 from reactgen.structure import (
+    abstraction_transfer_roles,
     charge_target_correspondence,
-    physical_state_key,
     resonant_charge_correspondence,
-    state_domains_overlap,
+    same_fully_assigned_level,
     validate_graph_transformation,
+)
+from reactgen.structure import (
+    internal_state_change as _internal_state_change,
+)
+from reactgen.structure import (
+    same_nuclei as _same_nuclei,
 )
 from reactgen.transformations import (
     INPUT_ROLES,
     OUTPUT_ROLES,
+    combine_transformations,
     state_role_bindings,
     transformation_witnesses,
 )
@@ -39,16 +66,6 @@ VERDICT_PASS = "pass"  # noqa: S105 - scientific verdict, not a credential
 VERDICT_FAIL = "fail"
 VERDICT_UNKNOWN = "unknown"
 VERDICT_NA = "not_applicable"
-
-
-def assess_consistency(reaction: ReactionCandidate, candidates: CandidateSet) -> Assessment:
-    """Check bookkeeping and the declared process pattern, not physical occurrence."""
-    result, process = equation_assessment(
-        reaction, candidates.states, checked_balance(reaction, candidates.states)
-    )
-    return directional_level_consistency(
-        reaction, candidates.states, result, process.level_transitions
-    )
 
 
 def checked_balance(
@@ -153,7 +170,16 @@ _GROUP_TRANSFER_PROCESSES = {"net_group_transfer", "ligand_transfer"}
 
 def _unresolved_process_pattern(reaction: ReactionCandidate, charge_conserved: bool) -> Assessment:
     process = reaction.process
-    if reaction.third_body is None and process in _LOCAL_GRAPH_PRODUCTS:
+    if process in {"v_t_relaxation", "r_t_relaxation"}:
+        message = "the initial/final quantum assignments do not establish a pure relaxation axis"
+        requirement = Requirement(
+            "external_models",
+            reaction.id,
+            "relaxation_axis_correspondence",
+            "resolve both endpoint quantum assignments; combined-axis or parity-only changes "
+            "require their own internal-transfer model",
+        )
+    elif reaction.third_body is None and process in _LOCAL_GRAPH_PRODUCTS:
         message = "the local bond transformation requires compatible structures and atom mapping"
         requirement = Requirement("identity", reaction.id, "bond_transformation", message)
     elif reaction.third_body is None and process in _SURFACE_PROCESSES:
@@ -358,7 +384,6 @@ def isotope_inventory_requirements(conservation: Assessment) -> tuple[Requiremen
 class _Participants:
     left: list[StateCandidate]
     right: list[StateCandidate]
-    right_inventory: tuple[tuple[StateCandidate, float], ...]
     left_n: float
     right_n: float
     left_e: float
@@ -366,6 +391,7 @@ class _Participants:
     same_composition: bool
     same_species: bool
     integer_molecularity: bool
+    right_inventory: tuple[tuple[StateCandidate, float], ...]
 
     @property
     def one_parent(self) -> bool:
@@ -408,7 +434,6 @@ def _participants(
     return _Participants(
         sides[0],
         sides[1],
-        tuple((states[name], n) for name, n in products if name != ELECTRON),
         sum(term.n for term in reaction.reactants if term.species != ELECTRON),
         sum(term.n for term in reaction.products if term.species != ELECTRON),
         sum(term.n for term in reaction.reactants if term.species == ELECTRON),
@@ -416,6 +441,7 @@ def _participants(
         bags[0] == bags[1],
         reactants == products,
         all(float(term.n).is_integer() for term in (*reaction.reactants, *reaction.products)),
+        tuple((states[name], count) for name, count in products if name != ELECTRON),
     )
 
 
@@ -447,6 +473,520 @@ class ProcessMatch:
     pattern: bool | None
     level_transitions: tuple[tuple[str, str], ...] = ()
     collision_roles: tuple[CollisionRoles, ...] = ()
+    # Verdicts follow transformation_witnesses order, from the original match;
+    # consumers must not replay native graphs just to filter role alternatives.
+    transformation_patterns: tuple[bool | None, ...] = ()
+
+
+def internal_state_preserving_pairs(
+    reaction: ReactionCandidate,
+    states: Mapping[str, StateCandidate],
+    match: ProcessMatch,
+) -> tuple[tuple[str, str], ...]:
+    """Project internal holding premises of an already matched event model.
+
+    A repeated pair represents repeated participant occurrences. Only pairs
+    common to every applicable retained role assignment are returned. Equal species in
+    an equation, or an unassigned microscopic change inside a term/group,
+    do not establish internal preservation. An unresolved graph replay does
+    not discard an independently matched spectator role. This projection
+    neither replays graph identity nor establishes a new process match. The
+    existing binary holding models do not cover an additional third body.
+    """
+    if match.pattern is False or reaction.third_body is not None:
+        return ()
+    participants = _participants(reaction, states)
+    if reaction.process == "elastic":
+        return (
+            tuple(sorted((state.id, state.id) for state in participants.left))
+            if match.pattern is True
+            else ()
+        )
+    if match.collision_roles:
+        options = (
+            tuple(
+                (initial, final)
+                for initial, final in (
+                    (roles.target, roles.product),
+                    (roles.partner, roles.partner_product),
+                )
+                if states[initial].key == states[final].key
+            )
+            for roles in match.collision_roles
+        )
+    else:
+        declarations = (
+            transformation_witnesses(reaction.transformation)
+            if reaction.transformation
+            else (None,)
+        )
+        if len(declarations) != len(match.transformation_patterns):
+            return ()
+        options = (
+            pairs
+            for declared, pattern in zip(declarations, match.transformation_patterns, strict=True)
+            if pattern is not False
+            for pairs in _internal_holding_options(
+                reaction, states, participants, declared, pattern
+            )
+        )
+    common = None
+    for pairs in options:
+        counts = Counter(pairs)
+        common = counts if common is None else common & counts
+    return tuple(sorted(common.elements())) if common is not None else ()
+
+
+def _internal_holding_options(
+    reaction: ReactionCandidate,
+    states: Mapping[str, StateCandidate],
+    participants: _Participants,
+    declared: dict | None,
+    declared_pattern: bool | None,
+) -> Iterator[tuple[tuple[str, str], ...]]:
+    mode = _HEAVY_FRAGMENTS.get(reaction.process)
+    roles: Iterator[tuple[StateCandidate, object, StateCandidate, StateCandidate]]
+    if mode in {"holding", "detachment"}:
+        roles = collision_fragment_matches(reaction, states, declared)
+    elif (
+        reaction.process in {"ionization", "collision_ionization"}
+        and declared is not None
+        and declared.get("kind") in {"collision_ionization", "collision_partition"}
+    ):
+        # Ionization can also change the collider's internal state. Its
+        # explicit unchanged-collider assignment is required here.
+        roles = (
+            _collision_ionization_matches(reaction, participants, declared)
+            if declared.get("kind") == "collision_ionization"
+            else collision_fragment_matches(reaction, states, declared)
+        )
+    elif declared is not None and declared.get("kind") == "level_transition":
+        collider = declared.get("collider")
+        if collider is not None and declared_pattern is True:
+            yield ((collider, collider),)
+        else:
+            yield ()
+        return
+    else:
+        yield ()
+        return
+    # False declarations have already been excluded using the original
+    # process proof. A still-possible role without a holding proof must remain
+    # an empty set, just like a matched internally changing spectator.
+    found = False
+    for _, _, collider, counterpart in roles:
+        found = True
+        yield ((collider.id, counterpart.id),) if collider.key == counterpart.key else ()
+    if not found:
+        yield ()
+
+
+def reaction_declaration_matches(
+    declaration: dict[str, str | None],
+    target: ReactionCandidate,
+    *,
+    comparison: Callable[[EquationKey], EquationKey] | None = None,
+) -> bool:
+    """Compare explicit target assertions; never interpret a source's free-text declaration.
+
+    Missing fields make no assertion. An enclosing channel supplies the context,
+    while every explicitly stated equation, process or physical condition must agree.
+    This only identifies the quantity's target; it does not approve the reaction.
+    """
+    if "reaction_id" in declaration and declaration["reaction_id"] != reaction_id(target.key):
+        return False
+    if written := declaration.get("reaction"):
+        parsed = parse_equation(written)
+        if parsed is None:
+            return False
+        parsed_equation = parsed[0]
+        equation = (parsed_equation[0], target.surface, parsed_equation[2], parsed_equation[3])
+        if equation != target.equation_key and (
+            comparison is None or comparison(equation) != comparison(target.equation_key)
+        ):
+            return False
+    if (family := declaration.get("family")) and canonical_family(family) != target.family:
+        return False
+    if not _declaration_process_matches(declaration, target):
+        return False
+    if "stabilization" in declaration:
+        stabilization = declaration["stabilization"]
+        stabilization = stabilization or (
+            "unspecified" if target.process in {"attachment", "recombination"} else None
+        )
+        if stabilization != target.stabilization:
+            return False
+    return all(
+        name not in declaration or declaration[name] == getattr(target, name)
+        for name in ("third_body", "surface")
+    )
+
+
+def _declaration_process_matches(
+    declaration: dict[str, str | None], target: ReactionCandidate
+) -> bool:
+    if not (process := declaration.get("type")):
+        return True
+    declared_process = canonical_process(process)
+    if declared_process == target.process:
+        return True
+    states = {
+        term.species: state
+        for term in (*target.reactants, *target.products)
+        if (state := parse_state_id(term.species)) is not None
+    }
+    declared = canonical_event_reaction(replace(target, process=declared_process), states)
+    return declared.process == target.process
+
+
+def canonical_event_reaction(
+    reaction: ReactionCandidate, states: Mapping[str, StateCandidate]
+) -> ReactionCandidate:
+    """Canonicalize only classifications proved to describe the same event.
+
+    The state/role proof precedes classification and ID construction. Unknown
+    directions or incompatible role maps are retained, rather than merged by
+    a vocabulary alias. The original source declaration belongs to its record.
+    """
+    if any(term.species not in states for term in (*reaction.reactants, *reaction.products)):
+        return reaction
+    reaction = canonical_fragment_reaction(reaction, states)
+    if reaction.family in {"ion", "neutral"} and heavy_level_correspondence(reaction, states):
+        claim, _ = _event_equation_assessment(reaction, states)
+        classification = heavy_level_classification(reaction, states)
+        if claim.verdict == VERDICT_PASS and classification is not None:
+            return replace(
+                reaction,
+                process=classification,
+                transformation=reaction.transformation | {"process_classification": classification},
+            )
+    if reaction.family != "neutral" or reaction.process not in {
+        "net_group_transfer",
+        "radical_abstraction",
+    }:
+        return reaction
+    if not (roles := _proved_abstraction(reaction, states)):
+        return reaction
+    return replace(
+        reaction,
+        process="radical_abstraction",
+        transformation=combine_transformations(
+            (
+                reaction.transformation,
+                *(
+                    {"kind": "group_transfer", "resolution": "graph_projection", **role}
+                    for role in roles
+                ),
+            )
+        ),
+    )
+
+
+def _proved_abstraction(
+    reaction: ReactionCandidate, states: Mapping[str, StateCandidate]
+) -> tuple[dict, ...]:
+    participants = tuple(states[term.species] for term in (*reaction.reactants, *reaction.products))
+    if any(
+        not state.structure
+        or state.identity_scope != "state"
+        or state.state.scope not in {"level", "term"}
+        for state in participants
+    ):
+        return ()
+    declarations = tuple(
+        item for item in transformation_witnesses(reaction.transformation) if _h_witness_claim(item)
+    )
+    roles = []
+    for declared in declarations:
+        if declared.get("kind") != "graph_edit":
+            continue
+        mapped = replace(reaction, process="radical_abstraction", transformation=declared)
+        claim, _ = _event_equation_assessment(mapped, states)
+        if claim.verdict != VERDICT_PASS:
+            return ()
+        if (role := abstraction_transfer_roles(declared)) is None or not _h_role_assertions_match(
+            declared, (role,)
+        ):
+            return ()
+        roles.append(role)
+    if not roles:
+        return ()
+    for declared in declarations:
+        if declared.get("kind") == "graph_edit":
+            continue
+        if (
+            declared.get("kind") != "group_transfer"
+            or not _retained_h_roles(declared, reaction, states)
+            or declared.get("unresolved_nuclides")
+            or not any(
+                all(declared.get(name) == value for name, value in role.items()) for role in roles
+            )
+        ):
+            return ()
+    return tuple(roles)
+
+
+def _event_equation_assessment(
+    reaction: ReactionCandidate, states: Mapping[str, StateCandidate]
+) -> tuple[Assessment, ProcessMatch]:
+    # Producer and record projections canonicalize before assigning the final
+    # ID; unresolved role requirements must still refer to a nonempty target.
+    target = reaction if reaction.id else replace(reaction, id=reaction_id(reaction.key))
+    return equation_assessment(target, states, checked_balance(target, states))
+
+
+def retained_event_equivalence(
+    original: ReactionCandidate,
+    retained: ReactionCandidate,
+    states: Mapping[str, StateCandidate],
+) -> bool:
+    """Check a saved H-transfer binding without rediscovering native graph identity.
+
+    The caller must first require the saved conservation and event-consistency
+    passes. This checks their retained role projection and graph declaration;
+    it neither replays SMILES nor supplies a new scientific proof on cold read.
+    A group-inventory witness alone cannot establish an abstraction alias.
+    """
+    if (
+        original.process != "net_group_transfer"
+        or retained.process != "radical_abstraction"
+        or original.family != retained.family
+        or retained.family != "neutral"
+        or original.equation_key != retained.equation_key
+        or original.stabilization != retained.stabilization
+        or any(term.species not in states for term in (*retained.reactants, *retained.products))
+    ):
+        return False
+    declarations = tuple(
+        item for item in transformation_witnesses(retained.transformation) if _h_witness_claim(item)
+    )
+    graphs = [item for item in declarations if item.get("kind") == "graph_edit"]
+    projections = [
+        item
+        for item in declarations
+        if item.get("kind") == "group_transfer" and item.get("resolution") == "graph_projection"
+    ]
+    if (
+        not graphs
+        or not projections
+        or not all(_retained_h_graph(item, retained) for item in graphs)
+    ):
+        return False
+    if not all(_retained_h_roles(item, retained, states) for item in projections) or not all(
+        _h_role_assertions_match(item, tuple(projections)) for item in graphs
+    ):
+        return False
+    if not _original_h_witnesses_retained(original, declarations, states):
+        return False
+    names = ("donor", "acceptor", "donor_product", "acceptor_product", "group", "group_charge")
+    return all(
+        item.get("kind") == "graph_edit"
+        or (
+            item.get("kind") == "group_transfer"
+            and not item.get("unresolved_nuclides")
+            and any(all(item.get(name) == role.get(name) for name in names) for role in projections)
+        )
+        for item in declarations
+    )
+
+
+def _original_h_witnesses_retained(
+    original: ReactionCandidate,
+    retained: tuple[dict, ...],
+    states: Mapping[str, StateCandidate],
+) -> bool:
+    """Compare scientific assertions, not incidental source annotations."""
+    candidates = [_h_witness_claim(item) for item in retained]
+    for declared in transformation_witnesses(original.transformation):
+        claim = _h_witness_claim(declared)
+        if not claim:
+            continue
+        if declared.get("kind") == "group_transfer":
+            valid = _retained_h_roles(declared, original, states)
+        elif declared.get("kind") == "graph_edit":
+            valid = _retained_h_graph(declared, original) and _h_role_assertions_match(
+                declared, tuple(item for item in retained if item.get("kind") == "group_transfer")
+            )
+        else:
+            return False
+        if not valid or not any(
+            all(candidate.get(name) == value for name, value in claim.items())
+            for candidate in candidates
+        ):
+            return False
+    return True
+
+
+def _h_role_assertions_match(declared: dict, roles: tuple[dict, ...]) -> bool:
+    """A graph map cannot silently overrule its own declared inventory roles."""
+    names = INPUT_ROLES | OUTPUT_ROLES | {"group", "group_charge"}
+    assertions = {name: declared[name] for name in names if name in declared}
+    if (
+        ("group" in assertions and not _valid_group(assertions["group"]))
+        or ("group_charge" in assertions and type(assertions["group_charge"]) is not int)
+        or declared.get("unresolved_nuclides")
+    ):
+        return False
+    return any(all(role.get(name) == value for name, value in assertions.items()) for role in roles)
+
+
+def _h_witness_claim(declared: dict) -> dict:
+    """Physical H-transfer fields used by this model; retain notes elsewhere."""
+    names = (
+        INPUT_ROLES
+        | OUTPUT_ROLES
+        | {
+            "kind",
+            "group",
+            "group_charge",
+            "reactants",
+            "charge_change",
+            "outgoing_electrons",
+            "unresolved_nuclides",
+            "edits",
+            "reactant_graphs",
+            "products",
+        }
+    )
+    claim = {name: declared[name] for name in names if name in declared}
+    if declared.get("kind") == "graph_edit":
+        edits = declared.get("edits")
+        claim["edits"] = (
+            tuple(
+                (
+                    item.get("action"),
+                    tuple(item["atoms"])
+                    if isinstance(item.get("atoms"), list)
+                    else item.get("atoms"),
+                )
+                for item in edits
+                if isinstance(item, dict)
+            )
+            if isinstance(edits, list)
+            else edits
+        )
+        for field in ("reactant_graphs", "products"):
+            entries = declared.get(field)
+            claim[field] = (
+                sorted(
+                    (item.get("state"), item.get("mapped_smiles"))
+                    for item in entries
+                    if isinstance(item, dict)
+                )
+                if isinstance(entries, list)
+                and all(
+                    isinstance(item, dict)
+                    and isinstance(item.get("state"), str)
+                    and isinstance(item.get("mapped_smiles"), str)
+                    for item in entries
+                )
+                else entries
+            )
+    return claim
+
+
+def _retained_h_graph(declared: dict, reaction: ReactionCandidate) -> bool:
+    edits = declared.get("edits")
+    if not isinstance(edits, list) or len(edits) != 1 or not isinstance(edits[0], dict):
+        return False
+    atoms = edits[0].get("atoms")
+    if (
+        edits[0].get("action") != "hydrogen_transfer"
+        or not isinstance(atoms, list)
+        or len(atoms) != 3
+        or any(type(atom) is not int or atom < 1 for atom in atoms)
+        or len(set(atoms)) != 3
+    ):
+        return False
+    for field, terms in (("reactant_graphs", reaction.reactants), ("products", reaction.products)):
+        entries = declared.get(field)
+        if (
+            not isinstance(entries, list)
+            or len(entries) != 2
+            or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("state"), str)
+                or not isinstance(item.get("mapped_smiles"), str)
+                or not item["mapped_smiles"]
+                for item in entries
+            )
+            or sorted(item["state"] for item in entries) != sorted(term.species for term in terms)
+        ):
+            return False
+    return True
+
+
+def _retained_h_roles(
+    declared: dict, reaction: ReactionCandidate, states: Mapping[str, StateCandidate]
+) -> bool:
+    names = ("donor", "acceptor", "donor_product", "acceptor_product")
+    if (
+        not _valid_group(declared.get("group"))
+        or declared.get("group") != {"H": 1}
+        or type(declared.get("group_charge")) is not int
+        or declared.get("group_charge") != 0
+        or any(not isinstance(declared.get(name), str) for name in names)
+        or any(declared[name] not in states for name in names)
+        or any(term.n != 1 for term in (*reaction.reactants, *reaction.products))
+    ):
+        return False
+    donor, acceptor, donor_product, acceptor_product = (states[declared[name]] for name in names)
+    if (
+        any(
+            not state.structure
+            or state.identity_scope != "state"
+            or state.state.scope not in {"level", "term"}
+            or state.phase != "gas"
+            for state in (donor, acceptor, donor_product, acceptor_product)
+        )
+        or donor.id == acceptor.id
+        or donor_product.id == acceptor_product.id
+        or sorted((donor.id, acceptor.id)) != sorted(term.species for term in reaction.reactants)
+        or sorted((donor_product.id, acceptor_product.id))
+        != sorted(term.species for term in reaction.products)
+    ):
+        return False
+    return (
+        donor.composition == merge(donor_product.composition, {"H": 1})
+        and acceptor_product.composition == merge(acceptor.composition, {"H": 1})
+        and donor.charge == donor_product.charge
+        and acceptor.charge == acceptor_product.charge
+        and donor.phase == donor_product.phase
+        and acceptor.phase == acceptor_product.phase
+    )
+
+
+def unresolved_event_groups(reactions: Iterable[ReactionCandidate]) -> list[dict]:
+    """Describe remaining nonexclusive event descriptions, without choosing one.
+
+    Generation has already coalesced proved equivalent role maps. A remaining
+    same-entrance/exit description group is not a partition into independent
+    sampling events. Feasibility remains each reaction's separate judgment;
+    excluding or explicitly choosing one member removes double representation.
+    """
+    grouped: dict[tuple, list[ReactionCandidate]] = {}
+    for reaction in reactions:
+        descriptions = event_description_processes(reaction.process)
+        if len(descriptions) == 1:
+            continue
+        key = reaction.family, reaction.equation_key, reaction.stabilization, descriptions
+        grouped.setdefault(key, []).append(reaction)
+    output = []
+    for members in grouped.values():
+        if len({reaction.process for reaction in members}) < 2:
+            continue
+        output.append(
+            {
+                "reaction_ids": sorted(reaction.id for reaction in members),
+                "process_descriptions": sorted({reaction.process for reaction in members}),
+                "reason": "event_role_equivalence_unresolved",
+                "next_action": (
+                    "Select one event representation, or supply participant-role or mechanism "
+                    "evidence establishing equivalent or exclusive events before numerical use."
+                ),
+            }
+        )
+    return sorted(output, key=lambda row: row["reaction_ids"])
 
 
 def _match_process(
@@ -463,12 +1003,16 @@ def _match_process(
     participants = _participants(reaction, states)
     if not _local_graph_event(reaction, participants):
         return ProcessMatch(False)
-    declared, level_options = _match_transformation(reaction, states, participants)
+    declared, level_options, transformation_patterns = _match_transformation(
+        reaction, states, participants
+    )
     if declared is False:
         return ProcessMatch(False)
     if reaction.process == "penning_ionization":
-        return _match_penning(reaction, participants, declared, level_options)
-    return _finish_process_match(reaction, participants, declared, level_options)
+        match = _match_penning(reaction, participants, declared, level_options)
+    else:
+        match = _finish_process_match(reaction, participants, declared, level_options)
+    return replace(match, transformation_patterns=transformation_patterns)
 
 
 def _local_graph_event(reaction: ReactionCandidate, p: _Participants) -> bool:
@@ -494,6 +1038,7 @@ def _finish_process_match(
         ordinary is True
         and declared is None
         and reaction.transformation
+        and reaction.family != "electron"
         and reaction.process
         in {
             *_HEAVY_FRAGMENTS,
@@ -505,7 +1050,11 @@ def _finish_process_match(
         return ProcessMatch(None, _unique_level_option(level_options))
     # A role map supports state correspondence. A named direction or exact
     # resonance also requires the corresponding physical pattern.
-    independent = reaction.process in {"excitation", "deexcitation", "resonant_charge_exchange"}
+    independent = reaction.family == "electron" or reaction.process in {
+        "excitation",
+        "deexcitation",
+        "resonant_charge_exchange",
+    }
     pattern = declared if declared is True and ordinary is None and not independent else ordinary
     if (
         pattern is True
@@ -539,12 +1088,45 @@ def _ordinary_pattern(
     if reaction.process == "net_group_exchange" and declared is True:
         return True
     if reaction.process in _DIRECTIONAL_HEAVY_LEVELS:
-        return None if reaction.family == "surface" else bool(_state_transfer_roles(reaction, p))
+        return (
+            None
+            if reaction.family == "surface"
+            else _role_verdict(match for _, match in _state_transfer_options(reaction, p))
+        )
     if reaction.process == "level_transfer" and reaction.family != "electron":
-        # Identical state inventories need an explicit map to distinguish an exchange.
-        has_match = next(_heavy_level_matches(p), None) is not None
-        return None if has_match and p.same_species else has_match
+        return _heavy_level_pattern(p)
     return _participant_pattern(reaction, p)
+
+
+def _heavy_level_pattern(p: _Participants) -> bool | None:
+    matches = tuple(_heavy_level_matches(p))
+    if not matches:
+        return False
+    if not any(matches):
+        # Every allowed nuclear assignment is unchanged. Only complete state
+        # points exclude an internal transition hidden within a coarse domain.
+        return False if all(fixed_internal_point(state) for state in (*p.left, *p.right)) else None
+    # Distinct states of identical particles can swap while the species
+    # inventory stays the same; a role witness must distinguish that event.
+    return None if p.same_species else True
+
+
+def fixed_internal_point(state: StateCandidate) -> bool:
+    return (
+        state.phase == "gas"
+        and state.identity_scope == "state"
+        and state.state.scope == "level"
+        and (
+            (
+                sum(state.composition.values()) == 1
+                and (
+                    state.state.kind == "ground"
+                    or (state.state.kind == "electronic" and bool(state.state.label))
+                )
+            )
+            or same_fully_assigned_level(state, state)
+        )
+    )
 
 
 def _participant_pattern(reaction: ReactionCandidate, participants: _Participants) -> bool | None:
@@ -572,9 +1154,12 @@ def _participant_pattern(reaction: ReactionCandidate, participants: _Participant
     if process in _SURFACE_PROCESSES:
         return _surface_gas_pattern(reaction, participants)
     if reaction.family == "electron":
-        electron_pattern = _electron_pattern(process, participants)
-        if electron_pattern is not None:
-            return electron_pattern and reaction.surface is None
+        if process in {
+            *_ELECTRON_CHARGE_CHANGES,
+            *_ELECTRON_FRAGMENT_PROCESSES,
+            *_DIRECTIONAL_ELECTRON_LEVELS,
+        }:
+            return _electron_pattern(process, participants) if reaction.surface is None else False
         # A defined heavy-particle process can contradict this family, but an
         # unrecognized process is not made false merely for missing support.
         return _heavy_pattern(reaction, participants)
@@ -650,6 +1235,17 @@ _ELECTRON_CHARGE_CHANGES = {
     "detachment": (2, 1, -1),
 }
 
+_ELECTRON_FRAGMENT_PROCESSES = frozenset(
+    {
+        "dissociation",
+        "dissociative_ionization",
+        "dissociative_attachment",
+        "dissociative_recombination",
+        "dissociative_detachment",
+        "ion_pair_formation",
+    }
+)
+
 
 def _electron_pattern(process: str, p: _Participants) -> bool | None:
     if process in _ELECTRON_CHARGE_CHANGES:
@@ -667,22 +1263,24 @@ def _electron_pattern(process: str, p: _Participants) -> bool | None:
             and p.right[0].charge == p.left[0].charge + difference
             and _charge_change_target(p.left[0], p.right[0])
         )
-    if process in {
-        "dissociation",
-        "dissociative_ionization",
-        "dissociative_attachment",
-        "dissociative_recombination",
-        "dissociative_detachment",
-        "ion_pair_formation",
-    }:
-        charges = (state.charge for state in p.right)
-        return (
+    if process in _ELECTRON_FRAGMENT_PROCESSES:
+        charges = tuple(state.charge for state, _ in p.right_inventory)
+        valid = (
             p.integer_molecularity
             and p.left_e == 1
             and p.one_parent
             and p.right_n >= 2
             and p.right_e in {0, 1, 2}
             and electron_partition_process(p.left[0].charge, p.right_e, charges) == process
+        )
+        if not valid:
+            return False
+        return (
+            True
+            if single_charge_partition(
+                p.left[0].charge, ((state.charge, count) for state, count in p.right_inventory)
+            )
+            else None
         )
     if process in _DIRECTIONAL_ELECTRON_LEVELS:
         valid = (
@@ -704,20 +1302,12 @@ def _electron_pattern(process: str, p: _Participants) -> bool | None:
     return None
 
 
-_HEAVY_FRAGMENTS = {
-    "collision_induced_dissociation": "holding",
-    "projectile_dissociation": "holding",
-    "dissociation_with_level_transfer": "level_transfer",
-    "dissociative_charge_transfer": "charge_transfer",
-    "collisional_detachment": "detachment",
-    "dissociative_detachment": "detachment",
-}
-
 _DIRECTIONAL_HEAVY_LEVELS = {
     "ion_induced_excitation": ("ion", 1),
     "ion_induced_deexcitation": ("ion", -1),
     "quenching": ("neutral", -1),
     "v_t_relaxation": ("neutral", -1),
+    "r_t_relaxation": ("neutral", -1),
 }
 
 
@@ -749,6 +1339,8 @@ def _heavy_pattern(reaction: ReactionCandidate, p: _Participants) -> bool | None
             and all(state.charge == 0 for state in p.right)
         )
         return _charge_redistribution(p) if valid else False
+    if process == "collision_ionization":
+        return _collision_ionization_pattern(reaction, p)
     if process in _HEAVY_FRAGMENTS:
         return _collision_fragment_pattern(reaction, p)
     return _heavy_reactive_pattern(reaction, p)
@@ -778,8 +1370,12 @@ def _heavy_reactive_pattern(reaction: ReactionCandidate, p: _Participants) -> bo
 
 def _collision_ionization_pattern(
     reaction: ReactionCandidate, p: _Participants, declared: dict | None = None
-) -> bool:
-    return next(_collision_ionization_matches(reaction, p, declared), None) is not None
+) -> bool | None:
+    if next(_collision_ionization_matches(reaction, p, declared), None) is not None:
+        return True
+    return collision_fragment_pattern(
+        reaction, {state.id: state for state in (*p.left, *p.right)}, declared
+    )
 
 
 def _collision_ionization_matches(
@@ -839,7 +1435,7 @@ def _charge_redistribution(p: _Participants) -> bool | None:
     options = [
         (charge_target_correspondence(left, a), charge_target_correspondence(right, b))
         for a, b in (p.right, p.right[::-1])
-        if a.charge != left.charge and b.charge - right.charge == left.charge - a.charge
+        if abs(a.charge - left.charge) == 1 and b.charge - right.charge == left.charge - a.charge
     ]
     if (True, True) in options:
         return True
@@ -871,26 +1467,24 @@ def _heavy_combination_pattern(reaction: ReactionCandidate, p: _Participants) ->
     return p.collision and p.right_n == 1 and reaction.third_body is None
 
 
-def _state_transfer_roles(reaction: ReactionCandidate, p: _Participants) -> set[tuple[str, str]]:
+def _state_transfer_options(
+    reaction: ReactionCandidate, p: _Participants
+) -> Iterator[tuple[tuple[str, str], bool | None]]:
     process = reaction.process
     family, direction = _DIRECTIONAL_HEAVY_LEVELS[process]
     if reaction.family != family:
-        return set()
-    roles = set()
+        return
     for changes in _heavy_level_matches(p):
         if len(changes) != 1:
             continue
         ((initial, final),) = changes
-        upper, lower = (initial, final) if direction < 0 else (final, initial)
+        upper = initial if direction < 0 else final
         if upper.state.kind == "ground":
             continue
-        if process == "v_t_relaxation" and (
-            upper.state.manifold != "vibrational"
-            or lower.state.manifold not in {"vibrational", "ground"}
-        ):
-            continue
-        roles.add((initial.id, final.id))
-    return roles
+        manifold = {"v_t_relaxation": "vibrational", "r_t_relaxation": "rotational"}.get(process)
+        axis = internal_transition_axis(initial.state, final.state)
+        matches = None if axis is None or axis == "rovibronic" else axis == manifold
+        yield (initial.id, final.id), True if manifold is None else matches
 
 
 def _heavy_level_matches(
@@ -935,9 +1529,10 @@ def classify_heavy_level_pair(
     initial_id, final_id = change
     initial = next(state for state in left if state.id == initial_id)
     final = next(state for state in right if state.id == final_id)
-    if any(state.state.resolution != "resolved" for state in (*left, *right)) or (
-        initial.state.kind == "ground"
-    ) == (final.state.kind == "ground"):
+    if any(
+        state.identity_scope != "state" or state.state.scope not in {"level", "term"}
+        for state in (*left, *right)
+    ) or (initial.state.kind == "ground") == (final.state.kind == "ground"):
         return None
     if family == "ion":
         return (
@@ -946,7 +1541,14 @@ def classify_heavy_level_pair(
             else "ion_induced_deexcitation"
         )
     if family == "neutral" and final.state.kind == "ground":
-        return "v_t_relaxation" if initial.state.manifold == "vibrational" else "quenching"
+        axis = internal_transition_axis(initial.state, final.state)
+        if axis is None:
+            return None
+        return {
+            "vibrational": "v_t_relaxation",
+            "rotational": "r_t_relaxation",
+            "electronic": "quenching",
+        }.get(axis)
     return None
 
 
@@ -996,7 +1598,7 @@ def heavy_level_classification(
         return None
     classification = classify_heavy_level_pair(reaction.family, *partners)
     if classification is not None and reaction.process in reaction_scope_processes(
-        "level_transfer", classification
+        "level_transfer", classification, family=reaction.family
     ):
         return classification
     return None
@@ -1006,19 +1608,28 @@ def _inferred_heavy_level_options(
     reaction: ReactionCandidate, p: _Participants
 ) -> set[tuple[tuple[str, str], ...]]:
     if reaction.process in _DIRECTIONAL_HEAVY_LEVELS:
-        return {(pair,) for pair in _state_transfer_roles(reaction, p)}
+        return {
+            (pair,) for pair, match in _state_transfer_options(reaction, p) if match is not False
+        }
     if reaction.process == "dissociation_with_level_transfer":
         return {
             ((collider.id, counterpart.id),)
-            for _, _, collider, counterpart in _collision_fragment_matches(
-                p, "level_transfer", None
+            for _, _, collider, counterpart in collision_fragment_matches(
+                reaction, {state.id: state for state in (*p.left, *p.right)}
             )
         }
     if reaction.process in {"ionization", "collision_ionization"}:
-        return {
+        options: set[tuple[tuple[str, str], ...]] = {
             () if collider.key == counterpart.key else ((collider.id, counterpart.id),)
             for _, _, collider, counterpart in _collision_ionization_matches(reaction, p)
         }
+        options.update(
+            () if collider.key == counterpart.key else ((collider.id, counterpart.id),)
+            for _, _, collider, counterpart in collision_fragment_matches(
+                reaction, {state.id: state for state in (*p.left, *p.right)}
+            )
+        )
+        return options
     if reaction.process == "level_transfer" and reaction.family in {"ion", "neutral"}:
         return {
             tuple(sorted((initial.id, final.id) for initial, final in changes))
@@ -1044,7 +1655,7 @@ def directional_level_consistency(
     states: Mapping[str, StateCandidate],
     consistency: Assessment,
     transitions: tuple[tuple[str, str], ...],
-    gap: ThermochemicalCalculation | None = None,
+    gap: QuantityCalculation | None = None,
 ) -> Assessment:
     direction = directional_level_orientation(reaction)
     if consistency.verdict != VERDICT_PASS or direction is None:
@@ -1057,7 +1668,7 @@ def directional_level_consistency(
         return replace(
             consistency,
             verdict=VERDICT_PASS if supported else VERDICT_FAIL,
-            basis=(*consistency.basis, "calculation:level_gap_1_eV"),
+            basis=(*consistency.basis, "signed internal-energy gap"),
             message=(
                 f"equation pattern and nominal level gap ({gap.value:g} eV) support "
                 f"the declared internal-energy {expected}. Physical occurrence is undetermined"
@@ -1151,159 +1762,13 @@ def _positive_composition_difference(
 def _collision_fragment_pattern(
     reaction: ReactionCandidate, p: _Participants, declared: dict | None = None
 ) -> bool | None:
-    mode = _HEAVY_FRAGMENTS.get(reaction.process)
-    if (
-        mode is None
-        or not p.integer_molecularity
-        or reaction.family not in {"ion", "neutral"}
-        or (mode in {"detachment", "charge_transfer"} and reaction.family != "ion")
-        or p.left_n != 2
-        or len(p.left) != 2
-        or p.left_e != 0
-    ):
-        return False
-    outgoing = 1 if mode == "detachment" else 0
-    intact_detachment = reaction.process == "collisional_detachment"
-    if p.right_e != outgoing or (p.right_n != 2 if intact_detachment else p.right_n < 3):
-        return False
-    if declared is not None:
-        count = declared.get("outgoing_electrons", outgoing)
-        if type(count) is not int or count != outgoing:
-            return False
-    graph = declared if declared is not None and declared.get("kind") == "graph_edit" else None
-    matches = _collision_fragment_matches(p, mode, declared)
-    if graph is None:
-        return next(matches, None) is not None
-    if mode not in {"holding", "level_transfer"}:
-        return False
-    # The collider's exit is validated by the role match. Only the declared
-    # parent participates in this bond edit, so the collider needs no graph.
-    replays = {
-        validate_graph_transformation(
-            (parent,),
-            tuple(state for state, count in fragments for _ in range(count)),
-            graph,
-            process="dissociation",
-        )
-        for parent, fragments, _, _ in matches
-    }
-    return True if True in replays else (None if None in replays else False)
-
-
-def _collision_fragment_matches(
-    p: _Participants, mode: str, declared: dict | None
-) -> Iterator[
-    tuple[StateCandidate, tuple[tuple[StateCandidate, int], ...], StateCandidate, StateCandidate]
-]:
-    for parent, collider in (p.left, p.left[::-1]):
-        for counterpart, _ in p.right_inventory:
-            fragments = tuple(
-                (state, count)
-                for state, coefficient in p.right_inventory
-                if (count := int(coefficient) - (state.id == counterpart.id))
-            )
-            if declared is not None and not _fragment_roles(
-                declared, parent, collider, counterpart, fragments
-            ):
-                continue
-            if _fragment_exit(fragments, parent, collider, counterpart, mode):
-                yield parent, fragments, collider, counterpart
-
-
-def _fragment_roles(
-    declared: dict,
-    parent: StateCandidate,
-    collider: StateCandidate,
-    counterpart: StateCandidate,
-    fragments: tuple[tuple[StateCandidate, int], ...],
-) -> bool:
-    if declared.get("parent") != parent.id or declared.get("collider") != collider.id:
-        return False
-    if declared.get("kind") == "detachment":
-        return (
-            len(fragments) == 1
-            and fragments[0][1] == 1
-            and declared.get("product") == fragments[0][0].id
-            and counterpart.key == collider.key
-        )
-    ids = declared.get("fragments")
-    return (
-        declared.get("collider_product") == counterpart.id
-        and isinstance(ids, list)
-        and all(isinstance(item, str) for item in ids)
-        and Counter(ids) == {fragment.id: count for fragment, count in fragments}
-    )
-
-
-def _fragment_exit(
-    fragments: tuple[tuple[StateCandidate, int], ...],
-    parent: StateCandidate,
-    collider: StateCandidate,
-    counterpart: StateCandidate,
-    mode: str,
-) -> bool:
-    same_collider = (
-        _charge_change_target(collider, counterpart)
-        if mode == "charge_transfer"
-        else _same_nuclei(collider, counterpart)
-    )
-    if not same_collider:
-        return False
-    composition: dict[str, int] = {}
-    for fragment, count in fragments:
-        if fragment.phase != parent.phase:
-            return False
-        for element, n in fragment.composition.items():
-            composition[element] = composition.get(element, 0) + n * count
-    if composition != parent.composition:
-        return False
-    charge_change = sum(fragment.charge * count for fragment, count in fragments) - parent.charge
-    if mode == "charge_transfer":
-        return counterpart.charge != collider.charge and (
-            charge_change == collider.charge - counterpart.charge
-        )
-    if mode == "level_transfer":
-        return charge_change == 0 and _internal_state_change(collider, counterpart)
-    if counterpart.key != collider.key:
-        return False
-    if mode == "detachment":
-        single_fragment = len(fragments) == 1 and fragments[0][1] == 1
-        return (
-            parent.charge < 0
-            and charge_change == 1
-            and (not single_fragment or _charge_change_target(parent, fragments[0][0]))
-        )
-    return charge_change == 0
+    states = {state.id: state for state in (*p.left, *p.right)}
+    return collision_fragment_pattern(reaction, states, declared)
 
 
 def _charge_change_target(initial: StateCandidate, final: StateCandidate) -> bool:
     """Test the formula pattern without assuming unknown isotope identity."""
     return charge_target_correspondence(initial, final) is not False
-
-
-def _same_nuclei(
-    left: StateCandidate, right: StateCandidate, *, allow_missing_structure: bool = False
-) -> bool:
-    return (
-        left.composition == right.composition
-        and left.phase == right.phase
-        and (
-            physical_state_key(left)[-1] == physical_state_key(right)[-1]
-            or (allow_missing_structure and None in {left.structure, right.structure})
-        )
-    )
-
-
-def _internal_state_change(
-    initial: StateCandidate, final: StateCandidate, *, allow_missing_structure: bool = False
-) -> bool:
-    return (
-        _same_nuclei(initial, final, allow_missing_structure=allow_missing_structure)
-        and initial.charge == final.charge
-        and initial.state != final.state
-        and "composition" not in {initial.state.kind, final.state.kind}
-        and not state_domains_overlap(initial, final)
-    )
 
 
 def _net_pattern(reaction: ReactionCandidate, p: _Participants) -> bool | None:
@@ -1317,12 +1782,12 @@ def _net_pattern(reaction: ReactionCandidate, p: _Participants) -> bool | None:
     if process == "net_association":
         return p.collision and p.right_n == 1
     if process == "level_transfer":
-        return (
-            p.left_e == p.right_e == 1
-            and p.one_parent
-            and p.right_n == len(p.right) == 1
-            and _internal_state_change(p.left[0], p.right[0])
-        )
+        if not (p.left_e == p.right_e == 1 and p.one_parent and p.right_n == len(p.right) == 1):
+            return False
+        initial, final = p.left[0], p.right[0]
+        if initial.key == final.key:
+            return False if fixed_internal_point(initial) else None
+        return _internal_state_change(initial, final)
     return None
 
 
@@ -1331,10 +1796,10 @@ def _match_transformation(
     states: Mapping[str, StateCandidate],
     participants: _Participants,
     declared: dict | None = None,
-) -> tuple[bool | None, set[tuple[tuple[str, str], ...]]]:
+) -> tuple[bool | None, set[tuple[tuple[str, str], ...]], tuple[bool | None, ...]]:
     declared = reaction.transformation if declared is None else declared
     if not declared:
-        return None, set()
+        return None, set(), (None,)
     if declared.get("kind") == "alternatives":
         alternatives = declared.get("alternatives")
         if (
@@ -1342,19 +1807,23 @@ def _match_transformation(
             or not alternatives
             or any(not isinstance(item, dict) for item in alternatives)
         ):
-            return False, set()
+            return False, set(), (False,)
         answers = [
             _match_transformation(reaction, states, participants, item)
             for item in transformation_witnesses(declared)
         ]
-        verdict = _role_verdict(verdict for verdict, _ in answers)
-        return verdict, {option for _, options in answers for option in options}
+        verdict = _role_verdict(verdict for verdict, _, _ in answers)
+        return (
+            verdict,
+            {option for _, options, _ in answers for option in options},
+            tuple(pattern for _, _, patterns in answers for pattern in patterns),
+        )
     verdict = _declared_transform_pattern(reaction, states, participants, declared)
     kind = declared.get("kind")
     if verdict is True and kind == "collision_ionization":
         # A verified unchanged collider is also a role assignment. It competes
         # with any alternative that would attribute a level change to the collider.
-        return verdict, {_declared_level_transitions(declared)}
+        return verdict, {_declared_level_transitions(declared)}, (verdict,)
     # A pending fragment graph replay leaves the already matched collider pair valid.
     collider_pair_verified = (
         verdict is None
@@ -1364,8 +1833,8 @@ def _match_transformation(
     if (verdict is True or collider_pair_verified) and (
         pairs := _declared_level_transitions(declared)
     ):
-        return verdict, {pairs}
-    return verdict, set()
+        return verdict, {pairs}, (verdict,)
+    return verdict, set(), (verdict,)
 
 
 def _declared_transform_pattern(
@@ -1388,7 +1857,9 @@ def _declared_transform_pattern(
     if kind == "charge_transfer":
         return _mapped_charge_transfer(declared, reaction, states)
     if kind in {"collision_partition", "detachment"} or (
-        kind == "graph_edit" and reaction.process in _HEAVY_FRAGMENTS
+        kind == "graph_edit"
+        and reaction.family != "electron"
+        and reaction.process in _HEAVY_FRAGMENTS
     ):
         return _collision_fragment_pattern(reaction, p, declared)
     if kind in {"collision_ionization", "penning"}:
@@ -1406,12 +1877,53 @@ def _declared_transform_pattern(
             if reaction.family == "electron" and reaction.process == "ion_pair_formation"
             else reaction.process
         )
-        return validate_graph_transformation(
-            tuple(p.left), tuple(p.right), declared, process=process
-        )
+        return _reaction_graph_pattern(reaction, p, declared, process)
     if not _transformation_references(reaction, declared):
         return False
     return None
+
+
+def _reaction_graph_pattern(
+    reaction: ReactionCandidate, p: _Participants, declared: dict, process: str
+) -> bool | None:
+    """Replay finite mapped occurrences only after exact stoichiometric matching.
+
+    Formula-pattern checks keep compact participants for large public counts.
+    A mapped graph already declares a finite number of actual occurrences, so
+    compare its counts before constructing that small replay input. A huge
+    coefficient cannot allocate a huge particle list or be silently truncated.
+    """
+    states = {state.id: state for state in (*p.left, *p.right)}
+    starts = _mapped_occurrences(reaction.equation_key[2], declared.get("reactant_graphs"), states)
+    ends = _mapped_occurrences(
+        tuple((state.id, count) for state, count in p.right_inventory),
+        declared.get("products"),
+        states,
+    )
+    if starts is None or ends is None:
+        return False
+    return validate_graph_transformation(starts, ends, declared, process=process)
+
+
+def _mapped_occurrences(
+    inventory: tuple[tuple[str, float], ...],
+    declarations: object,
+    states: Mapping[str, StateCandidate],
+) -> tuple[StateCandidate, ...] | None:
+    expected = {name: count for name, count in inventory if name != ELECTRON}
+    if (
+        not isinstance(declarations, list)
+        or any(not float(count).is_integer() or count < 1 for count in expected.values())
+        or any(
+            not isinstance(item, dict)
+            or not isinstance(item.get("state"), str)
+            or item["state"] not in states
+            for item in declarations
+        )
+        or Counter(item["state"] for item in declarations) != expected
+    ):
+        return None
+    return tuple(states[item["state"]] for item in declarations)
 
 
 _INVENTORY_MAP_PROCESSES = {
@@ -1466,7 +1978,7 @@ def _mapped_level_pattern(
     reaction: ReactionCandidate,
     states: Mapping[str, StateCandidate],
     p: _Participants,
-) -> bool:
+) -> bool | None:
     if reaction.process not in {
         "level_transfer",
         "excitation",
@@ -1477,23 +1989,27 @@ def _mapped_level_pattern(
     pairs = _declared_level_transitions(declared)
     if not pairs or any(initial not in states or final not in states for initial, final in pairs):
         return False
-    if reaction.process in _DIRECTIONAL_HEAVY_LEVELS and (
-        len(pairs) != 1 or pairs[0] not in _state_transfer_roles(reaction, p)
-    ):
-        return False
+    direction_match: bool | None = True
+    if reaction.process in _DIRECTIONAL_HEAVY_LEVELS:
+        direction_match = _role_verdict(
+            match for pair, match in _state_transfer_options(reaction, p) if pair in pairs
+        )
+        if len(pairs) != 1 or direction_match is False:
+            return False
     left, right = zip(*pairs, strict=True)
     collider = declared.get("collider")
     if collider is not None:
         if not isinstance(collider, str) or len(pairs) != 1:
             return False
         left, right = (*left, collider), (*right, collider)
-    return (
+    correspondence = (
         p.left_n == len(left)
         and p.right_n == len(right)
         and sorted(left) == sorted(state.id for state in p.left)
         and sorted(right) == sorted(state.id for state in p.right)
         and all(_internal_state_change(states[initial], states[final]) for initial, final in pairs)
     )
+    return direction_match if correspondence else False
 
 
 def _declared_level_transitions(declared: dict) -> tuple[tuple[str, str], ...]:

@@ -66,7 +66,7 @@ def snapshot(
     return write(
         path,
         {
-            "snapshot_version": 1,
+            "snapshot_version": 3,
             "kind": "state_property" if kind == "state" else "rate_coefficient",
             "source": source or SOURCE,
             "records": records,
@@ -150,7 +150,7 @@ def test_same_target_different_quantities_remain_available_for_claim_evaluation(
     retained = records(EvidenceCatalog.load_paths((source,)), kind)
     assert len(retained) == 2
     if kind == "reaction":
-        assert {item.energy_value("threshold_eV") for item in retained} == {0.0, 1.0}
+        assert {item.energy_properties["threshold_eV"].value for item in retained} == {0.0, 1.0}
 
 
 def test_anonymous_state_records_on_distinct_targets_do_not_collide():
@@ -173,6 +173,7 @@ def registry(root: Path) -> None:
                 "pair": {"family": "electron", "projectile": "e", "target": gas},
                 "channels": [
                     {
+                        "reactants": [{"species": "e"}, {"species": gas}],
                         "id": f"{gas}_elastic",
                         "type": "elastic",
                         "products": [{"species": "e"}, {"species": gas}],
@@ -182,32 +183,39 @@ def registry(root: Path) -> None:
         )
 
 
-@pytest.mark.parametrize("kind", ["state", "reaction"])
-def test_ingest_queues_a_cross_target_native_id_and_adoption_rejects_it_atomically(tmp_path, kind):
+@pytest.mark.parametrize(("kind", "supplies"), [("state", ()), ("reaction", ("e",))])
+def test_ingest_queues_a_cross_target_native_id_and_adoption_rejects_it_atomically(
+    tmp_path, kind, supplies
+):
     root, bundle = tmp_path / "registry", tmp_path / "bundle"
     registry(root)
     export.write(
         bundle,
         analyze(
-            Case("two targets", ("Ar", "Ne"), limits=Limits(max_atoms=1, max_depth=1)),
-            EvidenceCatalog.load(root),
+            Case(
+                "two targets",
+                ("Ar", "Ne"),
+                supplies=supplies,
+                limits=Limits(max_atoms=1, max_depth=1),
+            ),
+            EvidenceCatalog.load_paths((root,)),
         ),
     )
     first = snapshot(tmp_path / "first.yaml", kind, [record(kind, "Ar")])
     second = snapshot(tmp_path / "second.yaml", kind, [record(kind, "Ne")])
-    overlay = tmp_path / "overlay.yaml"
-    assert ingest.ingest(first, bundle, overlay).accepted == 1
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(first, bundle, overlay.parent).accepted == 1
     staged_before = overlay.read_bytes()
     for _ in range(2):
-        queued = ingest.ingest(second, bundle, overlay)
+        queued = ingest.ingest(second, bundle, overlay.parent)
         assert queued.accepted == 0
         assert len(queued.review) == 1
         assert overlay.read_bytes() == staged_before
     assert adopt.adopt(overlay, root).values == 1
     assert adopt.adopt(overlay, root).values == 0
 
-    incoming_overlay = tmp_path / "incoming.yaml"
-    assert ingest.ingest(second, bundle, incoming_overlay).accepted == 1
+    incoming_overlay = tmp_path / "incoming" / "overlay.yaml"
+    assert ingest.ingest(second, bundle, incoming_overlay.parent).accepted == 1
     saved_before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
     for _ in range(2):
         with pytest.raises(ValueError, match="record ID"):

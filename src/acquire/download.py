@@ -21,18 +21,17 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from acquire import http, snapshot, sources
+from acquire import http, sources
 from acquire.results import Acquired, finish, http_originals, source_issue
 from reactgen import yamlio
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult
+from reactgen.output import require_empty_output
 
 TIMEOUT_S = 120
 HTML_MARKERS = (b"<!doctype html", b"<html", b"<!DOCTYPE HTML")
 
 # A line the real file has and a web page does not.
 LOOKS_LIKE = {
-    "umist": lambda body: b":" in body and body.split(b"\n")[0].split(b":")[0].strip().isdigit(),
-    "lxcat": lambda body: b"PROCESS:" in body or b"COLUMNS:" in body,
     "csv": lambda body: b"," in body.split(b"\n")[0],
 }
 
@@ -87,6 +86,8 @@ def fetch_file(
     source: str, catalog: Path, out: Path, requests: tuple[DataRequest, ...] = ()
 ) -> DataResult:
     """Fetch a catalog release as source_file, without declaring scientific values."""
+    out = Path(out)
+    require_empty_output(out)
     document = sources.source_catalog(Path(catalog))
     entry = next(
         (row for row in document["sources"] if sources.catalog_identifier(row) == source), None
@@ -128,7 +129,10 @@ def fetch_file(
         )
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    path = out / Path(entry["file"]).name
+    # A URL is not a local filename. One acquisition owns one empty output,
+    # and this reserved input name cannot collide with its published outputs.
+    # The manifest and common raw assets retain the full content hash.
+    path = out / "original.bin"
     path.write_bytes(got.body)
     manifest = out / "acquisition.yaml"
     manifest.write_text(
@@ -165,49 +169,3 @@ def fetch_file(
         data,
         (DataAttempt(DataRequest(source, "source_file"), "produced", source=source), *unsupported),
     )
-
-
-def _source_file(adapter: str, inputs: dict, out: Path) -> tuple[Path | None, DataResult | None]:
-    path = inputs.get("file")
-    if path is not None:
-        return Path(path), None
-    source_id = inputs.get("source_id", sources.SOURCES[adapter].catalog_id or adapter)
-    if not isinstance(source_id, str) or not source_id.strip():
-        raise ValueError("download source_id must be nonempty text")
-    catalog = Path(
-        inputs.get(
-            "catalog", Path(__file__).resolve().parents[2] / "external_data/source_catalog.yaml"
-        )
-    )
-    downloaded = fetch_file(source_id, catalog, out / "download")
-    return downloaded.artifacts.get("file"), downloaded
-
-
-def file_input(
-    adapter: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...]
-) -> Acquired:
-    path, downloaded = _source_file(adapter, inputs, out)
-    if path is None:
-        if downloaded is None:
-            raise ValueError(f"{adapter} has no input file or download result")
-        failure = downloaded.attempts[0]
-        subjects = [request.target for request in requests] or [adapter]
-        return Acquired(
-            failures={(subject, None): (failure.status, failure.reason) for subject in subjects},
-            targets=subjects,
-            source_attempts=downloaded.attempts,
-        )
-    raw = snapshot.input_acquisition(path)
-    data = Acquired(
-        raw=raw,
-        pages=snapshot.acquisition_pages(path, raw[1]),
-        source={
-            "provider": sources.SOURCES[adapter].catalog_id or adapter,
-            "source_type": adapter,
-            "citation": inputs.get("citation", f"{adapter}; cite the original source records"),
-        },
-    )
-    if downloaded is not None:
-        data.source_attempts = downloaded.attempts
-        data.artifacts = {key: downloaded.artifacts[key] for key in ("file", "acquisition")}
-    return data

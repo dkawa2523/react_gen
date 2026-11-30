@@ -1,29 +1,34 @@
-phase: gas
-id: F2+
-composition:
-  F: 2
 charge: 1
 classes:
 - positive_ion
 - molecular_ion
+composition:
+  F: 2
+id: F2+
+phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
   properties: {}
   provenance:
     source_id: registry:F2+
+  record_id: local-state:46a9a31786a8800fc410
   review_scope: []
   source:
     source_id: registry:F2+
   source_declaration: {}
   species: F2+@ground
+  status: curated
+  tier: curated
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: curated
-  record_id: local-state:46a9a31786a8800fc410
-state: {}
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

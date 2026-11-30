@@ -3,14 +3,14 @@
 from pathlib import Path
 
 import pytest
+from quantity_helpers import consistency_claim
 
 from reactgen import yamlio
-from reactgen.case import Case, Limits
+from reactgen.case import Case, Limits, Screening
 from reactgen.chemistry import candidate_state, electron_state, parse_equation
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
-from reactgen.process import assess_consistency
 from reactgen.records import ReactionRecord, RegistryReaction
 from reactgen.registry import Registry
 from reactgen.transformations import (
@@ -37,6 +37,7 @@ def registry_file(root: Path, products: list[dict], *, projectile: str = "e") ->
                     {
                         "id": "source-elastic",
                         "type": "elastic",
+                        "reactants": [{"species": projectile}, {"species": "Ar"}],
                         "products": products,
                         "status": "reviewed",
                         "provenance": {"source_id": "synthetic-boundary"},
@@ -50,6 +51,46 @@ def registry_file(root: Path, products: list[dict], *, projectile: str = "e") ->
     return path
 
 
+@pytest.mark.parametrize("field", ["family", "reactants", "products"])
+def test_registry_requires_the_declared_family_and_reactant_terms(tmp_path, field):
+    root = tmp_path / "registry"
+    path = registry_file(root, [{"species": "e"}, {"species": "Ar"}])
+    declaration = yamlio.load(path.read_bytes())
+    owner = declaration["pair"] if field == "family" else declaration["channels"][0]
+    owner.pop(field)
+    path.write_text(yamlio.dump(declaration), encoding="utf-8")
+    with pytest.raises(ValueError, match=field):
+        Registry.load(root)
+
+
+@pytest.mark.parametrize("side", ["reactants", "products"])
+@pytest.mark.parametrize(
+    "terms",
+    [
+        None,
+        {},
+        [],
+        "Ar",
+        [None],
+        [{"n": 1}],
+        [{"species": ""}],
+        [{"species": " "}],
+        [{"species": 42}],
+        [{"species": "Ar", "coefficient": 2}],
+    ],
+)
+def test_registry_rejects_malformed_declared_terms(tmp_path: Path, side: str, terms: object):
+    root = tmp_path / "registry"
+    path = registry_file(root, [{"species": "e"}, {"species": "Ar"}])
+    declaration = yamlio.load(path.read_bytes())
+    declaration["channels"][0][side] = terms
+    path.write_text(yamlio.dump(declaration), encoding="utf-8")
+    with pytest.raises(ValueError, match=side) as error:
+        Registry.load(root)
+    assert str(path) in str(error.value)
+    assert "source-elastic" in str(error.value)
+
+
 @pytest.mark.parametrize("count", [-1, 0, float("nan"), float("inf"), True, None, "bad", 10**400])
 def test_registry_rejects_each_original_coefficient_before_combining(
     tmp_path: Path, count: object
@@ -60,7 +101,7 @@ def test_registry_rejects_each_original_coefficient_before_combining(
         [{"species": "e"}, {"species": "Ar", "n": count}, {"species": "Ar", "n": 2}],
     )
     with pytest.raises(ValueError, match="source-elastic") as error:
-        EvidenceCatalog.load(root)
+        EvidenceCatalog.load_paths((root,))
     assert str(path) in str(error.value)
     assert "source-elastic" in str(error.value)
 
@@ -93,28 +134,36 @@ def test_duplicate_positive_counts_cannot_overflow_the_canonical_equation(tmp_pa
     root = tmp_path / "registry"
     registry_file(root, [{"species": "Ar", "n": 1e308}, {"species": "Ar", "n": 1e308}])
     with pytest.raises(ValueError, match="summed stoichiometric coefficient"):
-        EvidenceCatalog.load(root)
+        EvidenceCatalog.load_paths((root,))
     assert parse_equation("Ar -> 1e308 Ar + 1e308 Ar") is None
 
 
 def test_positive_fractional_duplicates_keep_their_meaning(tmp_path: Path) -> None:
     root = tmp_path / "registry"
-    registry_file(
+    path = registry_file(
         root,
         [{"species": "e"}, {"species": "Ar", "n": "0.25"}, {"species": "Ar", "n": 0.75}],
     )
+    declaration = yamlio.load(path.read_bytes())
+    channel = declaration["channels"][0]
+    channel["reactants"] = channel["products"]
+    path.write_text(yamlio.dump(declaration), encoding="utf-8")
     registry = Registry.load(root)
-    assert [term.n for term in registry.channels[("electron", "e", "Ar")][0].products] == [
-        1,
-        0.25,
-        0.75,
-    ]
+    registered = registry.channels[("electron", "e", "Ar")][0]
+    assert registered.reactants == registered.products
+    assert [term.n for term in registered.products] == [1, 0.25, 0.75]
     parsed = parse_equation("e + 0.25 Ar + 0.75 Ar -> e + Ar")
     assert parsed is not None
     assert parsed[0][2] == parsed[0][3]
     result = analyze(
-        Case("fractions", ("Ar",), limits=Limits(max_atoms=1, max_depth=1)),
-        EvidenceCatalog.load(root),
+        Case(
+            "fractions",
+            ("Ar",),
+            supplies=("e",),
+            limits=Limits(max_atoms=1, max_depth=1),
+            screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
+        ),
+        EvidenceCatalog.load_paths((root,)),
     )
     elastic = next(
         reaction
@@ -135,9 +184,9 @@ def test_unregistered_registry_reference_is_an_input_error(tmp_path: Path, posit
         [{"species": "e"}, {"species": "Ar_typo" if position == "product" else "Ar"}],
         projectile="Ar_typo" if position == "reactant" else "e",
     )
-    for loader in (Registry.load, EvidenceCatalog.load):
+    for loader, argument in ((Registry.load, root), (EvidenceCatalog.load_paths, (root,))):
         with pytest.raises(ValueError, match="unregistered species") as error:
-            loader(root)
+            loader(argument)
         assert str(path) in str(error.value)
         assert "source-elastic" in str(error.value)
         assert "unregistered species: Ar_typo" in str(error.value)
@@ -156,7 +205,7 @@ def test_invalid_candidate_remains_a_scientific_consistency_failure(count: float
         "test",
         0,
     )
-    result = assess_consistency(candidate, CandidateSet(states={s.id: s for s in (atom, electron)}))
+    result = consistency_claim(candidate, CandidateSet(states={s.id: s for s in (atom, electron)}))
     assert result.verdict == "fail"
 
 
@@ -192,6 +241,7 @@ def test_registry_rejects_one_numerical_id_on_different_channels(
         document["pair"]["target"] = gas
         channel = document["channels"][0]
         channel["id"] = f"elastic-{gas}"
+        channel["reactants"][1]["species"] = gas
         channel["products"][1]["species"] = gas
         channel["data"] = {"datasets": [{"id": "same-record", "kind": "rate_coefficient"}]}
         (path.parent / f"{index}.yaml").write_text(yamlio.dump(document), encoding="utf-8")

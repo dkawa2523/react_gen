@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from importlib import import_module
 from math import radians, sin
 from typing import Any, cast
 
 from reactgen import yamlio
-from reactgen.calculation_originals import zero_point_eV as zero_point_eV
+from reactgen.calculation_inputs import state_input_mapping
 from reactgen.chemistry import parse_state_id
 from reactgen.model import ELECTRON, StateCandidate
+from reactgen.rdkit_support import RDKitUnavailable, rdkit_modules
 from reactgen.structure import has_declared_stereo
 from reactgen_compute.psi4 import BOHR_ANGSTROM, BackendError, Geometry
 from reactgen_compute.seeds import EMBEDDING_METHOD, MAX_SEED, initial_geometry
@@ -26,11 +26,12 @@ class StateInput:
 
 
 def load_states(value: object) -> dict[str, StateInput]:
-    if not isinstance(value, dict) or not value:
+    declarations = state_input_mapping(value)
+    if not declarations:
         raise ValueError("states must map gas-state IDs to endpoint geometries")
     states = {}
-    for written, document in value.items():
-        state = parse_state_id(written) if isinstance(written, str) else None
+    for written, document in declarations.items():
+        state = parse_state_id(written)
         if (
             state is None
             or state.id == ELECTRON
@@ -38,8 +39,6 @@ def load_states(value: object) -> dict[str, StateInput]:
             or state.state.kind != "ground"
         ):
             raise ValueError(f"{written!r} must identify a gas-phase ground state")
-        if state.id in states:
-            raise ValueError(f"duplicate canonical endpoint {state.id}")
         states[state.id] = load_state_input(state, document)
     return states
 
@@ -102,11 +101,10 @@ def nuclear_counts(geometry: Geometry) -> Counter[tuple[str, int | None]]:
 
 def _rdkit() -> tuple[Any, Any]:
     try:
-        return import_module("rdkit.Chem"), import_module("rdkit.Chem.rdDetermineBonds")
-    except (ImportError, OSError) as error:
-        raise BackendError(
-            "molecular geometry checks require an available RDKit installation"
-        ) from error
+        chem, bonds = rdkit_modules("Chem", "Chem.rdDetermineBonds")
+    except RDKitUnavailable as error:
+        raise BackendError(f"molecular geometry checks: {error}") from error
+    return chem, bonds
 
 
 def match_geometry(

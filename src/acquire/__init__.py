@@ -1,16 +1,7 @@
-"""Turn acquired files into snapshots that `rgen ingest` can read.
+"""Import explicitly selected physical records into common scientific snapshots.
 
-Separate from ``reactgen`` on purpose: this package may open a network
-connection and parse foreign formats, and the generator may do neither.
-
-    lxcat      parse an LXCat export into per-process cross sections
-    atoms      read atomic ionization energy and electron affinity
-    ideal_gas  read explicitly referenced ideal-gas h(T) from PyroMat
-    chemkin    parse a CHEMKIN thermodynamic file into NASA polynomials
-    umist      parse a UMIST RATE release into rate records
-    pubchem    fetch and verify species identity
-    snapshot   write the snapshot and its table assets
-    cli        the commands
+Acquisition owns network access and original-format decoding. The reaction
+basis reads saved records and does not depend on a source service or package.
+Atomic/molecular levels, structural identities and thermodynamic originals
+retain their own definitions, conditions, provenance and review status.
 """
-
-__version__ = "0.4.0"

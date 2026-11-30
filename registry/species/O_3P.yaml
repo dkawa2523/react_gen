@@ -1,18 +1,12 @@
-schema_version: 1
-id: O_3P
-composition:
-  O: 1
 charge: 0
-phase: gas
 classes:
 - neutral
 - atom
 - ground_term
 - fine_structure_manifold
-state:
-  kind: electronic
-  label: 3P
-  resolution: lumped
+composition:
+  O: 1
+id: O_3P
 metadata:
   notes:
   - This target is the O(3P) term summed over its fine-structure products. It is distinct
@@ -24,9 +18,9 @@ metadata:
     quantity, or NASA fit is assigned.
   - A term-summed reaction coefficient does not determine any individual J product
     rate or the population-weighted thermodynamics of this manifold.
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: NASA/JPL Evaluation 20, Table 1A and Note A7 identify the O(3P)
     product term in O(1D) quenching; the J-resolved branching is not supplied.
   members:
@@ -46,6 +40,7 @@ records:
     release: 25-1
     source_id: registry:O_3P
     url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
+  record_id: source-state:ea80fce2c1b40b4a58c6
   review_scope:
   - state_existence
   - state_membership_complete
@@ -87,11 +82,17 @@ records:
       url: https://science.jpl.nasa.gov/documents/1503/NASA_Data_Evaluation_20.pdf
     status: reviewed
     term: 3P
-  species: O@3p;kind=electronic;resolution=lumped
-  state:
-    kind: electronic
-    label: 3p
-    resolution: lumped
+  species: O@3P;scope=group
   status: reviewed
   term: 3P
-  record_id: source-state:ea80fce2c1b40b4a58c6
+  tier: reviewed
+  state:
+    kind: electronic
+    scope: group
+    label: 3P
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: group
+  label: 3P
+  lifetime_class: unspecified

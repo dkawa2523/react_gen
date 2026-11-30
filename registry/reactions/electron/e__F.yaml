@@ -1,46 +1,130 @@
-schema_version: 1
+channels:
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 0.0
+      status: curated
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_F_elastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: F
+  status: curated
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 0.0
+        status: curated
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_F_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: F
+    status: curated
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: F
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 17.42282
+      status: curated
+      tier: curated
+      unit: eV
+      value: 17.42282
+  id: e_F_ionization
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: F+
+  status: curated
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 17.42282
+        status: curated
+        tier: curated
+        unit: eV
+        value: 17.42282
+    id: e_F_ionization
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: F+
+    status: curated
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: F
+    n: 1.0
+metadata:
+  notes:
+  - Included because F atoms are primary CF4 dissociation products.
 pair:
   family: electron
   projectile: e
   target: F
-channels:
-- id: e_F_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: F
-    n: 1
-  status: curated
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-- id: e_F_ionization
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: F+
-    n: 1
-  status: curated
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 17.42282
-      evidence_tier: curated
-metadata:
-  status: curated
-  notes:
-  - Included because F atoms are primary CF4 dissociation products.

@@ -4,16 +4,18 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import saved_quantities
 
 from reactgen.case import Case, CollisionPair, Conditions, Limits
 from reactgen.chemistry import candidate_state
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
 from reactgen.evidence import EvidenceCatalog, snapshot_reaction
 from reactgen.export import document, read, write
 from reactgen.model import ReactionCandidate, Term
 from reactgen.pathway import checked_pathway_query
 from reactgen.pipeline import AnalysisResult, analyze
 from reactgen.reaction_selection import selected_reactions
-from reactgen.records import Property, ReactionRecord, StateRecord
+from reactgen.records import Property, ReactionRecord, StateRecord, normalized_dataset
 
 _F = candidate_state({"F": 1}, 0)
 _AR_ION = candidate_state({"Ar": 1}, 1)
@@ -40,6 +42,38 @@ _CATALOG = EvidenceCatalog(
         ),
     )
 )
+
+
+def test_conditioned_pair_priority_preserves_the_complete_reaction_scope():
+    case = Case.from_document(
+        {
+            "gases": ["He", "Ne"],
+            "screening": {"families": ["neutral"], "processes": ["elastic"], "layers": []},
+            "conditions": {
+                "collision_energy_eV": 1,
+                "collision_energy_frame": "com",
+                "projectile_state": "Ne",
+                "target_state": "Ne",
+            },
+            "limits": {"max_atoms": 1, "max_depth": 1, "max_candidate_trials": 1},
+        }
+    )
+    bounded = analyze(case, EvidenceCatalog()).candidates
+    assert not bounded.complete
+    assert bounded.reactions
+    assert all(
+        {term.species for term in row.reactants} == {"Ne@ground"}
+        for row in bounded.reactions.values()
+    )
+    assert any("He@ground" in row["participants"] for row in bounded.unexpanded)
+    full_case = replace(case, limits=replace(case.limits, max_candidate_trials=100))
+    focused = analyze(full_case, EvidenceCatalog()).candidates
+    ordinary = analyze(replace(full_case, conditions=Conditions()), EvidenceCatalog()).candidates
+    reordered = analyze(replace(full_case, gases=("Ne", "He")), EvidenceCatalog()).candidates
+    assert focused.complete
+    assert ordinary.complete
+    assert reordered.complete
+    assert focused.reactions.keys() == ordinary.reactions.keys() == reordered.reactions.keys()
 
 
 def _analyze(conditions: Conditions) -> AnalysisResult:
@@ -99,7 +133,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
             "reactions": [{"equation": "e + Ar+ -> Ar^2+ + 2 e", "process": "ionization"}],
         }
     )
-    catalog = EvidenceCatalog.load(Path(__file__).resolve().parents[1] / "registry")
+    catalog = EvidenceCatalog.load_paths((Path(__file__).resolve().parents[1] / "registry",))
     write(tmp_path, analyze(case, catalog))
     saved = read(tmp_path, verify_views=True)
     rows = {reaction["id"]: reaction for reaction in saved["reactions"]}
@@ -116,7 +150,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
     ):
         reaction = rows[identifier]
         assert reaction["assessments"]["energy"]["verdict"] == "pass"
-        margin = reaction["thermochemical_calculations"]["collision_energy_margin_eV"]
+        margin = saved_quantities(saved, reaction["id"])["collision_energy_margin_eV"]
         assert margin["value"] == pytest.approx(available - threshold)
         term = next(item for item in margin["inputs"] if "input" in item)
         index = int(term["input"].split("[")[1].split("]")[0])
@@ -125,7 +159,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
         assert pair["collision_energy_eV"] == term["energy_eV"] == available
 
     lumped_states = {
-        state["id"] for state in saved["states"] if state["state"]["resolution"] == "lumped"
+        state["id"] for state in saved["states"] if state["state"]["scope"] == "hypothesis"
     }
     unresolved = next(
         row
@@ -135,7 +169,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
         and any(term["species"] in lumped_states for term in row["products"])
     )
     assert unresolved["assessments"]["energy"]["verdict"] == "unknown"
-    margin = unresolved["thermochemical_calculations"]["collision_energy_margin_eV"]
+    margin = saved_quantities(saved, unresolved["id"])["collision_energy_margin_eV"]
     assert margin["value"] is None
     assert margin["conditions"]["relative_collision_energy_eV"] == 17
     (entrance,) = (item for item in margin["inputs"] if "input" in item)
@@ -150,7 +184,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
         for row in rows.values()
         if row["process"] == "elastic" and row["reactants"] == [{"species": "Ar@ground", "n": 2.0}]
     )
-    assert elastic["thermochemical_calculations"]["collision_energy_margin_eV"]["value"] == 10
+    assert saved_quantities(saved, elastic["id"])["collision_energy_margin_eV"]["value"] == 10
     outside = [
         row
         for row in rows.values()
@@ -162,7 +196,7 @@ def test_pair_conditions_follow_two_stages_and_keep_other_pairs_out_of_scope(
     assert all(
         not any(
             "input" in item
-            for item in row["thermochemical_calculations"]["collision_energy_margin_eV"]["inputs"]
+            for item in saved_quantities(saved, row["id"])["collision_energy_margin_eV"]["inputs"]
         )
         for row in outside
     )
@@ -224,14 +258,18 @@ def test_unresolved_isotopes_do_not_make_an_unselected_collision_applicable(tmp_
     reaction_id = case.reactions[0].candidate.id
     for run_case, expected in ((case, "not_applicable"), (selected, "unknown")):
         path = tmp_path / expected
-        write(path, analyze(run_case, catalog))
+        analysis = analyze(run_case, catalog)
+        analysis.query(DataRequest(reaction_id, "state_energy_difference_eV"))
+        write(path, analysis)
         saved = read(path, verify_views=True)
         reaction = next(row for row in saved["reactions"] if row["id"] == reaction_id)
         assert reaction["assessments"]["conservation"]["verdict"] == "unknown"
         assert reaction["assessments"]["energy"]["verdict"] == expected
-        unknown = selected_reactions(saved, verdicts={"energy": "unknown"})
+        unknown = selected_reactions(
+            saved, verdicts={"collision_energy_necessary_condition": "unknown"}
+        )
         assert (reaction_id in {row["id"] for row in unknown}) == (expected == "unknown")
-        endpoint = reaction["thermochemical_calculations"]["state_energy_difference_eV"]
+        endpoint = saved_quantities(saved, reaction["id"])["state_energy_difference_eV"]
         assert endpoint["value"] is None
         assert {need["quantity"] for need in endpoint["requirements"]} == {"isotopic_composition"}
 
@@ -261,7 +299,7 @@ def test_invalid_supplied_electron_energy_cannot_pass_even_elastic(
         assert {(item["responsibility"], item["quantity"]) for item in energy["requirements"]} == {
             ("user_inputs", quantity)
         }
-        margin = row["thermochemical_calculations"]["collision_energy_margin_eV"]
+        margin = saved_quantities(saved, row["id"])["collision_energy_margin_eV"]
         assert margin["value"] is None
         assert margin["conditions"] == {}
         (incident,) = (item for item in margin["inputs"] if "input" in item)
@@ -273,7 +311,11 @@ def test_invalid_supplied_electron_energy_cannot_pass_even_elastic(
             if result["target"] == row["id"] and result["quantity"] == "collision_energy_margin_eV"
         )
         assert outcome["dependency_requests"] == [
-            {"target": row["id"], "quantity": "state_energy_difference_eV"}
+            {
+                "target": row["id"],
+                "quantity": "state_energy_difference_eV",
+                "definition": TOTAL_INTERNAL_STATE_DIFFERENCE,
+            }
         ]
 
     absent = _channel(document(_analyze(Conditions())), "e", "elastic")
@@ -285,7 +327,7 @@ def test_saved_electron_conversion_uses_actual_condition_key_and_roles(tmp_path:
     saved = read(tmp_path, verify_views=True)
     row = _channel(saved, "e", "ionization")
     assert row["assessments"]["energy"]["verdict"] == "pass"
-    margin = row["thermochemical_calculations"]["collision_energy_margin_eV"]
+    margin = saved_quantities(saved, row["id"])["collision_energy_margin_eV"]
     assert margin["value"] == pytest.approx(20 * 19 / (19 + 0.00054858) - 10)
     term = next(item for item in margin["inputs"] if "input" in item)
     assert term["input"] == "conditions.electron_energy_eV"
@@ -298,8 +340,9 @@ def test_ion_beam_energy_applies_only_to_an_incident_ion() -> None:
     conditions = Conditions(
         ion_energy_eV=20, projectile_state="Ar+", target_state="F", target_at_rest=True
     )
-    row = _channel(document(_analyze(conditions)), _AR_ION.id, "elastic")
-    margin = row["thermochemical_calculations"]["collision_energy_margin_eV"]
+    saved = document(_analyze(conditions))
+    row = _channel(saved, _AR_ION.id, "elastic")
+    margin = saved_quantities(saved, row["id"])["collision_energy_margin_eV"]
     assert margin["value"] == pytest.approx(20 * 19 / 59)
     assert margin["inputs"][-1]["input"] == "conditions.ion_energy_eV"
 
@@ -318,8 +361,9 @@ def test_ion_beam_energy_applies_only_to_an_incident_ion() -> None:
         target_state="Ar+",
         target_at_rest=True,
     )
-    row = _channel(document(_analyze(explicit)), _AR_ION.id, "elastic")
-    margin = row["thermochemical_calculations"]["collision_energy_margin_eV"]
+    saved = document(_analyze(explicit))
+    row = _channel(saved, _AR_ION.id, "elastic")
+    margin = saved_quantities(saved, row["id"])["collision_energy_margin_eV"]
     assert margin["value"] == pytest.approx(20 * 40 / 59)
     assert margin["inputs"][-1]["input"] == "conditions.collision_energy_eV"
 
@@ -353,6 +397,7 @@ def test_external_channel_requires_gas_participant_phases(
         reaction.family,
         reaction.process,
         (gas, product, _F),
+        candidate_scope="nominate",
     )
     incoming = reaction.products
     elastic = ReactionCandidate(
@@ -364,6 +409,7 @@ def test_external_channel_requires_gas_participant_phases(
         elastic.family,
         elastic.process,
         (product, _F),
+        candidate_scope="nominate",
     )
     case = Case(
         "phase-change",
@@ -380,7 +426,7 @@ def test_external_channel_requires_gas_participant_phases(
     assessments = row["assessments"]
     assert assessments["conservation"]["verdict"] == "pass"
     assert assessments["energy"]["verdict"] == verdict
-    assert "collision_energy_margin_eV" not in row["thermochemical_calculations"]
+    assert "collision_energy_margin_eV" not in saved_quantities(saved, row["id"])
     if phase == "solid":
         assert assessments["consistency"]["verdict"] == "fail"
         assert assessments["energy"]["requirements"] == []
@@ -409,7 +455,9 @@ def test_energy_dependent_coefficient_uses_bound_pair_and_frame(source_frame: st
             "reaction": "e + F -> e + F",
             "type": "elastic",
             "status": "reviewed",
-            "datasets": [
+        },
+        datasets=(
+            normalized_dataset(
                 {
                     "id": "beam rate",
                     "kind": "rate_coefficient",
@@ -427,14 +475,15 @@ def test_energy_dependent_coefficient_uses_bound_pair_and_frame(source_frame: st
                     },
                     "review_scope": ["rate_coefficient"],
                 }
-            ],
-        }
+            ),
+        ),
     )
     catalog = replace(_CATALOG, reaction_records=(record,))
     case = Case.from_document(
         {
             "gases": ["Ar", "F"],
             "supplies": ["e"],
+            "screening": {"layers": ["state", "energy", "kinetics"]},
             "limits": {"max_atoms": 1, "max_depth": 1},
             "conditions": {
                 "projectile_state": "e",
@@ -444,10 +493,11 @@ def test_energy_dependent_coefficient_uses_bound_pair_and_frame(source_frame: st
             },
         }
     )
-    unmatched = _channel(document(analyze(case, catalog)), "e", "elastic")
+    saved = document(analyze(case, catalog))
+    unmatched = _channel(saved, "e", "elastic")
     assert unmatched["assessments"]["energy"]["verdict"] == "not_applicable"
     assert unmatched["assessments"]["kinetics"]["verdict"] == "unknown"
-    assert unmatched["data_use"]["status"] != "coefficient"
+    assert saved_quantities(saved, unmatched["id"])["rate_coefficient"]["status"] != "available"
 
     scoped = Case.from_document(
         case.document()
@@ -464,8 +514,9 @@ def test_energy_dependent_coefficient_uses_bound_pair_and_frame(source_frame: st
             },
         }
     )
-    matched = _channel(document(analyze(scoped, catalog)), "e", "elastic")
+    saved = document(analyze(scoped, catalog))
+    matched = _channel(saved, "e", "elastic")
     assert matched["assessments"]["energy"]["verdict"] == "pass"
     assert matched["assessments"]["kinetics"]["verdict"] == "pass"
-    assert matched["data_use"]["value"] == 3e-16
-    assert source_frame in matched["data_use"]["reason"]
+    assert saved_quantities(saved, matched["id"])["rate_coefficient"]["value"] == 3e-16
+    assert source_frame in saved_quantities(saved, matched["id"])["rate_coefficient"]["reason"]

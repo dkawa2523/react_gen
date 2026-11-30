@@ -1,23 +1,18 @@
-schema_version: 1
-id: P_2P
-composition:
-  P: 1
 charge: 0
 classes:
 - neutral
 - atom
 - metastable
-state:
-  kind: excited
-  label: 2P*
+composition:
+  P: 1
+id: P_2P
 metadata:
   notes:
   - 'NIST Atomic Spectra Database, energy levels (energy1.pl). Metastable: no electric
     dipole transition to any lower level is allowed.'
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -34,9 +29,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -49,9 +44,9 @@ records:
         unit: eV
         value: 5.601611
       status: imported
+      tier: imported
       unit: eV
       value: 5.601611
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -61,9 +56,9 @@ records:
       source: registry:P_2P
       source_declaration: registry:P_2P
       status: literature_supported
+      tier: curated
       unit: eV
       value: 2.32132
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -76,9 +71,9 @@ records:
         unit: eV
         value: 8.165366
       status: imported
+      tier: imported
       unit: eV
       value: 8.165366
-      evidence_tier: imported
     mass_amu:
       method: unknown
       provenance:
@@ -91,9 +86,9 @@ records:
         unit: amu
         value: 30.973761998
       status: imported
+      tier: imported
       unit: amu
       value: 30.973761998
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -112,10 +107,11 @@ records:
         unit: A3
         value: null
       status: imported
+      tier: imported
       unit: A3
-      evidence_tier: imported
   provenance:
     source_id: registry:P_2P
+  record_id: local-state:23295a0b1601b8798d71
   review_scope:
   - excitation_energy_eV
   source:
@@ -124,11 +120,7 @@ records:
     excitation_energy_eV: 2.32132
     kind: excited
     label: 2P*
-  species: P@2p%2A
-  state:
-    kind: resolved
-    label: 2p*
-    resolution: resolved
+  species: P@2P%2A
   status: literature_supported
   thermo:
     high:
@@ -179,5 +171,15 @@ records:
     t_max: 317.3
     t_mid: 317.3
     t_min: 195.4
-    evidence_tier: imported
-  record_id: local-state:23295a0b1601b8798d71
+    tier: imported
+  tier: curated
+  state:
+    kind: electronic
+    scope: level
+    label: 2P*
+    lifetime_class: unspecified
+state:
+  kind: electronic
+  scope: level
+  label: 2P*
+  lifetime_class: unspecified

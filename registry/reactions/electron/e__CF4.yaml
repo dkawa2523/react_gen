@@ -1,63 +1,141 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: CF4
 channels:
-- id: e_CF4_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: CF4
-    n: 1
-  status: curated
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 0.0
       status: curated
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
+  id: e_CF4_elastic
   notes:
   - 'Electron-CF4 collision review: Christophorou and Olthoff, JPCRD 28 (1999).'
-- id: e_CF4_ionization_parent_effective
-  type: ionization
   products:
+  - n: 1
+    species: e
+  - n: 1
+    species: CF4
+  status: curated
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 0.0
+        status: curated
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_CF4_elastic
+    notes:
+    - 'Electron-CF4 collision review: Christophorou and Olthoff, JPCRD 28 (1999).'
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: CF4
+    status: curated
+    type: elastic
+    source: {}
+  reactants:
   - species: e
-    n: 2
-  - species: CF4+
-    n: 1
-  status: estimated
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: estimated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: estimated
+        unit: eV
+        value: 14.7
+      status: estimated
+      tier: estimated
+      unit: eV
+      value: 14.7
+  id: e_CF4_ionization_parent_effective
   notes:
   - Parent CF4+ is included as an effective bookkeeping ion; CF4 ionization is strongly
     fragmenting.
   - NIST Chemistry WebBook SRD 69 lists evaluated IE <=14.7 eV and vertical values
     around 16.2 eV; these are distinct ionization-energy declarations.
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: estimated
-      unit: eV
-      value: 14.7
-      evidence_tier: estimated
-- id: e_CF4_dissociation_CF3_F
-  type: dissociation
   products:
+  - n: 2
+    species: e
+  - n: 1
+    species: CF4+
+  status: estimated
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: estimated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: estimated
+          unit: eV
+          value: 14.7
+        status: estimated
+        tier: estimated
+        unit: eV
+        value: 14.7
+    id: e_CF4_ionization_parent_effective
+    notes:
+    - Parent CF4+ is included as an effective bookkeeping ion; CF4 ionization is strongly
+      fragmenting.
+    - NIST Chemistry WebBook SRD 69 lists evaluated IE <=14.7 eV and vertical values
+      around 16.2 eV; these are distinct ionization-energy declarations.
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: CF4+
+    status: estimated
+    type: ionization
+    source: {}
+  reactants:
   - species: e
-    n: 1
-  - species: CF3
-    n: 1
-  - species: F
-    n: 1
-  status: curated
-  energy_properties:
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -70,30 +148,109 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R4
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: curated
+        unit: eV
+        value: 12.5
       status: curated
+      tier: curated
       unit: eV
       value: 12.5
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R4
+  id: e_CF4_dissociation_CF3_F
   notes:
   - 'Nakano and Sugai, JJAP 31, 2919-2924 (1992): measured 12.5 eV appearance threshold
     and partial cross section for CF3 radical production.'
-- id: e_CF4_dissociation_CF2_2F
-  type: dissociation
   products:
-  - species: e
-    n: 1
-  - species: CF2
-    n: 1
-  - species: F
-    n: 2
+  - n: 1
+    species: e
+  - n: 1
+    species: CF3
+  - n: 1
+    species: F
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R4
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: curated
-  energy_properties:
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R4
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R4
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: curated
+          unit: eV
+          value: 12.5
+        status: curated
+        tier: curated
+        unit: eV
+        value: 12.5
+    id: e_CF4_dissociation_CF3_F
+    notes:
+    - 'Nakano and Sugai, JJAP 31, 2919-2924 (1992): measured 12.5 eV appearance threshold
+      and partial cross section for CF3 radical production.'
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: CF3
+    - n: 1
+      species: F
+    provenance: &id001
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R4
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: curated
+    type: dissociation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -106,27 +263,128 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R5
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: curated
+        unit: eV
+        value: 15.0
       status: curated
+      tier: curated
       unit: eV
       value: 15.0
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R5
+  id: e_CF4_dissociation_CF2_2F
   notes:
   - 'Nakano and Sugai, JJAP 31, 2919-2924 (1992): measured 15.0 eV appearance threshold
     and partial cross section for CF2 radical production.'
-- id: e_CF4_attachment_Fm
-  type: dissociative_attachment
   products:
-  - species: CF3
-    n: 1
-  - species: F-
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: CF2
+  - n: 2
+    species: F
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R5
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: curated
+  type: dissociation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R5
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R5
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: curated
+          unit: eV
+          value: 15.0
+        status: curated
+        tier: curated
+        unit: eV
+        value: 15.0
+    id: e_CF4_dissociation_CF2_2F
+    notes:
+    - 'Nakano and Sugai, JJAP 31, 2919-2924 (1992): measured 15.0 eV appearance threshold
+      and partial cross section for CF2 radical production.'
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: CF2
+    - n: 2
+      species: F
+    provenance: &id002
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R5
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: curated
+    type: dissociation
+    source: *id002
+  reactants:
+  - species: e
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 4.7
+      status: curated
+      tier: curated
+      unit: eV
+      value: 4.7
+  id: e_CF4_attachment_Fm
   notes:
   - F- resonance/yield structure should be taken from a dedicated attachment dataset.
   - 'DEA appearance energy for F- from CF4: 4.7 ± 0.1 eV (Bjarnason et al. 2013).'
@@ -134,24 +392,74 @@ channels:
     fragments; parent-anion binding is not this channel''s condition.'
   - 'Attachment reference: Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53
     (2013).'
-  energy_properties:
+  products:
+  - n: 1
+    species: CF3
+  - n: 1
+    species: F-
+  status: curated
+  type: dissociative_attachment
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 4.7
+        status: curated
+        tier: curated
+        unit: eV
+        value: 4.7
+    id: e_CF4_attachment_Fm
+    notes:
+    - F- resonance/yield structure should be taken from a dedicated attachment dataset.
+    - 'DEA appearance energy for F- from CF4: 4.7 ± 0.1 eV (Bjarnason et al. 2013).'
+    - 'Classification corrected from attachment: electron capture produces dissociation
+      fragments; parent-anion binding is not this channel''s condition.'
+    - 'Attachment reference: Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53
+      (2013).'
+    products:
+    - n: 1
+      species: CF3
+    - n: 1
+      species: F-
+    status: curated
+    type: dissociative_attachment
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 4.5
       status: curated
+      tier: curated
       unit: eV
-      value: 4.7
-      evidence_tier: curated
-- id: e_CF4_attachment_CF3m
-  type: dissociative_attachment
-  products:
-  - species: CF3-
-    n: 1
-  - species: F
-    n: 1
-  status: curated
+      value: 4.5
+  id: e_CF4_attachment_CF3m
   notes:
   - Keep estimated until a curated attachment cross-section is imported.
   - 'DEA appearance energy for CF3- from CF4: 4.5 ± 0.1 eV (Bjarnason et al. 2013).'
@@ -159,32 +467,55 @@ channels:
     fragments; parent-anion binding is not this channel''s condition.'
   - 'Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53 (2013): CF3- anions were
     observed.'
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: curated
-      unit: eV
-      value: 4.5
-      evidence_tier: curated
-- id: e_CF4_dissociative_ionization_CF3p
-  type: dissociative_ionization
   products:
-  - species: e
-    n: 2
-  - species: CF3+
-    n: 1
-  - species: F
-    n: 1
+  - n: 1
+    species: CF3-
+  - n: 1
+    species: F
   status: curated
-  notes:
-  - Threshold/appearance-energy seed from NIST gas-phase ion energetics; partial ionization
-    products from Sieglaff/Rejoub/Lindsay/Stebbings.
-  - 'Sieglaff et al., J. Phys. B 34, 799-809 (2001): partial CF3+ ionization data
-    from threshold to 1000 eV.'
-  energy_properties:
+  type: dissociative_attachment
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 4.5
+        status: curated
+        tier: curated
+        unit: eV
+        value: 4.5
+    id: e_CF4_attachment_CF3m
+    notes:
+    - Keep estimated until a curated attachment cross-section is imported.
+    - 'DEA appearance energy for CF3- from CF4: 4.5 ± 0.1 eV (Bjarnason et al. 2013).'
+    - 'Classification corrected from attachment: electron capture produces dissociation
+      fragments; parent-anion binding is not this channel''s condition.'
+    - 'Bjarnason et al., Int. J. Mass Spectrom. 339-340, 45-53 (2013): CF3- anions
+      were observed.'
+    products:
+    - n: 1
+      species: CF3-
+    - n: 1
+      species: F
+    status: curated
+    type: dissociative_attachment
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -197,27 +528,113 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R6
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: curated
+        unit: eV
+        value: 14.24
       status: curated
+      tier: curated
       unit: eV
       value: 14.24
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R6
-- id: e_CF4_dissociative_ionization_Fp_CF3
-  type: dissociative_ionization
+  id: e_CF4_dissociative_ionization_CF3p
+  notes:
+  - Threshold/appearance-energy seed from NIST gas-phase ion energetics; partial ionization
+    products from Sieglaff/Rejoub/Lindsay/Stebbings.
+  - 'Sieglaff et al., J. Phys. B 34, 799-809 (2001): partial CF3+ ionization data
+    from threshold to 1000 eV.'
   products:
+  - n: 2
+    species: e
+  - n: 1
+    species: CF3+
+  - n: 1
+    species: F
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R6
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
+  status: curated
+  type: dissociative_ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R6
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R6
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: curated
+          unit: eV
+          value: 14.24
+        status: curated
+        tier: curated
+        unit: eV
+        value: 14.24
+    id: e_CF4_dissociative_ionization_CF3p
+    notes:
+    - Threshold/appearance-energy seed from NIST gas-phase ion energetics; partial
+      ionization products from Sieglaff/Rejoub/Lindsay/Stebbings.
+    - 'Sieglaff et al., J. Phys. B 34, 799-809 (2001): partial CF3+ ionization data
+      from threshold to 1000 eV.'
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: CF3+
+    - n: 1
+      species: F
+    provenance: &id003
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R6
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: curated
+    type: dissociative_ionization
+    source: *id003
+  reactants:
   - species: e
-    n: 2
-  - species: CF3
-    n: 1
-  - species: F+
-    n: 1
-  status: literature_supported
-  energy_properties:
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -230,42 +647,180 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R7
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: literature_supported
+        unit: eV
+        value: 23.1
       status: literature_supported
+      tier: curated
       unit: eV
       value: 23.1
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R7
-- id: e_CF4_dissociative_ionization_CF2p
-  type: dissociative_ionization
+  id: e_CF4_dissociative_ionization_Fp_CF3
   products:
+  - n: 2
+    species: e
+  - n: 1
+    species: CF3
+  - n: 1
+    species: F+
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R7
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
+  status: literature_supported
+  type: dissociative_ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R7
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R7
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: literature_supported
+          unit: eV
+          value: 23.1
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 23.1
+    id: e_CF4_dissociative_ionization_Fp_CF3
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: CF3
+    - n: 1
+      species: F+
+    provenance: &id004
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R7
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: literature_supported
+    type: dissociative_ionization
+    source: *id004
+  reactants:
   - species: e
-    n: 2
-  - species: CF2+
-    n: 1
-  - species: F
-    n: 2
-  status: curated
-  notes:
-  - Threshold/appearance-energy seed from NIST gas-phase ion energetics; partial ionization
-    products from Sieglaff/Rejoub/Lindsay/Stebbings.
-  - 'Sieglaff et al., J. Phys. B 34, 799-809 (2001): partial CF2+ ionization data.'
-  energy_properties:
+    n: 1.0
+  - species: CF4
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 20.3
       status: curated
+      tier: curated
       unit: eV
       value: 20.3
-      evidence_tier: curated
-metadata:
+  id: e_CF4_dissociative_ionization_CF2p
+  notes:
+  - Threshold/appearance-energy seed from NIST gas-phase ion energetics; partial ionization
+    products from Sieglaff/Rejoub/Lindsay/Stebbings.
+  - 'Sieglaff et al., J. Phys. B 34, 799-809 (2001): partial CF2+ ionization data.'
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: CF2+
+  - n: 2
+    species: F
   status: curated
+  type: dissociative_ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 20.3
+        status: curated
+        tier: curated
+        unit: eV
+        value: 20.3
+    id: e_CF4_dissociative_ionization_CF2p
+    notes:
+    - Threshold/appearance-energy seed from NIST gas-phase ion energetics; partial
+      ionization products from Sieglaff/Rejoub/Lindsay/Stebbings.
+    - 'Sieglaff et al., J. Phys. B 34, 799-809 (2001): partial CF2+ ionization data.'
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: CF2+
+    - n: 2
+      species: F
+    status: curated
+    type: dissociative_ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: CF4
+    n: 1.0
+metadata:
   notes:
   - CF4 electron channels use public threshold/cross-section literature with registry-ready
     products. Numeric cross-section curves are intentionally not embedded.
+pair:
+  family: electron
+  projectile: e
+  target: CF4

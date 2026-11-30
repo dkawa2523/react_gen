@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import hashlib
-import sys
 from dataclasses import replace
 from fractions import Fraction
 from http.client import IncompleteRead
 from itertools import permutations
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from acquire import asd, ideal_gas, snapshot
+from acquire import asd, snapshot
 from acquire.cli import main
 from reactgen import yamlio
-from reactgen.case import Case, Conditions, Limits, RequestedReaction
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 
@@ -258,15 +257,13 @@ def test_asd_resolved_ion_level_is_used_after_explicit_quantity_review(monkeypat
             if candidate.process == "excitation"
             and {term.species for term in candidate.products} == {"e", row["species"]}
         )
-        return result.evaluation.thermochemical_calculations[reaction.id][
-            "state_energy_difference_eV"
-        ]
+        return result.query(DataRequest(reaction.id, "state_energy_difference_eV")).document()
 
-    assert collision_difference().value is None
+    assert collision_difference().get("value") is None
     row["status"] = "reviewed"
     row["review_scope"] = ["excitation_energy_eV"]
     source.write_text(yamlio.dump(raw), encoding="utf-8")
-    assert collision_difference().value == pytest.approx(0.007859989)
+    assert collision_difference()["value"] == pytest.approx(0.007859989)
     response_text(monkeypatch, text.replace("C III", "C II"))
     assert asd.resolved_records(asd.fetch(["C+"])[0], "NIST ASD", 30) == []
 
@@ -308,6 +305,7 @@ def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeyp
         Conditions(collision_energy_eV=12, collision_energy_frame="com"),
         limits=Limits(max_depth=1, max_atoms=1),
         supplies=("e",),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
     )
     catalog = EvidenceCatalog.load_paths((source,))
     assert target not in analyze(case, catalog).candidates.states
@@ -315,17 +313,17 @@ def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeyp
     case = replace(case, reactions=(request,))
     draft = analyze(case, catalog)
     assert (
-        draft.evaluation.thermochemical_calculations[request.candidate.id][
-            "state_energy_difference_eV"
-        ].value
+        draft.query(DataRequest(request.candidate.id, "state_energy_difference_eV"))
+        .document()
+        .get("value")
         is None
     )
     row["status"] = "reviewed"
     source.write_text(yamlio.dump(raw), encoding="utf-8")
     reviewed = analyze(case, EvidenceCatalog.load_paths((source,)))
-    assert reviewed.evaluation.thermochemical_calculations[request.candidate.id][
-        "state_energy_difference_eV"
-    ].value == pytest.approx(11.54835442)
+    assert reviewed.query(
+        DataRequest(request.candidate.id, "state_energy_difference_eV")
+    ).document()["value"] == pytest.approx(11.54835442)
     assert (
         reviewed.evaluation.reaction_assessments[request.candidate.id]["reaction_evidence"].verdict
         == "unknown"
@@ -349,105 +347,23 @@ def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeyp
     assert source.read_bytes() == saved
 
 
-def test_old_asd_summary_snapshots_remain_external_properties(tmp_path):
-    old_names = {"metastable_energy_eV", "resonant_energy_eV"}
+def test_source_defined_property_is_retained_without_asserting_state_existence(tmp_path):
+    quantity = "source_defined_energy_eV"
     path = snapshot.write(
         tmp_path,
         "state_property",
-        {"citation": "old acquisition"},
-        [
-            {"species": "Ar", "phase": "gas", "property": name, "value": 1, "unit": "eV"}
-            for name in sorted(old_names)
-        ],
+        {"citation": "external scientific record"},
+        [{"species": "Ar", "phase": "gas", "property": quantity, "value": 1, "unit": "eV"}],
     )
     loaded = EvidenceCatalog.load_paths((path,)).state(parse_state_id("Ar@ground"))
     assert loaded.preferred is not None
-    assert {name for record in loaded.records for name in record.properties} == old_names
+    assert {name for record in loaded.records for name in record.properties} == {quantity}
+    assert loaded.preferred.properties[quantity].value == 1
+    assert loaded.preferred.properties[quantity].unit == "eV"
     assert all(record.existence == "unknown" for record in loaded.records)
     assert all(
         prop.tier == "imported" for record in loaded.records for prop in record.properties.values()
     )
-
-
-def fake_pyromat(monkeypatch, *, enthalpy=0.054, composition=None):
-    config = {"unit_energy": "J", "unit_matter": "kg", "unit_temperature": "C"}
-    model = {
-        "id": "ig.O2",
-        "class": "ig2",
-        "Tref": 298.15,
-        "ho": 0.0,
-        "pref": 100000.0,
-        "Tlim": [200.0, 1000.0, 6000.0],
-        "doc": "NASA TM-4513; source fit note",
-        "C": [[1.0, 2.0]],
-    }
-    species = SimpleNamespace(
-        data=model,
-        atoms=lambda: composition if composition is not None else {"O": 2},
-        h=lambda **kwargs: enthalpy,
-    )
-    package = SimpleNamespace(
-        config=config,
-        get=lambda name: species,
-        utility=SimpleNamespace(PMParamError=LookupError, Error=LookupError),
-    )
-    monkeypatch.setitem(sys.modules, "pyromat", package)
-    monkeypatch.setattr(ideal_gas, "version", lambda name: "test-release")
-    return package, model
-
-
-def test_pyromat_h300_preserves_model_conditions_and_never_fills_formation_energy(
-    monkeypatch, tmp_path
-):
-    package, model = fake_pyromat(monkeypatch)
-    units_before = dict(package.config)
-    found = ideal_gas.fetch(["O2"], {"O2": {"O": 2}})
-    assert package.config == units_before
-    assert found[0].enthalpy_eV == pytest.approx(0.054 / ideal_gas.JOULE_PER_EV)
-    acquired_records = ideal_gas.records(found, "PyroMat")
-    record = acquired_records[0]
-    assert record["property"] == "enthalpy_eV"
-    assert record["temperature_K"] == 300.0
-    assert record["reference_temperature_K"] == 298.15
-    assert record["standard_pressure_Pa"] == 100000.0
-    assert record["source_record"] == model
-    assert record["package_version"] == "test-release"
-    assert "formation enthalpy is not determined" in record["qualifier"]
-    path = snapshot.write(tmp_path, "state_property", {}, acquired_records)
-    matched = EvidenceCatalog.load_paths((path,)).state(parse_state_id("O2@ground"))
-    assert matched.preferred is not None
-    assert "enthalpy_formation_eV" not in matched.preferred.properties
-    assert matched.preferred.properties["enthalpy_eV"].tier == "imported"
-    assert matched.preferred.existence == "unknown"
-
-
-@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), [], [1.0, 2.0]])
-def test_pyromat_non_values_do_not_become_numeric_evidence(monkeypatch, value):
-    fake_pyromat(monkeypatch, enthalpy=value)
-    found = ideal_gas.fetch(["O2"], {"O2": {"O": 2}})[0]
-    assert not found.known
-    assert found.error is not None
-    assert ideal_gas.records([found], "PyroMat") == []
-
-
-def test_pyromat_fractional_atoms_are_not_rounded_into_a_target_match(monkeypatch):
-    fake_pyromat(monkeypatch, composition={"O": 2.5})
-    found = ideal_gas.fetch(["O2"], {"O2": {"O": 2}})[0]
-    assert not found.known
-    assert "composition is unavailable" in found.error
-
-
-def test_pyromat_restores_units_and_does_not_hide_an_implementation_failure(monkeypatch):
-    package, _ = fake_pyromat(monkeypatch)
-    units_before = dict(package.config)
-
-    def broken(name, wanted):
-        raise RuntimeError("implementation failure")
-
-    monkeypatch.setattr(ideal_gas, "_one", broken)
-    with pytest.raises(RuntimeError, match="implementation failure"):
-        ideal_gas.fetch(["O2"])
-    assert package.config == units_before
 
 
 def test_asd_uses_shared_transport_and_retains_retry_originals(monkeypatch):

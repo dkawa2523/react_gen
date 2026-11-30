@@ -9,8 +9,20 @@ from fractions import Fraction
 from math import comb, isfinite
 from typing import Literal
 
-from reactgen.model import Term, reaction_scope_processes, side_key
-from reactgen.outcomes import state_claim_references
+from reactgen.chemistry import parse_state_id
+from reactgen.data_requests import baseline_quantity_index
+from reactgen.model import (
+    COLLISION_FAMILIES,
+    Term,
+    canonical_family,
+    canonical_process,
+    event_description_processes,
+    reaction_scope_processes,
+    side_key,
+)
+from reactgen.outcomes import assessment_by_proposition, state_claim_references
+from reactgen.propositions import selectable_propositions
+from reactgen.structure import state_domain_contains, state_reference_id
 from reactgen.transformations import (
     INPUT_ROLES,
     OUTPUT_ROLES,
@@ -31,34 +43,92 @@ class _LevelAllocation:
     unverified: bool = False
 
 
+def selection_family(value: str | None) -> str | None:
+    """Normalize the closed public collision-family vocabulary before selection."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("reaction selection family must be nonempty text")
+    family = canonical_family(value)
+    if family not in COLLISION_FAMILIES:
+        raise ValueError(f"unsupported reaction selection family: {value!r}")
+    return family
+
+
+def selection_process(value: str | None) -> str | None:
+    """Normalize process spellings while retaining source-specific process names."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("reaction selection process must be nonempty text")
+    return canonical_process(value)
+
+
+def validate_verdict_selection(payload: dict, filters: Mapping[str, str]) -> None:
+    """Validate a query against its enabled scientific stages, even for an empty set."""
+    allowed = selectable_propositions(payload)
+    for name, verdict in filters.items():
+        if name not in allowed:
+            raise ValueError(f"reaction proposition {name!r} is not saved by the enabled layers")
+        if verdict not in VERDICTS:
+            raise ValueError(f"unknown verdict: {verdict}")
+
+
+def view_scope(payload: dict, scope: str | None) -> str:
+    """Default model views to the saved delivery when present."""
+    if scope is not None and scope not in {"candidates", "delivered"}:
+        raise ValueError("view reaction scope must be candidates or delivered")
+    return scope if scope is not None else ("delivered" if "delivery" in payload else "candidates")
+
+
+def scoped_reactions(payload: dict, scope: str, reactions: list[dict] | None = None) -> list[dict]:
+    """Resolve an existing reaction set from its single canonical owner."""
+    rows: list[dict] = payload["reactions"]
+    if scope == "candidates":
+        return rows if reactions is None else reactions
+    if scope not in {"delivered", "requested"}:
+        raise ValueError(f"unknown reaction scope: {scope!r}")
+    if "delivery" not in payload:
+        raise ValueError(f"reaction scope {scope!r} requires a saved delivery decision")
+    delivery = payload["delivery"]
+    identifiers = (
+        set(delivery["reaction_ids"])
+        if scope == "delivered"
+        else {entry["target"] for entry in delivery["coverage"]}
+    )
+    return [row for row in (rows if reactions is None else reactions) if row["id"] in identifiers]
+
+
 def selected_reactions(
     payload: dict,
     *,
+    scope: str = "candidates",
     candidate_ids: Collection[str] | None = None,
     family: str | None = None,
     process: str | None = None,
     verdicts: Mapping[str, str] | None = None,
-    computed: Iterable[str] = (),
+    available: Iterable[str] = (),
     level_resolution: str | None = None,
 ) -> list[dict]:
     """Validate against the full result, then select and project within the candidate scope."""
+    family, process = selection_family(family), selection_process(process)
     rows = payload["reactions"]
     filters = verdicts or {}
-    quantities = tuple(sorted(set(computed)))
+    quantities = tuple(sorted(set(available)))
+    values = (
+        baseline_quantity_index(payload["quantity_results"], payload["input"]["conditions"])
+        if quantities
+        else {}
+    )
     if filters:
-        saved = {name for row in rows for name in row["assessments"]}
-        for name, verdict in filters.items():
-            if name not in saved:
-                raise ValueError(f"reaction judgment {name!r} is not saved")
-            if verdict not in VERDICTS:
-                raise ValueError(f"unknown verdict: {verdict}")
+        validate_verdict_selection(payload, filters)
     if quantities:
-        saved = {name for row in rows for name in row.get("thermochemical_calculations", {})}
+        saved = {name for row in rows for name in values.get(row["id"], {})}
         if missing := set(quantities) - saved:
-            raise ValueError(f"computed quantity {', '.join(sorted(missing))!r} is not saved")
+            raise ValueError(f"baseline quantity {', '.join(sorted(missing))!r} is not saved")
     selected = [
         row
-        for row in rows
+        for row in scoped_reactions(payload, scope)
         if (candidate_ids is None or row["id"] in candidate_ids)
         and (family is None or row["family"] == family)
         and (
@@ -68,19 +138,23 @@ def selected_reactions(
                 row["process"],
                 row.get("transformation", {}).get("process_classification"),
                 row.get("transformation"),
+                family=row["family"],
             )
         )
         and all(
-            row["assessments"].get(name, {}).get("verdict") == value
+            (claim := assessment_by_proposition(row["assessments"], name)) is not None
+            and claim[1].get("verdict") == value
             for name, value in filters.items()
         )
         and all(
-            row.get("thermochemical_calculations", {}).get(name, {}).get("status") == "computed"
+            values.get(row["id"], {}).get(name, {}).get("status") == "available"
             for name in quantities
         )
     ]
     if level_resolution is None:
         return selected
+    if scope == "delivered":
+        raise ValueError("delivered reactions retain their saved population representation")
     if level_resolution not in {"group", "resolved"}:
         raise ValueError("level resolution must be group or resolved")
     return _project_reaction_levels(payload, selected, level_resolution)
@@ -114,7 +188,14 @@ def model_representation(
     excluded: dict[str, dict] = {}
     issues: list[dict] = []
     if resolution is None:
-        return _unspecified_population(reactions, groups, used, require_population_choice)
+        return _with_population_obligations(
+            _unspecified_population(reactions, groups, used, require_population_choice),
+            states,
+            reactions,
+            require_population_choice,
+            payload.get("metadata", {}).get("event_overlap_unresolved", ()),
+            usable_ids,
+        )
     if resolution not in {"group", "resolved"}:
         raise ValueError("level resolution must be group or resolved")
     closed = {row["id"] for row in states.values() if row.get("complete_membership_record")}
@@ -165,12 +246,75 @@ def model_representation(
     if resolution == "group":
         issues.extend(_unrepresented_components(reactions, active_groups, groups, excluded))
         issues.extend(_overlapping_populations(reactions, active_groups, groups, excluded))
-    return {
-        "requested": resolution,
-        "status": "unresolved" if issues else "compatible",
-        "issues": issues,
-        "excluded": excluded,
+    return _with_population_obligations(
+        {
+            "requested": resolution,
+            "status": "unresolved" if issues else "compatible",
+            "issues": issues,
+            "excluded": excluded,
+        },
+        states,
+        reactions,
+        require_population_choice,
+        payload.get("metadata", {}).get("event_overlap_unresolved", ()),
+        usable_ids,
+    )
+
+
+def _with_population_obligations(
+    representation: dict,
+    states: dict[str, dict],
+    reactions: list[dict],
+    required: bool,
+    event_groups: Iterable[dict],
+    usable_ids: Collection[str] | None,
+) -> dict:
+    """A candidate hypothesis is not an established numerical population extent."""
+    if not required:
+        return representation
+    undefined = {
+        term["species"]
+        for reaction in reactions
+        for side in ("reactants", "products")
+        for term in reaction[side]
+        if states[term["species"]]["state"]["scope"] == "hypothesis"
     }
+    if undefined:
+        representation["status"] = "unresolved"
+        representation["issues"].append(
+            {
+                "reason": "population_extent_undefined",
+                "states": sorted(undefined),
+                "next_action": "Identify the internal-state extent or provide a source-defined "
+                "population; an excitation hypothesis supplies no membership "
+                "or population closure.",
+            }
+        )
+    for reaction in reactions:
+        if any(
+            term["species"] in undefined
+            for side in ("reactants", "products")
+            for term in reaction[side]
+        ):
+            representation["excluded"][reaction["id"]] = {
+                "disposition": "alternative",
+                "reason": "population_extent_undefined",
+            }
+    surviving = {reaction["id"] for reaction in reactions} - representation["excluded"].keys()
+    if usable_ids is not None:
+        surviving &= set(usable_ids)
+    for group in event_groups:
+        overlapping = sorted(surviving.intersection(group["reaction_ids"]))
+        if len(overlapping) < 2:
+            continue
+        representation["status"] = "unresolved"
+        representation["issues"].append(group | {"reaction_ids": overlapping})
+        for identifier in overlapping:
+            representation["excluded"][identifier] = {
+                "disposition": "alternative",
+                "reason": "event_role_equivalence_unresolved",
+            }
+    return representation
 
 
 def _unspecified_population(
@@ -468,11 +612,37 @@ def reaction_level_relations(
 
 
 def _level_groups(states: dict[str, dict]) -> dict[str, frozenset[str]]:
-    return {
-        identifier: frozenset(row.get("members", ()))
+    retained: dict[str, set[str]] = defaultdict(set)
+    for identifier in states:
+        retained[state_reference_id(identifier, {})].add(identifier)
+
+    def members_of(row: dict) -> frozenset[str]:
+        return frozenset(
+            target
+            for member in row.get("members", ())
+            for target in retained.get(state_reference_id(member, {}), {member})
+        )
+
+    groups = {
+        identifier: members_of(row)
         for identifier, row in states.items()
-        if row["state"]["resolution"] == "lumped"
+        if row["state"]["scope"] == "group"
     }
+    parsed = {identifier: parse_state_id(identifier) for identifier in states}
+    for identifier, row in states.items():
+        if row["state"]["scope"] != "term":
+            continue
+        broad = parsed[identifier]
+        members = set(members_of(row))
+        if broad is not None:
+            members.update(
+                other
+                for other, state in parsed.items()
+                if state is not None and state_domain_contains(broad, state)
+            )
+        if members:
+            groups[identifier] = frozenset(members)
+    return groups
 
 
 def _level_overlaps(
@@ -498,10 +668,8 @@ def _level_overlaps(
         if not all(isfinite(count) and count > 0 for _, count in (*left, *right)):
             continue
         key = (
-            *(
-                reaction.get(name)
-                for name in ("family", "process", "stabilization", "third_body", "surface")
-            ),
+            *(reaction.get(name) for name in ("family", "stabilization", "third_body", "surface")),
+            event_description_processes(reaction["process"]),
             side_inventory(left),
             side_inventory(right),
         )
@@ -524,6 +692,13 @@ def _level_bucket_overlaps(
             row["id"]: roles
             for row, other_left, other_right in entries
             if (left, right) != (other_left, other_right)
+            and group["process"]
+            in reaction_scope_processes(
+                row["process"],
+                row.get("transformation", {}).get("process_classification"),
+                row.get("transformation"),
+                family=row["family"],
+            )
             and (incoming := _allocate_level_terms(left, other_left, members)) is not None
             and (outgoing := _allocate_level_terms(right, other_right, members)) is not None
             and (roles := _covers_level_roles(group, row, incoming, outgoing)) is not None

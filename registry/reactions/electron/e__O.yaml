@@ -1,39 +1,66 @@
-schema_version: 1
-pair:
-  family: electron
-  projectile: e
-  target: O
 channels:
-- id: e_O_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: O
-    n: 1
-  status: literature_supported
-  energy_properties:
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
-- id: e_O_excitation_O_1D
-  type: excitation
+  id: e_O_elastic
   products:
+  - n: 1
+    species: e
+  - n: 1
+    species: O
+  status: literature_supported
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_O_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O
+    status: literature_supported
+    type: elastic
+    source: {}
+  reactants:
   - species: e
-    n: 1
-  - species: O_1D
-    n: 1
-  status: curated
-  notes:
-  - O(1D) is explicit so its evaluated quenching reactions can be reached when excited-state
-    propagation is enabled.
-  energy_properties:
+    n: 1.0
+  - species: O
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -46,43 +73,166 @@ channels:
       review_scope:
       - threshold_eV
       source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R17
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        status: curated
+        unit: eV
+        value: 1.967
       status: curated
+      tier: curated
       unit: eV
       value: 1.967
-      evidence_tier: curated
-  provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1007/s11090-013-9513-1
-    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
-    url: https://doi.org/10.1007/s11090-013-9513-1
-    record_id: R17
-- id: e_O_ionization
-  type: ionization
+  id: e_O_excitation_O_1D
+  notes:
+  - O(1D) is explicit so its evaluated quenching reactions can be reached when excited-state
+    propagation is enabled.
   products:
-  - species: e
-    n: 2
-  - species: O+
-    n: 1
+  - n: 1
+    species: e
+  - n: 1
+    species: O_1D
+  provenance:
+    citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
+    record_id: R17
+    source_id: doi:10.1007/s11090-013-9513-1
+    source_type: literature_mechanism
+    url: https://doi.org/10.1007/s11090-013-9513-1
   status: curated
-  energy_properties:
+  type: excitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          record_id: R17
+          source_id: doi:10.1007/s11090-013-9513-1
+          source_type: literature_mechanism
+          url: https://doi.org/10.1007/s11090-013-9513-1
+        review_scope:
+        - threshold_eV
+        source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+          (2014).
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+              (2014).
+            record_id: R17
+            source_id: doi:10.1007/s11090-013-9513-1
+            source_type: literature_mechanism
+            url: https://doi.org/10.1007/s11090-013-9513-1
+          review_scope:
+          - threshold_eV
+          source: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+            (2014).
+          status: curated
+          unit: eV
+          value: 1.967
+        status: curated
+        tier: curated
+        unit: eV
+        value: 1.967
+    id: e_O_excitation_O_1D
+    notes:
+    - O(1D) is explicit so its evaluated quenching reactions can be reached when excited-state
+      propagation is enabled.
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O_1D
+    provenance: &id001
+      citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257
+        (2014).
+      record_id: R17
+      source_id: doi:10.1007/s11090-013-9513-1
+      source_type: literature_mechanism
+      url: https://doi.org/10.1007/s11090-013-9513-1
+    status: curated
+    type: excitation
+    source: *id001
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance: {}
       review_scope:
       - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: curated
+        unit: eV
+        value: 13.618055
       status: curated
+      tier: curated
       unit: eV
       value: 13.618055
-      evidence_tier: curated
-- id: e_O_excitation_O_1S
-  type: excitation
+  id: e_O_ionization
   products:
+  - n: 2
+    species: e
+  - n: 1
+    species: O+
+  status: curated
+  type: ionization
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: curated
+          unit: eV
+          value: 13.618055
+        status: curated
+        tier: curated
+        unit: eV
+        value: 13.618055
+    id: e_O_ionization
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: O+
+    status: curated
+    type: ionization
+    source: {}
+  reactants:
   - species: e
-    n: 1
-  - species: O_1S
-    n: 1
-  status: literature_supported
-  energy_properties:
+    n: 1.0
+  - species: O
+    n: 1.0
+- energy_properties:
     threshold_eV:
       method: unknown
       provenance:
@@ -91,16 +241,83 @@ channels:
       review_scope:
       - threshold_eV
       source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance:
+          citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          source_type: nist_asd
+        review_scope:
+        - threshold_eV
+        source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        status: literature_supported
+        unit: eV
+        value: 4.189746
       status: literature_supported
+      tier: curated
       unit: eV
       value: 4.189746
-      evidence_tier: curated
+  id: e_O_excitation_O_1S
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: O_1S
   provenance:
-    source_type: nist_asd
     citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
     note: threshold is the 1S level energy; excitation costs exactly that
+    source_type: nist_asd
+  status: literature_supported
+  type: excitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance:
+          citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          source_type: nist_asd
+        review_scope:
+        - threshold_eV
+        source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance:
+            citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+            source_type: nist_asd
+          review_scope:
+          - threshold_eV
+          source: NIST Atomic Spectra Database, energy levels (energy1.pl)
+          status: literature_supported
+          unit: eV
+          value: 4.189746
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 4.189746
+    id: e_O_excitation_O_1S
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O_1S
+    provenance: &id002
+      citation: NIST Atomic Spectra Database, energy levels (energy1.pl)
+      note: threshold is the 1S level energy; excitation costs exactly that
+      source_type: nist_asd
+    status: literature_supported
+    type: excitation
+    source: *id002
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O
+    n: 1.0
 metadata:
-  status: curated
   notes:
   - Atomic oxygen products generated from O2 can continue the runtime expansion through
     this pair.
+pair:
+  family: electron
+  projectile: e
+  target: O

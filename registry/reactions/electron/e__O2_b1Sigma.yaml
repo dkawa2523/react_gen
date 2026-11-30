@@ -1,55 +1,154 @@
-schema_version: 1
+channels:
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
+      status: literature_supported
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_O2_b1Sigma_elastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: O2_b1Sigma
+  status: literature_supported
+  type: elastic
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_O2_b1Sigma_elastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O2_b1Sigma
+    status: literature_supported
+    type: elastic
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2_b1Sigma
+    n: 1.0
+- id: e_O2_b1Sigma_ionization
+  products:
+  - n: 2
+    species: e
+  - n: 1
+    species: O2+
+  status: literature_supported
+  type: ionization
+  source_declaration:
+    id: e_O2_b1Sigma_ionization
+    products:
+    - n: 2
+      species: e
+    - n: 1
+      species: O2+
+    status: literature_supported
+    type: ionization
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2_b1Sigma
+    n: 1.0
+- energy_properties:
+    threshold_eV:
+      method: unknown
+      provenance: {}
+      review_scope:
+      - threshold_eV
+      source_declaration:
+        evidence_tier: curated
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        status: literature_supported
+        unit: eV
+        value: 0.0
+      status: literature_supported
+      tier: curated
+      unit: eV
+      value: 0.0
+  id: e_O2_b1Sigma_superelastic
+  products:
+  - n: 1
+    species: e
+  - n: 1
+    species: O2
+  status: literature_supported
+  type: deexcitation
+  source_declaration:
+    energy_properties:
+      threshold_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - threshold_eV
+        source_declaration:
+          evidence_tier: curated
+          method: unknown
+          provenance: {}
+          review_scope:
+          - threshold_eV
+          status: literature_supported
+          unit: eV
+          value: 0.0
+        status: literature_supported
+        tier: curated
+        unit: eV
+        value: 0.0
+    id: e_O2_b1Sigma_superelastic
+    products:
+    - n: 1
+      species: e
+    - n: 1
+      species: O2
+    status: literature_supported
+    type: deexcitation
+    source: {}
+  reactants:
+  - species: e
+    n: 1.0
+  - species: O2_b1Sigma
+    n: 1.0
+metadata:
+  notes:
+  - Electron chemistry of b1Sigma_g+. Thresholds are exact arithmetic on registered
+    O2 values; every numerical curve remains an acquisition gap.
 pair:
   family: electron
   projectile: e
   target: O2_b1Sigma
-channels:
-- id: e_O2_b1Sigma_elastic
-  type: elastic
-  products:
-  - species: e
-    n: 1
-  - species: O2_b1Sigma
-    n: 1
-  status: literature_supported
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: literature_supported
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-- id: e_O2_b1Sigma_ionization
-  type: ionization
-  products:
-  - species: e
-    n: 2
-  - species: O2+
-    n: 1
-  status: literature_supported
-- id: e_O2_b1Sigma_superelastic
-  type: deexcitation
-  products:
-  - species: e
-    n: 1
-  - species: O2
-    n: 1
-  status: literature_supported
-  energy_properties:
-    threshold_eV:
-      method: unknown
-      provenance: {}
-      review_scope:
-      - threshold_eV
-      status: literature_supported
-      unit: eV
-      value: 0.0
-      evidence_tier: curated
-metadata:
-  status: literature_supported
-  notes:
-  - Electron chemistry of b1Sigma_g+. Thresholds are exact arithmetic on registered
-    O2 values; every numerical curve remains an acquisition gap.

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from hashlib import sha256
 from pathlib import Path
 
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_equation
+from reactgen.scientific_assets import ScientificAssetFile
 from reactgen_compute.archive import calculation_files, publish_calculation
 
 
@@ -22,7 +23,7 @@ def write_result(
     input_copy: tuple[str, bytes] | None = None,
     target: RequestedReaction | None = None,
     original_files: list[dict[str, str]] | None = None,
-    copies: dict[str, bytes] | None = None,
+    copies: Mapping[str, bytes | ScientificAssetFile] | None = None,
 ) -> Path:
     """Publish the snapshot last, after its own original report and input exist."""
     quantities = tuple(quantities)
@@ -32,15 +33,17 @@ def write_result(
         and not any(_target_fields(equation, target) for equation, _ in quantities)
     ):
         raise ValueError("reaction calculation outputs do not cover the declared target")
+    if input_copy is not None:
+        name, data = input_copy
+        report = report | {"input": {"path": name, "sha256": sha256(data).hexdigest()}}
     report_data = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode()
     source = {"provider": "psi4_calculation", "collection": collection}
     declaration = {
         "report": {"path": path.name, "sha256": sha256(report_data).hexdigest()},
         "calculation": calculation,
     }
-    if input_copy is not None:
-        name, data = input_copy
-        declaration["input"] = {"path": name, "sha256": sha256(data).hexdigest()}
+    if "input" in report:
+        declaration["input"] = report["input"]
     common: dict = {"method": "calculated", "tier": "imported", "status": "imported"}
     records = [
         common

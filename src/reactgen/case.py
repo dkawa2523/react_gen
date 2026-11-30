@@ -12,7 +12,9 @@ from pathlib import Path
 from reactgen import yamlio
 from reactgen.chemistry import formula, parse_equation, parse_state_id, reaction_family
 from reactgen.model import (
+    COLLISION_FAMILIES,
     CONDITION_INPUT_FIELDS,
+    NEUTRAL_RELAXATION_PROCESSES,
     ReactionCandidate,
     StateCandidate,
     Term,
@@ -30,8 +32,8 @@ from reactgen.structure import (
 )
 
 _MolecularStateBindings = Mapping[str, tuple[StateCandidate, ...]]
-DEFAULT_SCREENING_LAYERS = ("state", "thermochemistry", "kinetics", "energy", "reaction_evidence")
-_SCREENING_FAMILIES = frozenset({"electron", "ion", "neutral", "surface"})
+SCREENING_LAYERS = ("state", "thermochemistry", "kinetics", "energy", "reaction_evidence")
+DEFAULT_SCREENING_LAYERS = ("state", "thermochemistry", "energy")
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,9 @@ class Conditions:
     projectile_state: str | None = None
     target_state: str | None = None
     target_at_rest: bool | None = None
+    projectile_temperature_K: float | None = None
+    target_temperature_K: float | None = None
+    distribution_model: str | None = None
     collision_pairs: tuple[CollisionPair, ...] = ()
     thermochemistry_standard_pressure_Pa: float | None = None
 
@@ -89,10 +94,32 @@ class Conditions:
         ):
             raise ValueError("collision_pairs must contain validated collision pairs")
         if self.collision_pairs and any(
-            getattr(self, item.name) is not None for item in fields(CollisionPair)
+            getattr(self, name) is not None
+            for name in (
+                *(item.name for item in fields(CollisionPair)),
+                "projectile_temperature_K",
+                "target_temperature_K",
+                "distribution_model",
+            )
         ):
             raise ValueError(
-                "collision_pairs and single collision energy/role fields cannot be combined"
+                "collision_pairs and single collision energy/role/thermal fields cannot be combined"
+            )
+        if any(
+            getattr(self, name) is not None
+            for name in ("projectile_temperature_K", "target_temperature_K", "distribution_model")
+        ) and any(
+            getattr(self, name) is not None
+            for name in (
+                "collision_energy_eV",
+                "collision_energy_frame",
+                "electron_energy_eV",
+                "ion_energy_eV",
+                "target_at_rest",
+            )
+        ):
+            raise ValueError(
+                "thermal populations and monoenergetic collision fields cannot be combined"
             )
         if len({pair.key for pair in self.collision_pairs}) != len(self.collision_pairs):
             raise ValueError("specify one collision condition per pair of incoming states")
@@ -137,6 +164,26 @@ class Conditions:
     def value_of(self, quantity: str) -> float | None:
         return getattr(self, CONDITION_INPUT_FIELDS.get(quantity, ""), None)
 
+    def bound(
+        self,
+        aliases: Mapping[str, str],
+        molecular_states: _MolecularStateBindings | None = None,
+    ) -> Conditions:
+        """Resolve collision roles through the same physical identities as the case."""
+        return replace(
+            self,
+            projectile_state=_bound_role(
+                self.projectile_state, aliases, "conditions.projectile_state", molecular_states
+            ),
+            target_state=_bound_role(
+                self.target_state, aliases, "conditions.target_state", molecular_states
+            ),
+            collision_pairs=tuple(
+                _bound_collision_pair(pair, aliases, index, molecular_states)
+                for index, pair in enumerate(self.collision_pairs)
+            ),
+        )
+
     @staticmethod
     def input_field(quantity: str) -> str | None:
         """Return the accepted input field for a supported physical quantity."""
@@ -148,7 +195,6 @@ class Limits:
     max_depth: int = 12
     max_species: int = 300
     max_reactions: int = 10000
-    max_charge_abs: int = 1
     max_leaving_atoms: int = 2
     max_atoms: int | None = None
     max_candidate_trials: int = 100000
@@ -163,11 +209,6 @@ class Limits:
             if key != "expand_unresolved_states" and (key != "max_atoms" or value is not None)
         ):
             raise ValueError("all generation limits must be positive integers")
-        if self.max_charge_abs != 1:
-            raise ValueError(
-                "the mechanical grammar supports max_charge_abs=1 only; "
-                "evidence may supply other charges"
-            )
 
     def document(self) -> dict[str, int | bool]:
         result = asdict(self)
@@ -188,17 +229,14 @@ class Screening:
 
     def __post_init__(self) -> None:
         if not isinstance(self.layers, tuple) or any(
-            not isinstance(name, str) or name not in DEFAULT_SCREENING_LAYERS
-            for name in self.layers
+            not isinstance(name, str) or name not in SCREENING_LAYERS for name in self.layers
         ):
             raise ValueError(
                 "screening.layers must use optional layers: "
-                f"{', '.join(DEFAULT_SCREENING_LAYERS)}. Conservation and consistency are automatic"
+                f"{', '.join(SCREENING_LAYERS)}. Conservation and consistency are automatic"
             )
         if len(self.layers) != len(set(self.layers)):
             raise ValueError("screening.layers must not repeat a layer")
-        if "energy" in self.layers and "state" not in self.layers[: self.layers.index("energy")]:
-            raise ValueError("screening.layers requires state before energy")
         for name in ("families", "processes"):
             values = getattr(self, name)
             if values is None:
@@ -209,7 +247,7 @@ class Screening:
                 raise ValueError(f"screening.{name} must contain nonempty identifiers")
             normalize = canonical_family if name == "families" else _screening_process
             normalized = tuple(sorted({normalize(value) for value in values}))
-            if name == "families" and (invalid := set(normalized) - _SCREENING_FAMILIES):
+            if name == "families" and (invalid := set(normalized) - COLLISION_FAMILIES):
                 raise ValueError(f"unsupported screening families: {', '.join(sorted(invalid))}")
             object.__setattr__(self, name, normalized)
 
@@ -251,20 +289,22 @@ def screening_processes(processes: tuple[str, ...] | None, family: str) -> froze
             matches.add(qualifier)
         elif qualifier == family:
             matches.add(name)
+    if "energy_relaxation" in matches:
+        matches.remove("energy_relaxation")
+        if family == "neutral":
+            matches.update(NEUTRAL_RELAXATION_PROCESSES)
     return frozenset(matches)
 
 
 def _screening_process(item: str) -> str:
     qualifier, separator, written = item.partition(":")
-    process = canonical_process(
-        written if separator else qualifier, family=qualifier if separator else ""
-    )
+    process = canonical_process(written if separator else qualifier)
     if not re.fullmatch(r"[a-z][a-z0-9_]*", process):
         raise ValueError(f"unsupported screening process: {item!r}")
     if not separator:
         return process
     family = canonical_family(qualifier)
-    if family not in _SCREENING_FAMILIES:
+    if family not in COLLISION_FAMILIES:
         raise ValueError(f"unsupported screening family in process: {item!r}")
     return f"{family}:{process}"
 
@@ -296,7 +336,7 @@ class RequestedReaction:
             tuple(Term(*term) for term in key[2]),
             tuple(Term(*term) for term in key[3]),
             reaction_family(key),
-            self.process,
+            canonical_process(self.process),
             "requested",
             "input.reactions",
             0,
@@ -367,6 +407,7 @@ class Case:
             )
         if not isinstance(self.data_selection, DataSelection):
             raise ValueError("data_selection must be a validated DataSelection")
+        object.__setattr__(self, "data_selection", self.data_selection.bound(self.conditions))
 
     def _validate_reactions(self) -> None:
         if not isinstance(self.reactions, tuple) or any(
@@ -476,30 +517,6 @@ class Case:
             states[identifier] = bound
         return states, gaps, structure_bindings
 
-    def bound_conditions(
-        self,
-        aliases: Mapping[str, str],
-        molecular_states: _MolecularStateBindings | None = None,
-    ) -> Conditions:
-        """Resolve participant roles against supplied and individually identified states."""
-        conditions = self.conditions
-        return replace(
-            conditions,
-            projectile_state=_bound_role(
-                conditions.projectile_state,
-                aliases,
-                "conditions.projectile_state",
-                molecular_states,
-            ),
-            target_state=_bound_role(
-                conditions.target_state, aliases, "conditions.target_state", molecular_states
-            ),
-            collision_pairs=tuple(
-                _bound_collision_pair(pair, aliases, index, molecular_states)
-                for index, pair in enumerate(conditions.collision_pairs)
-            ),
-        )
-
     def bound_reactions(
         self,
         aliases: Mapping[str, str],
@@ -588,7 +605,11 @@ class Case:
             },
             "limits": self.limits.document(),
         }
-        if self.data_selection.quantities or self.data_selection.targets:
+        if (
+            self.data_selection.quantities
+            or self.data_selection.targets
+            or self.data_selection.requests
+        ):
             document["data_selection"] = self.data_selection.document()
         if self.reactions:
             document["reactions"] = [item.document() for item in self.reactions]
@@ -679,6 +700,10 @@ def _validated_condition(name: str, value: object) -> object:
     if name == "target_at_rest":
         if type(value) is not bool:
             raise ValueError("target_at_rest must be boolean")
+        return value
+    if name == "distribution_model":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("distribution_model must be a nonempty model name")
         return value
     return _validated_number(name, value)
 

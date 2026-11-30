@@ -1,69 +1,204 @@
-schema_version: 1
-pair:
-  family: ion_neutral
-  projectile: Ar+
-  target: O2
 channels:
-- id: Arp_O2_charge_transfer
-  type: charge_transfer
-  products:
-  - species: Ar
-    n: 1
-  - species: O2+
-    n: 1
-  status: needs_review
-  data:
+- data:
     datasets:
-    - id: ds_Arp_O2_charge_transfer_rate_1977
-      kind: rate_coefficient
+    - channel_scope: total_process
+      form: constant
+      id: ds_Arp_O2_charge_transfer_rate_1977
       independent_variable: null
-      dependent_variable: rate_coefficient
+      kind: rate_coefficient
       observable: reaction_rate
-      channel_scope: total_process
-      unit: m3/s
-      reaction_order: 2
       parameters:
         value: 6.3e-17
-        source_value: 6.3e-11
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature
-        source_id: doi:10.1016/0020-7381(77)80050-8
-        citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
-          and Ion Physics 25, 211-227 (1977).
-        url: https://doi.org/10.1016/0020-7381(77)80050-8
-        primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
-        measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s
-          for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in the
-          abstract.
         applicability_review: Numerical gas and ion temperatures, relative collision-energy
           distribution, reactant internal-state populations and product-state branching
           are not verified in the accessible primary abstract.
+        citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+          and Ion Physics 25, 211-227 (1977).
+        measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s
+          for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in the
+          abstract.
+        primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+        source_id: doi:10.1016/0020-7381(77)80050-8
+        source_type: literature
+        url: https://doi.org/10.1016/0020-7381(77)80050-8
+      source_declaration:
+        channel_scope: total_process
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_Arp_O2_charge_transfer_rate_1977
+        independent_variable: null
+        kind: rate_coefficient
+        notes:
+        - Measured rarefied-plasma-jet value; no unsupported temperature extrapolation
+          is applied.
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 6.3e-11
+          value: 6.3e-17
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Numerical gas and ion temperatures, relative collision-energy
+            distribution, reactant internal-state populations and product-state branching
+            are not verified in the accessible primary abstract.
+          citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+            and Ion Physics 25, 211-227 (1977).
+          measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s
+            for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in
+            the abstract.
+          primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+          source_id: doi:10.1016/0020-7381(77)80050-8
+          source_type: literature
+          url: https://doi.org/10.1016/0020-7381(77)80050-8
+        status: literature_supported
+        unit: m3/s
       status: literature_supported
-      notes:
-      - Measured rarefied-plasma-jet value; no unsupported temperature extrapolation
-        is applied.
-      form: constant
-      review_scope:
-      - rate_coefficient
-  notes:
-  - Products are measured by Flesch, Nourbakhsh, and Ng, JCP 92, 3590-3604 (1990),
-    doi:10.1063/1.457867.
-  - Energy defect is derived from the NIST Ar and O2 ionization energies.
-  - The candidate equation is retained; the accessible primary abstract does not establish
-    the full exact-state product channel.
+      unit: m3/s
   energy_properties:
     delta_e_eV:
       method: unknown
       provenance: {}
       review_scope:
       - delta_e_eV
+      source_declaration:
+        evidence_tier: imported
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        status: needs_review
+        unit: eV
+        value: -3.68991
       status: needs_review
+      tier: imported
       unit: eV
       value: -3.68991
-      evidence_tier: imported
+  id: Arp_O2_charge_transfer
+  notes:
+  - Products are measured by Flesch, Nourbakhsh, and Ng, JCP 92, 3590-3604 (1990),
+    doi:10.1063/1.457867.
+  - Energy defect is derived from the NIST Ar and O2 ionization energies.
+  - The candidate equation is retained; the accessible primary abstract does not establish
+    the full exact-state product channel.
+  products:
+  - n: 1
+    species: Ar
+  - n: 1
+    species: O2+
+  status: needs_review
+  type: charge_exchange
+  source_declaration:
+    data:
+      datasets:
+      - channel_scope: total_process
+        form: constant
+        id: ds_Arp_O2_charge_transfer_rate_1977
+        independent_variable: null
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 6.3e-17
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Numerical gas and ion temperatures, relative collision-energy
+            distribution, reactant internal-state populations and product-state branching
+            are not verified in the accessible primary abstract.
+          citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+            and Ion Physics 25, 211-227 (1977).
+          measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s
+            for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in
+            the abstract.
+          primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+          source_id: doi:10.1016/0020-7381(77)80050-8
+          source_type: literature
+          url: https://doi.org/10.1016/0020-7381(77)80050-8
+        source_declaration:
+          channel_scope: total_process
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_Arp_O2_charge_transfer_rate_1977
+          independent_variable: null
+          kind: rate_coefficient
+          notes:
+          - Measured rarefied-plasma-jet value; no unsupported temperature extrapolation
+            is applied.
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 6.3e-11
+            value: 6.3e-17
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: Numerical gas and ion temperatures, relative collision-energy
+              distribution, reactant internal-state populations and product-state
+              branching are not verified in the accessible primary abstract.
+            citation: P. Gaucherel and B. Rowe, International Journal of Mass Spectrometry
+              and Ion Physics 25, 211-227 (1977).
+            measurement: Rarefied plasma-jet charge-exchange coefficient 6.3e-11 cm3/s
+              for Ar+ + O2 -> Ar + O2+; internal product states are not resolved in
+              the abstract.
+            primary_abstract_url: https://www.sciencedirect.com/science/article/abs/pii/0020738177800508
+            source_id: doi:10.1016/0020-7381(77)80050-8
+            source_type: literature
+            url: https://doi.org/10.1016/0020-7381(77)80050-8
+          status: literature_supported
+          unit: m3/s
+        status: literature_supported
+        unit: m3/s
+    energy_properties:
+      delta_e_eV:
+        method: unknown
+        provenance: {}
+        review_scope:
+        - delta_e_eV
+        source_declaration:
+          evidence_tier: imported
+          method: unknown
+          provenance: {}
+          review_scope:
+          - delta_e_eV
+          status: needs_review
+          unit: eV
+          value: -3.68991
+        status: needs_review
+        tier: imported
+        unit: eV
+        value: -3.68991
+    id: Arp_O2_charge_transfer
+    notes:
+    - Products are measured by Flesch, Nourbakhsh, and Ng, JCP 92, 3590-3604 (1990),
+      doi:10.1063/1.457867.
+    - Energy defect is derived from the NIST Ar and O2 ionization energies.
+    - The candidate equation is retained; the accessible primary abstract does not
+      establish the full exact-state product channel.
+    products:
+    - n: 1
+      species: Ar
+    - n: 1
+      species: O2+
+    status: needs_review
+    type: charge_transfer
+    source: {}
+  reactants:
+  - species: Ar+
+    n: 1.0
+  - species: O2
+    n: 1.0
 metadata:
-  status: curated
   notes:
   - This reusable binary pair is discovered when a runtime gas input contains Ar and
     O2.
+pair:
+  family: ion
+  projectile: Ar+
+  target: O2

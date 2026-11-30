@@ -1,56 +1,162 @@
-schema_version: 1
-pair:
-  family: neutral_neutral
-  projectile: SOF3
-  target: O_1D
 channels:
-- id: SOF3_O1D_R123
-  type: reactive_scattering
-  products:
-  - species: SO2F2
-    n: 1
-  - species: F
-    n: 1
-  status: literature_supported
-  data:
+- data:
     datasets:
-    - id: ds_SOF3_O1D_R123_rate
+    - form: constant
+      id: ds_SOF3_O1D_R123_rate
       kind: rate_coefficient
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      observable: reaction_rate
       parameters:
         value: 5.0e-17
-        source_value: 5.0e-11
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature_mechanism
-        source_id: doi:10.1116/1.4853675
-        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
-          (2014).
-        url: https://doi.org/10.1116/1.4853675
-        record_id: R123
-        primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
-        source_table: Table VII, author proof copy p. 7; oxygen-state footnote a
         applicability_review: Temperature and pressure applicability of this tabulated
           constant are not specified. Reactor operating points are not an elementary
           rate validity range; cited underlying measurements remain to be reviewed.
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
         model_review: Source-model bimolecular reaction coefficient; expression, units
           and products checked against the author-uploaded proof. No uncertainty or
           general temperature dependence is established by this constant.
+        primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+        record_id: R123
+        source_id: doi:10.1116/1.4853675
+        source_table: Table VII, author proof copy p. 7; oxygen-state footnote a
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      source_declaration:
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_SOF3_O1D_R123_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 5.0e-11
+          value: 5.0e-17
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Temperature and pressure applicability of this tabulated
+            constant are not specified. Reactor operating points are not an elementary
+            rate validity range; cited underlying measurements remain to be reviewed.
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          model_review: Source-model bimolecular reaction coefficient; expression,
+            units and products checked against the author-uploaded proof. No uncertainty
+            or general temperature dependence is established by this constant.
+          primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+          record_id: R123
+          source_id: doi:10.1116/1.4853675
+          source_table: Table VII, author proof copy p. 7; oxygen-state footnote a
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        status: literature_supported
+        unit: m3/s
       status: literature_supported
-      reaction_order: 2
-      observable: reaction_rate
-      form: constant
-      review_scope:
-      - rate_coefficient
+      unit: m3/s
+  id: SOF3_O1D_R123
+  products:
+  - n: 1
+    species: SO2F2
+  - n: 1
+    species: F
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R123
-metadata:
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
+  type: reactive_scattering
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_SOF3_O1D_R123_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 5.0e-17
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Temperature and pressure applicability of this tabulated
+            constant are not specified. Reactor operating points are not an elementary
+            rate validity range; cited underlying measurements remain to be reviewed.
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          model_review: Source-model bimolecular reaction coefficient; expression,
+            units and products checked against the author-uploaded proof. No uncertainty
+            or general temperature dependence is established by this constant.
+          primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+          record_id: R123
+          source_id: doi:10.1116/1.4853675
+          source_table: Table VII, author proof copy p. 7; oxygen-state footnote a
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        source_declaration:
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_SOF3_O1D_R123_rate
+          kind: rate_coefficient
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 5.0e-11
+            value: 5.0e-17
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: Temperature and pressure applicability of this tabulated
+              constant are not specified. Reactor operating points are not an elementary
+              rate validity range; cited underlying measurements remain to be reviewed.
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            model_review: Source-model bimolecular reaction coefficient; expression,
+              units and products checked against the author-uploaded proof. No uncertainty
+              or general temperature dependence is established by this constant.
+            primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+            record_id: R123
+            source_id: doi:10.1116/1.4853675
+            source_table: Table VII, author proof copy p. 7; oxygen-state footnote
+              a
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          status: literature_supported
+          unit: m3/s
+        status: literature_supported
+        unit: m3/s
+    id: SOF3_O1D_R123
+    products:
+    - n: 1
+      species: SO2F2
+    - n: 1
+      species: F
+    provenance: &id001
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R123
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: reactive_scattering
+    source: *id001
+  reactants:
+  - species: SOF3
+    n: 1.0
+  - species: O_1D
+    n: 1.0
+metadata:
   notes:
   - Source-table reaction retained independently of numerical solver readiness.
+pair:
+  family: neutral
+  projectile: SOF3
+  target: O_1D

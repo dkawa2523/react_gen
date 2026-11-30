@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from reactgen.data_requests import baseline_quantity_index
 from reactgen.model import reaction_scope_processes
 from reactgen.pathway import (
     LATER_PRODUCER_CONTEXT,
@@ -17,9 +18,6 @@ from reactgen.pathway import (
     pathway_state_claims,
 )
 from reactgen.presentation import (
-    CalculationRecordIndex,
-    calculation_record_index,
-    calculation_source,
     calculation_uses,
     conditions_text,
     diagram_terms,
@@ -27,10 +25,14 @@ from reactgen.presentation import (
     numerical_records,
     reaction_equation,
     reaction_observable_rows,
-    saved_requirement_summary,
     screening_scope_lines,
 )
 from reactgen.reaction_tables import energy_values
+from reactgen.record_index import (
+    ScientificRecordIndex,
+    scientific_record_index,
+    source_record,
+)
 from reactgen.records import calculation_record_reference
 
 
@@ -45,6 +47,7 @@ def network_explorer_html(
     pathways: dict,
     exploration_status: str,
     selection: str = "",
+    reaction_scope: str = "candidates",
     target: str | None = None,
     mode: str = "conditioned",
     selected: ProducerPathway | None = None,
@@ -52,7 +55,13 @@ def network_explorer_html(
 ) -> str:
     """Return an offline HTML explorer containing each selected reaction once."""
 
-    records = calculation_record_index(document)
+    records = scientific_record_index(document)
+    quantities = baseline_quantity_index(
+        document["quantity_results"], document["input"]["conditions"]
+    )
+    results: dict[str, dict[str, dict]] = {}
+    for key, value in document["quantity_results"].items():
+        results.setdefault(value["target"], {})[key] = value
     used_records: dict[str, dict[str, dict]] = {}
     payload = {
         "case": case_name,
@@ -62,24 +71,23 @@ def network_explorer_html(
         "exploration_complete": document["metadata"]["generation"].get("complete"),
         "analysis_options": screening_scope_lines(document["input"]),
         "reaction_selection": selection,
+        "reaction_scope": reaction_scope,
         "states": [
             _state_payload(state, state_names, state_meanings, records, used_records)
             for state in document["states"]
         ],
         "reactions": [
-            _reaction_payload(reaction, state_names, records, used_records, energy_values(reaction))
-            | {
-                "quantity_policies": [
-                    {"request": value["request"], "selection_policy": value["selection_policy"]}
-                    for value in document["quantity_results"].values()
-                    if value["target"] == reaction["id"]
-                    and value["quantity"]
-                    in {"rate_coefficient", "cross_section", "sticking_coefficient"}
-                ]
-            }
+            _reaction_payload(
+                reaction,
+                state_names,
+                records,
+                used_records,
+                quantities.get(reaction["id"], {}),
+                results.get(reaction["id"], {}),
+            )
             for reaction in reactions
         ],
-        "calculation_sources": used_records,
+        "source_records": used_records,
         "views": views,
         "pathway_default_mode": mode,
         "pathway_requested_target": target,
@@ -118,7 +126,7 @@ def _state_payload(
     state: dict,
     state_names: dict[str, str],
     state_meanings: dict[str, str],
-    records: CalculationRecordIndex,
+    records: ScientificRecordIndex,
     used_records: dict[str, dict[str, dict]],
 ) -> dict[str, Any]:
     _save_assessment_sources(state, records, used_records)
@@ -129,7 +137,8 @@ def _state_payload(
         "charge": state["charge"],
         "kind": state["state"]["kind"],
         "excitation": state["state_axes"]["excitation"],
-        "resolution": state["state"]["resolution"],
+        "scope": state["state"]["scope"],
+        "identity_scope": state["identity_scope"],
         "lifetime_class": state["state_axes"]["lifetime_class"],
         "structure_scope": state["state_axes"]["structure_scope"],
         "composition": state.get("composition", {}),
@@ -141,14 +150,15 @@ def _state_payload(
 def _reaction_payload(
     reaction: dict,
     state_names: dict[str, str],
-    records: CalculationRecordIndex,
+    records: ScientificRecordIndex,
     used_records: dict[str, dict[str, dict]],
-    collision_energy: dict,
+    quantities: dict[str, dict],
+    results: dict[str, dict],
 ) -> dict[str, Any]:
     _save_assessment_sources(reaction, records, used_records)
     uses = []
-    for term, use in calculation_uses(reaction):
-        if (record := calculation_source(records, term)) is not None:
+    for term, use in calculation_uses(results):
+        if (record := source_record(records, term)) is not None:
             record_id = term["record_id"]
             record_ref = term.get("record_ref") or calculation_record_reference(record)
             used_records.setdefault(term["target"], {})[record_ref] = record
@@ -157,12 +167,15 @@ def _reaction_payload(
     return {
         "id": reaction["id"],
         "equation": reaction_equation(reaction, state_names),
-        "reaction_type": classification or reaction["reaction_type"],
+        "process_label": classification or reaction["process"].replace("_", " "),
         "family": reaction["family"],
         "process": reaction["process"],
         "process_scope": sorted(
             reaction_scope_processes(
-                reaction["process"], classification, reaction.get("transformation")
+                reaction["process"],
+                classification,
+                reaction.get("transformation"),
+                family=reaction["family"],
             )
         ),
         "origin": reaction["origin"],
@@ -183,25 +196,21 @@ def _reaction_payload(
         "stabilization": reaction.get("stabilization"),
         "assessments": reaction["assessments"],
         "level_resolution": reaction.get("level_resolution", []),
-        "collision_energy": collision_energy,
-        "thermochemical_calculations": reaction.get("thermochemical_calculations", {}),
+        "collision_energy": energy_values(reaction, quantities),
+        "quantity_results": results,
         "reaction_quantities": list(reaction_observable_rows(reaction)),
         "calculation_uses": uses,
-        "data_use": reaction.get("data_use", {}),
         "evidence": reaction.get("evidence", {}),
         "numerical_records": numerical_records(reaction),
-        "numerical_requirements": saved_requirement_summary(
-            reaction.get("data_use", {"requirements": []})
-        ),
     }
 
 
 def _save_assessment_sources(
-    subject: dict, records: CalculationRecordIndex, used_records: dict[str, dict[str, dict]]
+    subject: dict, records: ScientificRecordIndex, used_records: dict[str, dict[str, dict]]
 ) -> None:
     for claim in subject.get("assessments", {}).values():
         for term in claim.get("record_inputs", ()):
-            if (source := calculation_source(records, term)) is not None:
+            if (source := source_record(records, term)) is not None:
                 used_records.setdefault(term["target"], {})[term["record_ref"]] = source
 
 
@@ -258,7 +267,7 @@ main.pathway-mode{grid-template-columns:minmax(0,1fr)}main.pathway-mode .browser
 <p class="state-notation" id="saved-conditions"></p>
 <ul class="state-notation" id="missing-collision-states" hidden></ul>
 <p class="state-notation" id="judgment-note"></p>
-<details class="state-notation"><summary>State notation and axes</summary><p>plain: ground-state candidate · +/-: charge · (v): lumped vibrational excitation · (*): lumped electronic excitation · (m): lumped metastable manifold · (r): lumped resonant radiative manifold · state label: the separately represented state. State details separate excitation, resolution, lifetime class, and identity scope. A ground-state label alone does not establish physical existence or stability.</p></details>
+<details class="state-notation"><summary>State notation and axes</summary><p>plain: ground-state candidate · +/-: charge · (v): vibrational hypothesis · (*): electronic hypothesis · (m): metastable-constrained manifold · (r): resonant-radiative-constrained manifold · state label: the separately represented state. State details separate excitation, level/term/group/hypothesis scope, lifetime constraints, and identity scope. Group membership does not define population weights. A ground-state label alone does not establish physical existence or stability.</p></details>
 <!-- Pathway semantics: all reactants are required; candidate generation depth is not used. -->
 <main id="main">
 <section class="browser"><div class="browser-head"><strong id="result-count"></strong><span class="hint">100 reactions per screen</span></div><div id="reaction-list"></div><div class="pager"><button id="previous" type="button">Previous</button><span id="page"></span><button id="next" type="button">Next</button></div></section>
@@ -343,7 +352,7 @@ function populateControls(){
   missing.hidden=!data.missing_collision_states.length;
   missing.innerHTML=data.missing_collision_states.map(note=>`<li>${esc(note)}</li>`).join('');
   el('state-count').textContent=`${data.states.length.toLocaleString()} states`;
-  el('reaction-count').textContent=`${data.reactions.length.toLocaleString()} saved candidates`;
+  el('reaction-count').textContent=`${data.reactions.length.toLocaleString()} reactions (${data.reaction_scope})`;
   el('exploration-status').textContent=data.exploration_status;
   el('reaction-selection').hidden=!data.reaction_selection;
   el('reaction-selection').textContent=data.reaction_selection;
@@ -361,7 +370,7 @@ function populateControls(){
 }
 function searchable(reaction){
   const stateText=[...reaction.reactants,...reaction.products].map(t=>`${t.species} ${stateById.get(t.species)?.name??''}`).join(' ');
-  return `${reaction.id} ${reaction.equation} ${reaction.reaction_type} ${reaction.family} ${reaction.process_scope.join(' ')} ${stateText} ${[...reaction.reactants,...reaction.products].map(t=>stateById.get(t.species)?.meaning??'').join(' ')}`.toLowerCase();
+  return `${reaction.id} ${reaction.equation} ${reaction.process_label} ${reaction.family} ${reaction.process_scope.join(' ')} ${stateText} ${[...reaction.reactants,...reaction.products].map(t=>stateById.get(t.species)?.meaning??'').join(' ')}`.toLowerCase();
 }
 function applyFilters(preserveReaction=false){
   const view=currentView();const query=el('search').value.trim().toLowerCase();
@@ -386,7 +395,7 @@ function render(){
 }
 function renderList(){
   const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize));pageIndex=Math.min(pageIndex,totalPages-1);const start=pageIndex*pageSize;const rows=filtered.slice(start,start+pageSize);const list=el('reaction-list');list.textContent='';
-  if(!rows.length){list.innerHTML='<div class="empty">No reactions match these filters.</div>';}else for(const r of rows){const button=document.createElement('button');button.type='button';button.className=`reaction${r.id===selectedId?' selected':''}`;button.dataset.id=r.id;const verdict=verdictFor(r);const collision=collisionText(r.collision_energy);button.innerHTML=`<div class="equation">${esc(r.equation)}</div><div class="row-meta"><span class="family-dot" style="background:${familyColor[r.family]??'#727b83'}"></span><span>${esc(r.family)} · ${esc(r.reaction_type)}${r.stabilization?` · ${esc(r.stabilization)}`:''}</span>${verdict==='unselected'?'':`<span class="verdict ${esc(verdict)}">${esc(verdictLabel(verdict))}</span>`}</div>${collision?`<div class="row-meta">${esc(collision)}</div>`:''}`;button.onclick=()=>selectReaction(r.id);list.append(button);}
+  if(!rows.length){list.innerHTML='<div class="empty">No reactions match these filters.</div>';}else for(const r of rows){const button=document.createElement('button');button.type='button';button.className=`reaction${r.id===selectedId?' selected':''}`;button.dataset.id=r.id;const verdict=verdictFor(r);const collision=collisionText(r.collision_energy);button.innerHTML=`<div class="equation">${esc(r.equation)}</div><div class="row-meta"><span class="family-dot" style="background:${familyColor[r.family]??'#727b83'}"></span><span>${esc(r.family)} · ${esc(r.process_label)}${r.stabilization?` · ${esc(r.stabilization)}`:''}</span>${verdict==='unselected'?'':`<span class="verdict ${esc(verdict)}">${esc(verdictLabel(verdict))}</span>`}</div>${collision?`<div class="row-meta">${esc(collision)}</div>`:''}`;button.onclick=()=>selectReaction(r.id);list.append(button);}
   el('page').textContent=filtered.length?`${start+1}-${Math.min(start+pageSize,filtered.length)} of ${filtered.length}`:'0 of 0';el('previous').disabled=pageIndex===0;el('next').disabled=pageIndex>=totalPages-1;
 }
 function detailHeading(title,subtitle=''){
@@ -399,7 +408,7 @@ function renderReaction(){
   note.hidden=!reaction||filtered.some(r=>r.id===selectedId);
   note.textContent=note.hidden?'':'This graph selection is outside the current reaction-list filters.';
   if(!reaction){detailHeading('No reaction selected');return}
-  detailHeading(reaction.equation,`${reaction.family} · ${reaction.reaction_type}`);
+  detailHeading(reaction.equation,`${reaction.family} · ${reaction.process_label}`);
   renderAssessments(reaction);
   el('graph').innerHTML=reactionSvg(reaction);
   renderNumericalUse(reaction);
@@ -438,17 +447,17 @@ function selectReaction(reactionId){
   renderList();
 }
 function termNodes(reaction,side){return reaction[`diagram_${side}`].map(t=>({id:t.species,label:`${t.n===1?'':`${t.n} `}${stateById.get(t.species)?.name??t.species}`,state:stateById.get(t.species)}));}
-function nodeFill(state){if(!state)return'#f2f4f5';if(state.id==='e')return'#f2f4f5';if(state.charge>0)return'#e8f0f6';if(state.charge<0)return'#f7eae2';if(state.kind==='composition')return'#f2f4f5';if(state.kind!=='ground')return'#fff7e0';return'#fff'}
-function stateDescription(state){return `${state.meaning} · excitation=${state.excitation} · ${state.resolution} · lifetime=${state.lifetime_class} · structure=${state.structure_scope}`}
+function nodeFill(state){if(!state)return'#f2f4f5';if(state.id==='e')return'#f2f4f5';if(state.charge>0)return'#e8f0f6';if(state.charge<0)return'#f7eae2';if(state.identity_scope==='composition')return'#f2f4f5';if(state.kind!=='ground')return'#fff7e0';return'#fff'}
+function stateDescription(state){return `${state.meaning} · excitation=${state.excitation} · scope=${state.scope} · identity=${state.identity_scope} · lifetime=${state.lifetime_class} · structure=${state.structure_scope}`}
 function reactionSvg(r){
   const left=termNodes(r,'reactants'),right=termNodes(r,'products'),rows=Math.max(left.length,right.length,1),height=Math.max(330,120+rows*78),junctionY=70+(rows-1)*39+31,color=familyColor[r.family]??'#727b83',verdict=verdictFor(r),dash=verdictDash[verdict],marker='arrow';
   const positions=(items,x)=>items.map((term,i)=>({term,x,y:70+i*78}));const lp=positions(left,35),rp=positions(right,685);
   const context=[r.family,pathwayCollisionEnergy(r),r.stabilization,r.surface&&`Surface · ${r.surface}`,verdictLabel(verdict)].filter(Boolean).join(' · ');
-  let svg=`<svg viewBox="0 0 1000 ${height}" role="img" aria-label="${esc(r.equation)}"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker></defs><text x="500" y="30" text-anchor="middle" font-size="14" font-weight="650" fill="#1f2933">${esc(r.reaction_type)}</text><text x="500" y="50" text-anchor="middle" font-size="11" fill="#64717d">${esc(context)}</text>`;
+  let svg=`<svg viewBox="0 0 1000 ${height}" role="img" aria-label="${esc(r.equation)}"><defs><marker id="${marker}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker></defs><text x="500" y="30" text-anchor="middle" font-size="14" font-weight="650" fill="#1f2933">${esc(r.process_label)}</text><text x="500" y="50" text-anchor="middle" font-size="11" fill="#64717d">${esc(context)}</text>`;
   for(const p of lp)svg+=edge(p.x+250,p.y+27,490,junctionY,color,dash,marker);for(const p of rp)svg+=edge(510,junctionY,p.x,p.y+27,color,dash,marker);for(const p of [...lp,...rp])svg+=stateNode(p);svg+=`<polygon points="500,${junctionY-9} 509,${junctionY} 500,${junctionY+9} 491,${junctionY}" fill="#fff" stroke="${color}" stroke-width="2"${dash?` stroke-dasharray="${dash}"`:''}/></svg>`;return svg;
 }
 function edge(x1,y1,x2,y2,color,dash,marker){return `<path d="M${x1} ${y1} C${(x1+x2)/2} ${y1},${(x1+x2)/2} ${y2},${x2} ${y2}" fill="none" stroke="#fff" stroke-width="5"/><path d="M${x1} ${y1} C${(x1+x2)/2} ${y1},${(x1+x2)/2} ${y2},${x2} ${y2}" fill="none" stroke="${color}" stroke-width="1.8"${dash?` stroke-dasharray="${dash}"`:''} marker-end="url(#${marker})"/>`}
-function stateNode(p){const state=p.term.state;const clickable=state?` data-state-id="${esc(p.term.id)}" style="cursor:pointer"`:'';const subtitle=state?`${state.excitation} · ${state.resolution} · q=${state.charge>=0?'+':''}${state.charge}`:'Third body',title=state?`<title>${esc(`${state.name}: ${stateDescription(state)}`)}</title>`:'';return `<g${clickable}>${title}<rect x="${p.x}" y="${p.y}" width="250" height="54" rx="7" fill="${nodeFill(state)}" stroke="#27313a" stroke-width="1.3"/><text x="${p.x+125}" y="${p.y+23}" text-anchor="middle" font-size="13" font-weight="650" fill="#1f2933">${esc(p.term.label)}</text><text x="${p.x+125}" y="${p.y+41}" text-anchor="middle" font-size="10" fill="#64717d">${esc(subtitle)}</text></g>`}
+function stateNode(p){const state=p.term.state;const clickable=state?` data-state-id="${esc(p.term.id)}" style="cursor:pointer"`:'';const subtitle=state?`${state.excitation} · ${state.scope} · q=${state.charge>=0?'+':''}${state.charge}`:'Third body',title=state?`<title>${esc(`${state.name}: ${stateDescription(state)}`)}</title>`:'';return `<g${clickable}>${title}<rect x="${p.x}" y="${p.y}" width="250" height="54" rx="7" fill="${nodeFill(state)}" stroke="#27313a" stroke-width="1.3"/><text x="${p.x+125}" y="${p.y+23}" text-anchor="middle" font-size="13" font-weight="650" fill="#1f2933">${esc(p.term.label)}</text><text x="${p.x+125}" y="${p.y+41}" text-anchor="middle" font-size="10" fill="#64717d">${esc(subtitle)}</text></g>`}
 function renderFacts(r){
   const values=[['Reaction ID',r.id],['Family',r.family],['Process',r.process],['Generation depth',r.depth],['Origin',r.origin],['Generation rule',r.generation_rule],['Third body',r.third_body??'—'],['Surface',r.surface??'—'],['Stabilization',r.stabilization??'—']];
   for(const item of r.level_resolution??[]){
@@ -468,7 +477,7 @@ function assessmentMarkup(layer,a){
   const needs=requirements===undefined?'<p>Requirements not recorded in this saved result.</p>':requirements.length?`<ul>${requirements.map(item=>`<li><strong>${esc(workLabel(item.responsibility))}</strong>: ${esc(stateById.get(item.target)?.name??item.target)} · ${esc(item.quantity)}${item.reason?` — ${esc(item.reason)}`:''}</li>`).join('')}</ul>`:'';
   const dependencies=a.dependencies?.length?`<p>Depends on: ${a.dependencies.map(([stateId,key])=>`${esc(stateById.get(stateId)?.name??stateId)} / ${esc(key.replaceAll('_',' '))}`).join('; ')}</p>`:'';
   const sources=(a.record_inputs??[]).map(input=>{
-    const record=data.calculation_sources[input.target]?.[input.record_ref];
+    const record=data.source_records[input.target]?.[input.record_ref];
     return record?savedDetails(`Source for ${input.quantity}`,record):'';
   }).join('');
   return `<section class="assessment ${esc(a.verdict)}"><h3>${esc(assessmentName(layer))}</h3><strong>${esc(a.proposition?a.proposition.replaceAll('_',' '):'Proposition not recorded')} — ${esc(verdictLabel(a.verdict))}</strong><p>${esc(a.message||'Explanation not recorded.')}</p>${outcomeMarkup(a)}<p>${esc(a.scope||'Scope not recorded for this assessment.')}</p>${needs}${dependencies}${sources}${a.basis?.length?savedDetails('Saved supporting references',a.basis):''}</section>`;
@@ -486,18 +495,22 @@ function renderAssessments(reaction){
   el('assessments').innerHTML=selected+(other?`<details><summary>${layer?'Other saved assessment details':'All saved assessment details'}</summary>${other}</details>`:!layer?'<p>No assessments were recorded for this reaction.</p>':'');
 }
 function renderNumericalUse(r){
-  const use=r.data_use,selected=r.numerical_records.filter(record=>record.id===use.dataset_id);
-  if(!use.status){el('numerical-use').innerHTML='<h3>Numerical use</h3><p>Numerical-use assessment was not run.</p>';return}
-  const rows=[['Saved use',use.status],['Quantity',use.kind??'not selected'],['Value',use.value===null||use.value===undefined?'not evaluated':`${use.value} ${use.unit??''}`],['Supplied conditions',data.conditions_text],['Use and selection reason',use.reason??'not recorded']];
-  if(use.estimated)rows.push(['Qualification','estimated']);
-  el('numerical-use').innerHTML=`<h3>Numerical use under supplied conditions</h3>${outcomeMarkup(use)}${factsList(rows)}${selected.map(record=>factsList([['Selected representation',record.form??'not recorded'],['Applicability',record.validity?JSON.stringify(record.validity):'not recorded'],['Uncertainty declaration',record.uncertainty?JSON.stringify(record.uncertainty):'not recorded']])).join('')}<ul>${Object.entries(r.numerical_requirements).filter(([,values])=>values.length).map(([responsibility,values])=>`<li><strong>${esc(workLabel(responsibility))}</strong>: ${esc(values.join(', '))}</li>`).join('')}</ul>${use.disagreements?.length?`<p>Saved disagreement records: ${esc(use.disagreements.join(', '))}</p>`:''}${savedDetails('Saved quantity source requests',r.quantity_policies)}${savedDetails('Every numerical record assessment',use.datasets??[])}`;
+  const quantities=Object.values(r.quantity_results).filter(result=>['rate_coefficient','cross_section','sticking_coefficient','energy_transfer_coefficient'].includes(result.quantity));
+  el('numerical-use').innerHTML='<h3>Numerical quantities under supplied conditions</h3>'+(quantities.length?quantities.map(use=>{
+    const name=use.quantity;
+    const selected=r.numerical_records.filter(record=>record.id===use.dataset_id);
+    const rows=[['Quantity',name],['Saved use',use.status],['Value',use.value==null?'not evaluated':`${use.value} ${use.unit??''}`],['Case conditions',data.conditions_text],['Request conditions',use.request.conditions??{}],['Scientific reference',use.request.reference??{}],['Definition',use.request.definition??'not specified'],['Use and selection reason',use.reason]];
+    if(use.estimated)rows.push(['Qualification','estimated']);
+    const work=use.requirements.map(item=>`<li><strong>${esc(workLabel(item.responsibility))}</strong>: ${esc(item.quantity)}${item.reason?` — ${esc(item.reason)}`:''}</li>`).join('');
+    return `<section>${outcomeMarkup(use)}${factsList(rows)}${selected.map(record=>factsList([['Selected representation',record.form],['Applicability',record.validity?JSON.stringify(record.validity):'not recorded'],['Uncertainty declaration',record.uncertainty?JSON.stringify(record.uncertainty):'not recorded']])).join('')}<ul>${work}</ul>${use.disagreements?.length?`<p>Saved disagreement records: ${esc(use.disagreements.join(', '))}</p>`:''}${savedDetails('Complete quantity request and result',use)}</section>`;
+  }).join(''):'<p>No numerical quantity was evaluated at the saved Case conditions.</p>')+savedDetails('Saved complete quantity requests',r.quantity_results);
 }
 function factsList(rows){return `<dl>${rows.map(([label,value])=>`<dt>${esc(label)}</dt><dd>${esc(value!==null&&typeof value==='object'?JSON.stringify(value):value)}</dd>`).join('')}</dl>`}
 function renderEnergyValues(r){
   const c=r.collision_energy,collision=collisionText(c);
   const budget=[['Applied collision input',collision],['COM energy',c.relative_collision_energy_eV],['Endpoint state difference',c.state_energy_difference_eV],['Group endpoint lower bound',c.state_energy_difference_lower_eV],['Group endpoint upper bound',c.state_energy_difference_upper_eV],['COM residual',c.collision_energy_margin_eV]].filter(([,value])=>value!=null&&value!=='').map(([label,value])=>[label,typeof value==='number'?`${value} eV`:value]);
   const labels={delta_h_eV:'Formation enthalpy difference ΔH / eV',delta_h_reference_temperature_K:'ΔH reference temperature / K',delta_h_standard_pressure_Pa:'ΔH standard pressure / Pa',delta_g_eV:'Gibbs energy difference ΔG / eV',state_energy_difference_eV:'Endpoint state difference / eV',collision_energy_margin_eV:'COM residual / eV',delta_e_eV:'Declared internal energy difference / eV'};
-  const calculations=Object.entries(r.thermochemical_calculations??{}).map(([quantity,result])=>`<section><h4>${esc(labels[quantity]??quantity)} · ${esc(result.status)}</h4>${outcomeMarkup(result)}<p>${esc(result.reason)}</p>${result.value!==null?factsList([['Value',`${result.value} ${result.unit}`]]):''}${savedDetails('Calculation conditions and prerequisites',result)}</section>`).join('');
+  const calculations=Object.values(r.quantity_results).filter(result=>!['rate_coefficient','cross_section','sticking_coefficient','energy_transfer_coefficient'].includes(result.quantity)).map(result=>`<section><h4>${esc(labels[result.quantity]??result.quantity)} · ${esc(result.status)}</h4>${outcomeMarkup(result)}<p>${esc(result.reason)}</p>${result.value!==null?factsList([['Value',`${result.value} ${result.unit}`]]):''}${factsList(Object.entries(result.conditions??{}).map(([key,value])=>[labels[key]??key.replaceAll('_',' '),value]))}${savedDetails('Calculation conditions and prerequisites',result)}</section>`).join('');
   el('energy-values').innerHTML=`<h3>Collision energy necessary condition</h3>${budget.length?factsList(budget):'<p>No collision budget quantities recorded.</p>'}${calculations}${renderReactionQuantities(r.reaction_quantities)}`;
 }
 function renderReactionQuantities(quantities){
@@ -523,12 +536,13 @@ function renderParticipantAssertions(r){
   el('participant-assertions').innerHTML=ids.map(id=>{const state=stateById.get(id);if(!state)return '';return `<section class="participant"><h3>${esc(state.name)}</h3><p>${esc(stateDescription(state))}</p><div class="assessment-grid">${Object.entries(state.assessments).map(([layer,a])=>assessmentMarkup(layer,a)).join('')||'<p>State assertions not recorded.</p>'}</div>${savedDetails('Saved state evidence and source declarations',state.evidence)}</section>`}).join('');
 }
 function renderSources(r){
-  const use=r.data_use,selected=r.numerical_records.filter(record=>record.id===use.dataset_id);
+  const selectedIds=new Set(Object.values(r.quantity_results).filter(result=>result.status==='available').map(result=>result.dataset_id));
+  const selected=r.numerical_records.filter(record=>selectedIds.has(record.id));
   const calculationSources=new Map();
   for(const input of r.calculation_uses){
     const key=JSON.stringify([input.target,input.record_ref]);
     if(!calculationSources.has(key)){
-      const record=data.calculation_sources[input.target][input.record_ref];
+      const record=data.source_records[input.target][input.record_ref];
       calculationSources.set(key,{record_id:input.record_id,record,uses:[]});
     }
     calculationSources.get(key).uses.push(input);
@@ -757,7 +771,7 @@ function pathwayDiagram(targetId,path,reachability){
   for(const reactionId of path.reactions){
     const r=reactionById.get(reactionId),id=`reaction:${reactionId}`;
     const layer=reachability.reactionLayers.get(reactionId),level=3*layer-2;
-    const lines=pathwayLines(r.reaction_type);
+    const lines=pathwayLines(r.process_label);
     const checks=(reachability.saved.unresolved[reactionId]??[]).some(note=>!note.state);
     const tags=[r.family,pathwayCollisionEnergy(r),r.stabilization?.replaceAll('_',' '),
       r.surface&&`Surface · ${r.surface}`,checks&&'Open checks'].filter(Boolean).flatMap(pathwayLines);
@@ -981,8 +995,8 @@ function neighborhoodSvg(state,groups){
   if(groups.preserving.length){svg+=`<text x="600" y="${preserveTop-28}" text-anchor="middle" font-size="13" font-weight="650" fill="#1f2933">Zero-net participants (Δν = 0)</text>`;groups.preserving.forEach((reaction,index)=>{const x=index%2?625:175,y=preserveTop+Math.floor(index/2)*92;svg+=neighborhoodBidirectionalEdge(600,focalY+62,x+200,y,reaction);svg+=neighborhoodReactionNode(reaction,x,y,400,'preserving')})}svg+='</svg>';return svg;
 }
 function neighborhoodDefinitions(){return `<defs>${Object.entries(familyColor).map(([family,color])=>`<marker id="n-${family}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`).join('')}</defs>`}
-function neighborhoodStateNode(state,x,y){const subtitle=`${state.excitation} · ${state.resolution} · q=${state.charge>=0?'+':''}${state.charge}`;return `<g><title>${esc(`${state.name}: ${stateDescription(state)}`)}</title><rect x="${x}" y="${y}" width="200" height="62" rx="8" fill="${nodeFill(state)}" stroke="#1f2933" stroke-width="2"/><text x="${x+100}" y="${y+27}" text-anchor="middle" font-size="15" font-weight="700" fill="#1f2933">${esc(state.name)}</text><text x="${x+100}" y="${y+47}" text-anchor="middle" font-size="10" fill="#64717d">${esc(subtitle)}</text></g>`}
-function neighborhoodReactionNode(reaction,x,y,width,role){const color=familyColor[reaction.family]??'#727b83',verdict=verdictFor(reaction),dash=verdictDash[verdict],diamondX=role==='producer'?x+width+10:role==='consumer'?x-20:x+width/2,diamondY=role==='preserving'?y:y+36;return `<g data-reaction-id="${esc(reaction.id)}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${width}" height="72" rx="6" fill="#fff" stroke="${color}" stroke-width="1.8"${dash?` stroke-dasharray="${dash}"`:''}/><foreignObject x="${x+10}" y="${y+7}" width="${width-20}" height="58"><div xmlns="http://www.w3.org/1999/xhtml" style="font:600 11px/1.3 system-ui;color:#1f2933;overflow-wrap:anywhere">${esc(reaction.equation)}<div style="margin-top:4px;font-size:9px;font-weight:400;color:#64717d">${esc(reaction.family)} · ${esc(reaction.reaction_type)} · depth ${reaction.depth} · ${esc(verdictLabel(verdict))}</div></div></foreignObject><polygon points="${diamondX},${diamondY-9} ${diamondX+8},${diamondY} ${diamondX},${diamondY+9} ${diamondX-8},${diamondY}" fill="#fff" stroke="${color}" stroke-width="2"${dash?` stroke-dasharray="${dash}"`:''}/></g>`}
+function neighborhoodStateNode(state,x,y){const subtitle=`${state.excitation} · ${state.scope} · q=${state.charge>=0?'+':''}${state.charge}`;return `<g><title>${esc(`${state.name}: ${stateDescription(state)}`)}</title><rect x="${x}" y="${y}" width="200" height="62" rx="8" fill="${nodeFill(state)}" stroke="#1f2933" stroke-width="2"/><text x="${x+100}" y="${y+27}" text-anchor="middle" font-size="15" font-weight="700" fill="#1f2933">${esc(state.name)}</text><text x="${x+100}" y="${y+47}" text-anchor="middle" font-size="10" fill="#64717d">${esc(subtitle)}</text></g>`}
+function neighborhoodReactionNode(reaction,x,y,width,role){const color=familyColor[reaction.family]??'#727b83',verdict=verdictFor(reaction),dash=verdictDash[verdict],diamondX=role==='producer'?x+width+10:role==='consumer'?x-20:x+width/2,diamondY=role==='preserving'?y:y+36;return `<g data-reaction-id="${esc(reaction.id)}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${width}" height="72" rx="6" fill="#fff" stroke="${color}" stroke-width="1.8"${dash?` stroke-dasharray="${dash}"`:''}/><foreignObject x="${x+10}" y="${y+7}" width="${width-20}" height="58"><div xmlns="http://www.w3.org/1999/xhtml" style="font:600 11px/1.3 system-ui;color:#1f2933;overflow-wrap:anywhere">${esc(reaction.equation)}<div style="margin-top:4px;font-size:9px;font-weight:400;color:#64717d">${esc(reaction.family)} · ${esc(reaction.process_label)} · depth ${reaction.depth} · ${esc(verdictLabel(verdict))}</div></div></foreignObject><polygon points="${diamondX},${diamondY-9} ${diamondX+8},${diamondY} ${diamondX},${diamondY+9} ${diamondX-8},${diamondY}" fill="#fff" stroke="${color}" stroke-width="2"${dash?` stroke-dasharray="${dash}"`:''}/></g>`}
 function neighborhoodEdge(x1,y1,x2,y2,reaction){const color=familyColor[reaction.family]??'#727b83',dash=verdictDash[verdictFor(reaction)],control=(x1+x2)/2,path=`M${x1} ${y1} C${control} ${y1},${control} ${y2},${x2} ${y2}`;return `<path d="${path}" fill="none" stroke="#fff" stroke-width="5"/><path d="${path}" fill="none" stroke="${color}" stroke-width="1.8"${dash?` stroke-dasharray="${dash}"`:''} marker-end="url(#n-${reaction.family})"/>`}
 function neighborhoodBidirectionalEdge(x1,y1,x2,y2,reaction){const color=familyColor[reaction.family]??'#727b83',dash=verdictDash[verdictFor(reaction)],path=`M${x1} ${y1} C${x1} ${y1+35},${x2} ${y2-35},${x2} ${y2}`;return `<path d="${path}" fill="none" stroke="#fff" stroke-width="5"/><path d="${path}" fill="none" stroke="${color}" stroke-width="1.8"${dash?` stroke-dasharray="${dash}"`:''} marker-start="url(#n-${reaction.family})" marker-end="url(#n-${reaction.family})"/>`}
 function followState(stateId){

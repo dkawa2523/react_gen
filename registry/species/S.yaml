@@ -1,24 +1,20 @@
-schema_version: 1
-id: S
-composition:
-  S: 1
 charge: 0
 classes:
 - neutral
 - radical
 - atom
-state:
-  kind: ground
-  label: 3P
+composition:
+  S: 1
+id: S
 metadata:
   notes:
   - Ground-state sulfur atom in the SF6 dissociation cascade.
   - 'Replaced condensed-phase NASA fit with the gas-phase fit; source nasa_gas.yaml,
     Cantera 3.2.0. Phase verification: https://cantera.org/stable/yaml/species.html'
+  source_state_label: 3P
 phase: gas
 records:
-- evidence_tier: curated
-  existence: unknown
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -35,9 +31,9 @@ records:
         unit: D
         value: 0.0
       status: imported
+      tier: imported
       unit: D
       value: 0.0
-      evidence_tier: imported
     electron_affinity_eV:
       method: unknown
       provenance:
@@ -50,9 +46,9 @@ records:
         unit: eV
         value: 2.077104
       status: imported
+      tier: imported
       unit: eV
       value: 2.077104
-      evidence_tier: imported
     enthalpy_formation_eV:
       method: unknown
       provenance:
@@ -68,9 +64,9 @@ records:
         unit: eV
         value: 2.872976
       status: imported
+      tier: imported
       unit: eV
       value: 2.872976
-      evidence_tier: imported
     entropy_J_mol_K:
       method: unknown
       provenance:
@@ -86,9 +82,9 @@ records:
         unit: J/mol/K
         value: 167.8
       status: imported
+      tier: imported
       unit: J/mol/K
       value: 167.8
-      evidence_tier: imported
     excitation_energy_eV:
       method: unknown
       provenance:
@@ -98,9 +94,9 @@ records:
       source: registry:S
       source_declaration: registry:S
       status: literature_supported
+      tier: curated
       unit: eV
       value: 0.0
-      evidence_tier: curated
     ionization_energy_eV:
       method: unknown
       provenance:
@@ -113,9 +109,9 @@ records:
         unit: eV
         value: 10.36001
       status: imported
+      tier: imported
       unit: eV
       value: 10.36001
-      evidence_tier: imported
     polarizability_A3:
       method: unknown
       provenance:
@@ -131,11 +127,12 @@ records:
         unit: A3
         value: 2.8748
       status: imported
+      tier: imported
       unit: A3
       value: 2.8748
-      evidence_tier: imported
   provenance:
     source_id: registry:S
+  record_id: local-state:c495fb269752d1a428c4
   review_scope:
   - excitation_energy_eV
   source:
@@ -145,10 +142,6 @@ records:
     kind: ground
     label: 3P
   species: S@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: literature_supported
   thermo:
     high:
@@ -260,10 +253,14 @@ records:
     t_max: 6000.0
     t_mid: 1000.0
     t_min: 200.0
-    evidence_tier: reviewed
-  record_id: local-state:c495fb269752d1a428c4
-- evidence_tier: imported
-  existence: unknown
+    tier: reviewed
+  tier: curated
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -338,9 +335,9 @@ records:
           url: https://raw.githubusercontent.com/Cantera/cantera/v3.2.0/data/nasa_gas.yaml
         temperature_K: 298.15
       status: derived
+      tier: derived
       unit: eV
       value: 2.8706790470009613
-      evidence_tier: derived
   provenance:
     citation: McBride, Gordon and Reno, NASA TM-4513 (1993); Cantera v3.2.0 nasa_gas.yaml,
       S, J 9/82
@@ -409,8 +406,15 @@ records:
       software_default_reference_pressure_Pa: 101325.0
       standard_pressure_Pa: 100000.0
   species: S@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: level
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: level
+  label: ''
+  lifetime_class: unspecified

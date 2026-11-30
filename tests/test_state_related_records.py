@@ -18,7 +18,7 @@ from reactgen.selection import DataSelection
 def records():
     composition = {"C": 2, "H": 6, "O": 1}
     targets = [
-        candidate_state(composition, 0, "ground", resolution="resolved", **identity)
+        candidate_state(composition, 0, "ground", **identity)
         for identity in ({}, {"structure": "source-structure"}, {"phase": "solid"})
     ]
     reference = FormationReference(298.15, "standard_elements", 100000)
@@ -64,8 +64,7 @@ def test_related_sources_are_retained_without_changing_existing_conclusions(
     for field in (
         "state_assessments",
         "reaction_assessments",
-        "thermochemical_calculations",
-        "data_use",
+        "quantity_results",
     ):
         assert getattr(enriched.evaluation, field) == getattr(baseline.evaluation, field)
     evidence = enriched.evaluation.state_evidence[generic.candidate.id]
@@ -131,13 +130,10 @@ def test_other_phase_only_is_visible_but_does_not_supply_the_requested_gas_state
     baseline, related = analyze(case, EvidenceCatalog()), analyze(case, catalog)
     assert baseline.evaluation.state_assessments == related.evaluation.state_assessments
     document = export.document(related)
-    # Historical files omit the new field; inspection does not invent lost records.
-    for state in document["states"]:
-        state["evidence"].pop("related_records")
-        for record in state["evidence"]["records"]:
-            record.pop("target_match", None)
     original = deepcopy(document)
     path = tmp_path / "result.yaml"
     path.write_text(yamlio.dump(document), encoding="utf-8")
     assert export.read(path) == original
-    assert not registered_records(original, generic.candidate.id)["records"]
+    (record,) = registered_records(original, generic.candidate.id)["records"]
+    assert record["record_id"] == other_phase.record_id
+    assert record["target_match"] == "related"

@@ -1,4 +1,4 @@
-"""Endpoint preparation follows physical requests rather than diagnostic history."""
+"""Endpoint preparation binds physical requests to explicit model and state inputs."""
 
 import pytest
 
@@ -8,7 +8,7 @@ from reactgen.chemistry import state_id
 from reactgen.data_requests import DataRequest
 from reactgen_compute import endpoints, seeds, states
 from reactgen_compute.cli import main
-from reactgen_compute.prepare import RequestUnavailable, build
+from reactgen_compute.resolver import prepare_jobs
 
 
 def _inputs():
@@ -21,6 +21,13 @@ def _inputs():
             "H-": {},  # An unfinished state outside the requested quantity.
         },
     }
+
+
+def _prepared_job(requests, inputs, candidates=None):
+    jobs, pending = prepare_jobs("endpoints", requests, inputs, candidates=candidates)
+    assert pending == ()
+    (job,) = jobs
+    return job.payload["job"]
 
 
 def test_prepare_cli_binds_candidate_and_common_requests_with_shared_endpoints(tmp_path):
@@ -47,9 +54,31 @@ def test_prepare_cli_binds_candidate_and_common_requests_with_shared_endpoints(t
     assert quantities[0].reaction.candidate.id == reaction.candidate.id
 
 
-def test_prepare_has_no_diagnostic_or_second_target_selection_input():
+def test_prepare_cli_outputs_available_requests_and_reports_missing_inputs(tmp_path):
+    requests, settings, output = (
+        tmp_path / name for name in ("requests.yaml", "inputs.yaml", "job.yaml")
+    )
+    requests.write_text(
+        yamlio.dump(
+            {
+                "requests": [
+                    {"target": "H", "quantity": "ionization_energy_eV", "related_state": "H+"},
+                    {"target": "H", "quantity": "electron_affinity_eV", "related_state": "H-"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings.write_text(yamlio.dump(_inputs()), encoding="utf-8")
+    assert main(["prepare", str(requests), "--using", str(settings), "--out", str(output)]) == 1
+    _, _, states, quantities, _ = endpoints.job_inputs(yamlio.load(output.read_bytes()))
+    assert set(states) == {"H@ground", "H+@ground"}
+    assert [quantity.name for quantity in quantities] == ["ionization_energy_eV"]
+
+
+def test_prepare_deduplicates_physical_requests_and_requires_reaction_identity():
     request = DataRequest("H@ground", "ionization_energy_eV", "H+@ground")
-    job = build((request, request), _inputs())
+    job = _prepared_job((request, request), _inputs())
     assert job["quantities"] == [
         {
             "quantity": request.quantity,
@@ -57,10 +86,11 @@ def test_prepare_has_no_diagnostic_or_second_target_selection_input():
             "related_state": request.related_state,
         }
     ]
-    with pytest.raises(ValueError, match="unsupported"):
-        build((request,), _inputs() | {"requests": [request.document()]})
-    with pytest.raises(RequestUnavailable, match="candidate"):
-        build((DataRequest("unknown reaction", "state_energy_difference_eV"),), _inputs())
+    jobs, (pending,) = prepare_jobs(
+        "endpoints", (DataRequest("unknown reaction", "state_energy_difference_eV"),), _inputs()
+    )
+    assert not jobs
+    assert pending.status == "identity_unresolved"
 
 
 @pytest.mark.parametrize("quantity", ["ionization_energy_eV", "electron_affinity_eV"])
@@ -69,47 +99,54 @@ def test_prepare_unique_charge_partner_is_identified_from_explicit_physical_stat
     inputs = _inputs()
     if quantity == "electron_affinity_eV":
         inputs["states"]["H-"] = inputs["states"]["H+"] | {"electronic_state": "ground singlet"}
-    assert (
-        build((DataRequest("H@ground", quantity),), inputs)["quantities"][0]["related_state"]
-        == partner
-    )
+    requests = (DataRequest("H@ground", quantity),)
+    assert _prepared_job(requests, inputs)["quantities"][0]["related_state"] == partner
     inputs["states"].pop("H+" if quantity == "ionization_energy_eV" else "H-")
-    with pytest.raises(RequestUnavailable, match="related charge-state") as missing:
-        build((DataRequest("H@ground", quantity),), inputs)
-    assert missing.value.status == "identity_unresolved"
+    jobs, (pending,) = prepare_jobs("endpoints", requests, inputs)
+    assert not jobs
+    assert pending.status == "identity_unresolved"
 
 
 def test_prepare_separates_missing_physical_inputs_from_contradictory_inputs():
     request = DataRequest("H@ground", "ionization_energy_eV", "H+@ground")
     inputs = _inputs()
     inputs["states"]["H+"].pop("multiplicity")
-    with pytest.raises(RequestUnavailable, match="multiplicity") as missing:
-        build((request,), inputs)
-    assert missing.value.status == "needs_input"
+    jobs, (pending,) = prepare_jobs("endpoints", (request,), inputs)
+    assert not jobs
+    assert pending.status == "needs_input"
+    assert "multiplicity" in pending.reason
     inputs = _inputs()
     inputs["states"]["H+"]["charge"] = 0
-    prepared = build((request,), inputs)
+    prepared = _prepared_job((request,), inputs)
     with pytest.raises(ValueError, match="contradicts"):
         states.load_states(prepared["states"])
 
 
-@pytest.mark.parametrize("conditions", [{"gas_temperature_K": 300}, {"gas_pressure_Pa": 100000}])
-def test_endpoint_does_not_relabel_a_finite_temperature_request_as_zero_kelvin(conditions):
-    with pytest.raises(RequestUnavailable, match="0 K"):
-        build((DataRequest("H", "enthalpy_formation_eV", conditions=conditions),), _inputs())
+@pytest.mark.parametrize(
+    "conditions", [{"gas_temperature_K": 300}, {"thermochemistry_standard_pressure_Pa": 100000}]
+)
+def test_endpoint_does_not_relabel_other_conditions_as_a_zero_kelvin_request(conditions):
+    request = DataRequest("H", "enthalpy_formation_eV", conditions=conditions)
+    jobs, (pending,) = prepare_jobs("endpoints", (request,), _inputs())
+    assert not jobs
+    assert pending.status == "not_supported"
+    assert pending.request.conditions == conditions
 
 
 def test_endpoint_preserves_explicit_quantity_definition():
-    with pytest.raises(RequestUnavailable, match="atomic"):
-        build((DataRequest("H", "ionization_energy_eV", "H+", definition="vertical"),), _inputs())
+    request = DataRequest("H", "ionization_energy_eV", "H+", definition="vertical")
+    jobs, (pending,) = prepare_jobs("endpoints", (request,), _inputs())
+    assert not jobs
+    assert pending.status == "not_supported"
+    assert pending.request.definition == "vertical"
 
 
 def test_prepare_preserves_stabilization_when_binding_reaction_identity():
-    reaction = RequestedReaction("H+ + H- -> 2 H", "neutralization")
+    reaction = RequestedReaction("H+ + H- -> 2 H", "mutual_neutralization")
     inputs = _inputs()
     inputs["states"]["H-"] = inputs["states"]["H+"] | {"electronic_state": "ground singlet"}
     request = DataRequest(reaction.candidate.id, "state_energy_difference_eV")
-    job = build((request,), inputs, {reaction.candidate.id: reaction.candidate})
+    job = _prepared_job((request,), inputs, {reaction.candidate.id: reaction.candidate})
     assert endpoints.job_inputs(job)[3][0].reaction.candidate.id == request.target
 
 
@@ -139,9 +176,16 @@ def test_prepare_geometry_alias_preserves_the_requested_endpoint_and_isotope_sco
         for element in ("C", "O")
     }
     inputs = _inputs() | {"states": atoms | {alias: geometry}}
-    assert build((request,), inputs, {reaction.id: reaction})["states"][saved] == geometry
-    with pytest.raises(RequestUnavailable, match="no geometry"):
-        build((request,), inputs | {"states": atoms | {isotope: geometry}}, {reaction.id: reaction})
+    assert _prepared_job((request,), inputs, {reaction.id: reaction})["states"][saved] == geometry
+    jobs, (pending,) = prepare_jobs(
+        "endpoints",
+        (request,),
+        inputs | {"states": atoms | {isotope: geometry}},
+        candidates={reaction.id: reaction},
+    )
+    assert not jobs
+    assert pending.status == "needs_input"
+    assert saved in pending.reason
 
 
 def test_worker_input_materializes_reproducible_coordinates_without_inventing_isotopes():
@@ -168,7 +212,7 @@ def test_worker_input_materializes_reproducible_coordinates_without_inventing_is
             "F": atom | {"atoms": ["F"]},
         }
     }
-    job = build((request,), inputs, {reaction.id: reaction})
+    job = _prepared_job((request,), inputs, {reaction.id: reaction})
     assert job["states"][molecule] == seeded
     assert "geometry" not in job["states"][molecule]
     parsed_states = endpoints.job_inputs(job)[2]
@@ -183,7 +227,7 @@ def test_worker_input_materializes_reproducible_coordinates_without_inventing_is
     )
     inputs["states"][molecule] = seeded | {"geometry": [[0, 0, 0], [1, 0, 0]]}
     with pytest.raises(ValueError, match="geometry"):
-        build((request,), inputs, {reaction.id: reaction})
+        prepare_jobs("endpoints", (request,), inputs, candidates={reaction.id: reaction})
 
 
 def test_prepare_keeps_seed_declarations_without_running_coordinate_generation(monkeypatch):
@@ -198,7 +242,7 @@ def test_prepare_keeps_seed_declarations_without_running_coordinate_generation(m
         seeds, "_embed", lambda *_args: pytest.fail("prepare must not generate a conformer")
     )
     inputs = _inputs() | {"states": {neutral: seed, ion: seed | {"multiplicity": 2}}}
-    job = build((DataRequest(neutral, "ionization_energy_eV", ion),), inputs)
+    job = _prepared_job((DataRequest(neutral, "ionization_energy_eV", ion),), inputs)
     assert job["states"][neutral] == seed
     assert job["states"][ion]["initial_geometry"] == seed["initial_geometry"]
     assert all("geometry" not in state for state in job["states"].values())
@@ -242,26 +286,34 @@ def test_formation_preparation_selects_complete_atomic_isotope_inventory():
         "atomic_references": references,
     }
     request = DataRequest(target, "enthalpy_formation_eV", reference=reference)
-    job = build((request,), inputs)
+    job = _prepared_job((request,), inputs)
     assert set(job["states"]) == {target, light, heavy}
     assert job["quantities"][0]["atomic_references"] == references[1:]
     for incomplete, nucleus in (
         (references[:2], "2H"),
         ([references[0], references[2]], "1H"),
     ):
-        with pytest.raises(RequestUnavailable, match=nucleus) as missing:
-            build((request,), inputs | {"atomic_references": incomplete})
-        assert missing.value.status == "needs_input"
-    with pytest.raises(ValueError, match="uniquely cover"):
-        build((request,), inputs | {"atomic_references": [*references, references[1]]})
-    with pytest.raises(RequestUnavailable, match="requested formation reference"):
-        build(
-            (request,),
-            inputs
-            | {
-                "atomic_references": [
-                    entry | {"formation_reference": reference | {"temperature_K": 298.15}}
-                    for entry in references
-                ]
-            },
+        jobs, (pending,) = prepare_jobs(
+            "endpoints", (request,), inputs | {"atomic_references": incomplete}
         )
+        assert not jobs
+        assert pending.status == "needs_input"
+        assert nucleus in pending.reason
+    with pytest.raises(ValueError, match="uniquely cover"):
+        prepare_jobs(
+            "endpoints", (request,), inputs | {"atomic_references": [*references, references[1]]}
+        )
+    jobs, (pending,) = prepare_jobs(
+        "endpoints",
+        (request,),
+        inputs
+        | {
+            "atomic_references": [
+                entry | {"formation_reference": reference | {"temperature_K": 298.15}}
+                for entry in references
+            ]
+        },
+    )
+    assert not jobs
+    assert pending.status == "not_supported"
+    assert pending.request.reference == reference

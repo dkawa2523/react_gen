@@ -8,12 +8,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from quantity_helpers import calculation_payloads
 
-from reactgen import adopt, export, ingest, yamlio
+from reactgen import SNAPSHOT_VERSION, adopt, export, ingest, yamlio
 from reactgen.assessment import (
     _energy_property_bounds,
     _preferred_state,
-    assess_state,
     assess_state_thermochemistry,
     evaluate,
 )
@@ -23,8 +23,9 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
-from reactgen.quantities import assess as assess_quantity
+from reactgen.quantities import resolve as resolve_quantity
 from reactgen.records import FormationReference, Property, StateRecord, Thermo, state_record_payload
+from reactgen.state_support import assess_state_support
 
 
 def declarations() -> tuple[StateRecord, ...]:
@@ -74,8 +75,8 @@ def declarations() -> tuple[StateRecord, ...]:
         positive,
         id="negative",
         record_id="negative",
-        existence="unbound",
-        existence_source="negative evidence",
+        status="conflicting",
+        existence_source="unresolved existence review",
     )
     return (
         StateRecord(
@@ -118,13 +119,13 @@ def thermal_evaluation(records: tuple[StateRecord, ...]):
     conditions = Conditions(gas_temperature_K=300)
     result = evaluate(candidates, catalog, conditions)
     for quantity in ("delta_h_eV", "delta_g_eV", "equilibrium_constant_number_density"):
-        assess_quantity(
+        resolve_quantity(
             DataRequest(reaction.id, quantity),
             candidates=candidates,
             evaluation=result,
             catalog=catalog,
             conditions=conditions,
-        )
+        ).document()
     return result
 
 
@@ -149,8 +150,8 @@ def test_existence_conflict_preserves_exact_quantity_identity_and_conditional_th
         actual.state_assessments[state_id]["thermochemistry"]
         == (baseline.state_assessments[state_id]["thermochemistry"])
     )
-    assert actual.thermochemical_calculations == baseline.thermochemical_calculations
-    values = actual.thermochemical_calculations["split"]
+    assert calculation_payloads(actual) == calculation_payloads(baseline)
+    values = calculation_payloads(actual, "split")
     assert values["delta_h_eV"].value == -2.0
     assert all(
         values[quantity].status == "computed"
@@ -167,7 +168,7 @@ def test_conflicting_existence_survives_snapshot_ingest_adopt_without_losing_qua
     source.write_text(
         yamlio.dump(
             {
-                "snapshot_version": 1,
+                "snapshot_version": SNAPSHOT_VERSION,
                 "kind": "state_property",
                 "records": [state_record_payload(r) for r in records],
             }
@@ -181,9 +182,9 @@ def test_conflicting_existence_survives_snapshot_ingest_adopt_without_losing_qua
         limits=Limits(max_depth=1, max_atoms=2, max_species=20, max_reactions=80),
     )
     direct = analyze(case, EvidenceCatalog.load_paths((source,)))
-    bundle, overlay = tmp_path / "bundle", tmp_path / "overlay.yaml"
+    bundle, overlay = tmp_path / "bundle", tmp_path / "matching" / "overlay.yaml"
     export.write(bundle, direct)
-    assert ingest.ingest(source, bundle, overlay).accepted == len(records)
+    assert ingest.ingest(source, bundle, overlay.parent).accepted == len(records)
     root = tmp_path / "registry"
     for count in (1, 2):
         directory = root / "species"
@@ -198,7 +199,7 @@ def test_conflicting_existence_survives_snapshot_ingest_adopt_without_losing_qua
     for catalog in (
         EvidenceCatalog.load_paths((source,)),
         EvidenceCatalog.load_paths((overlay,)),
-        EvidenceCatalog.load(root),
+        EvidenceCatalog.load_paths((root,)),
     ):
         analysis = analyze(case, catalog)
         evidence = analysis.evaluation.state_evidence["F2@ground"]
@@ -208,10 +209,7 @@ def test_conflicting_existence_survives_snapshot_ingest_adopt_without_losing_qua
         assert "existence assertions conflict" in judgments["state"].message
         assert judgments["thermochemistry"].verdict == "pass"
         assert _energy_property_bounds(evidence, "ionization_energy_eV")[0] == (9.0, 9.0)
-        assert (
-            analysis.evaluation.thermochemical_calculations
-            == direct.evaluation.thermochemical_calculations
-        )
+        assert calculation_payloads(analysis.evaluation) == calculation_payloads(direct.evaluation)
         document = export.document(analysis)
         saved = next(state for state in document["states"] if state["id"] == "F2@ground")
         assert saved["evidence"]["match"] == "exact"
@@ -242,7 +240,7 @@ def test_true_identity_ambiguity_still_blocks_quantity_use() -> None:
     _, quantities, _, _ = declarations()
     state = quantities.candidate
     unresolved = StateEvidence("ambiguous", (quantities,))
-    judgment = assess_state(state, unresolved, CandidateSet(states={state.id: state}))
+    judgment = assess_state_support(state, {state.id: state}, {state.id: unresolved})["state"]
     assert judgment.verdict == "unknown"
     assert assess_state_thermochemistry(state, unresolved).verdict == "unknown"
     assert _energy_property_bounds(unresolved, "ionization_energy_eV")[0] is None
@@ -280,7 +278,9 @@ def test_an_explicit_existence_conflict_cannot_be_overridden_by_affinity_inferen
         states={state.id: state for state in (electron_state(), neutral, anion)}
     )
     evidence = {state.id: catalog.state(state) for state in candidates.states.values()}
-    judgment = assess_state(anion, evidence[anion.id], candidates, evidence)
+    judgment = assess_state_support(
+        anion, candidates.states, {**evidence, anion.id: evidence[anion.id]}
+    )["state"]
     assert evidence[anion.id].match == "exact"
     assert judgment.verdict == "unknown"
     assert judgment.proposition == "state_existence_support"

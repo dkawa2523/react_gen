@@ -6,19 +6,22 @@ from collections.abc import Collection
 from reactgen.model import DECLARED_COLLISION_MARGINS, GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER
 from reactgen.outcomes import state_claim_references
 from reactgen.presentation import (
-    calculation_record_index,
-    calculation_source,
     calculation_uses,
     reaction_equation,
 )
-from reactgen.reaction_selection import reaction_level_relations
+from reactgen.reaction_selection import reaction_level_relations, scoped_reactions, view_scope
 from reactgen.reaction_tables import (
     LEVEL_RESOLUTION_COLUMNS,
     csv_text,
+    energy_quantity_index,
     energy_values,
     level_resolution_fields,
     saved_collision_margins,
     state_labels,
+)
+from reactgen.record_index import (
+    scientific_record_index,
+    source_record,
 )
 from reactgen.records import calculation_record_reference
 
@@ -27,11 +30,20 @@ _JUDGMENTS = (
     "conservation",
     "consistency",
     "state",
+    "identity",
+    "electron_binding",
     "energy",
     "energy_comparison",
     "reaction_evidence",
 )
-_REASON_JUDGMENTS = ("state", "energy", "energy_comparison", "reaction_evidence")
+_REASON_JUDGMENTS = (
+    "state",
+    "identity",
+    "electron_binding",
+    "energy",
+    "energy_comparison",
+    "reaction_evidence",
+)
 _ENDPOINT_BOUNDS = (GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER)
 _PAIR_COLUMNS = ("ion", "neutral", "projectile_state", "target_state")
 _PAIR_PROPERTIES = (
@@ -46,12 +58,15 @@ _CHANNEL_COLUMNS = (
     "process",
     *_PAIR_COLUMNS,
     "state_verdict",
+    "identity_verdict",
+    "electron_binding_verdict",
     "energy_verdict",
     "energy_label",
     "energy_comparison_verdict",
     "reaction_evidence_verdict",
     "reaction_evidence_label",
     "state_energy_difference_eV",
+    "total_internal_state_difference_eV",
     "endpoint_difference_status",
     "collision_energy_com_eV",
     "collision_energy_margin_eV",
@@ -66,14 +81,22 @@ _CHANNEL_COLUMNS = (
 )
 
 
-def dnt_inputs(document: dict, *, reactions: list[dict] | None = None, selection: str = "") -> dict:
+def dnt_inputs(
+    document: dict,
+    *,
+    reactions: list[dict] | None = None,
+    selection: str = "",
+    scope: str | None = None,
+) -> dict:
     """Retain binary candidates and saved evidence without choosing a solver model."""
     states = {row["id"]: row for row in document["states"]}
+    quantities = energy_quantity_index(document)
     refuted = state_claim_references(document["states"], "fail")
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     used_states: set[str] = set()
     offered = []
-    for reaction in document["reactions"] if reactions is None else reactions:
+    scope = view_scope(document, scope)
+    for reaction in scoped_reactions(document, scope, reactions):
         pair = _ion_neutral_pair(reaction, states, refuted)
         if pair is None:
             continue
@@ -84,13 +107,13 @@ def dnt_inputs(document: dict, *, reactions: list[dict] | None = None, selection
     reactions = [reaction for _, reaction in offered]
     overlaps = _channel_overlaps(document, reactions)
     for pair, reaction in offered:
-        channel = _channel(document, reaction)
+        channel = _channel(reaction, quantities.get(reaction["id"], {}))
         channel.update(overlaps.get(reaction["id"], {}))
         if level_resolution := reaction.get("level_resolution"):
             channel["level_resolution"] = level_resolution
         groups[pair].append(channel)
     pairs = [
-        _pair(states[ion], states[target], channels)
+        _pair(states[ion], states[target], channels, quantities)
         for (ion, target), channels in sorted(groups.items())
     ]
     metadata = document["metadata"]
@@ -100,6 +123,7 @@ def dnt_inputs(document: dict, *, reactions: list[dict] | None = None, selection
         "evidence_snapshot_hash": metadata.get("evidence_snapshot_hash"),
         "generation_complete": metadata["generation"]["complete"],
         "conditions": document["input"].get("conditions", {}),
+        "reaction_scope": scope,
     }
     if screening := document["input"].get("screening"):
         analysis["screening"] = screening
@@ -110,7 +134,7 @@ def dnt_inputs(document: dict, *, reactions: list[dict] | None = None, selection
         "schema_version": 3,
         "analysis": analysis,
         "pairs": pairs,
-        "energy_records": _energy_records(document, reactions),
+        "energy_records": _energy_records(document, reactions, quantities),
         "states": [
             {
                 key: states[state][key]
@@ -213,10 +237,13 @@ def _channel_table_row(channel: dict, reaction: dict, names: dict[str, str]) -> 
         "energy_label": assessments.get("energy", {}).get("label"),
         "reaction_evidence_label": assessments.get("reaction_evidence", {}).get("label"),
         "state_energy_difference_eV": difference["value"],
+        "total_internal_state_difference_eV": channel.get("internal_endpoint_difference", {}).get(
+            "value"
+        ),
         "endpoint_difference_status": difference["status"],
         "collision_energy_margin_eV": margin.get("value"),
         "compared_collision_margins_eV": (
-            " | ".join(map(str, saved_collision_margins(reaction)))
+            " | ".join(map(str, saved_collision_margins({"collision_energy_margin_eV": margin})))
             if margin.get("alternatives")
             else None
         ),
@@ -260,11 +287,14 @@ def _ion_neutral_pair(
     return (ion["id"], target["id"]) if ion["charge"] and not target["charge"] else None
 
 
-def _pair(ion: dict, target: dict, channels: list[dict]) -> dict:
-    ion_mass = _property(ion, "mass_amu", "amu")
-    target_mass = _property(target, "mass_amu", "amu")
+def _pair(
+    ion: dict, target: dict, channels: list[dict], quantities: dict[str, dict[str, dict]]
+) -> dict:
+    ion_mass = _property(ion, "mass_amu", "amu", quantities.get(ion["id"], {}))
+    target_mass = _property(target, "mass_amu", "amu", quantities.get(target["id"], {}))
     properties = {
-        quantity: _property(target, quantity, unit) for quantity, unit in _TARGET_PROPERTIES.items()
+        quantity: _property(target, quantity, unit, quantities.get(target["id"], {}))
+        for quantity, unit in _TARGET_PROPERTIES.items()
     }
     m_ion, m_target = ion_mass["value"], target_mass["value"]
     dipole = properties["dipole_moment_D"]["value"]
@@ -283,7 +313,7 @@ def _pair(ion: dict, target: dict, channels: list[dict]) -> dict:
     }
 
 
-def _property(state: dict, quantity: str, unit: str) -> dict:
+def _property(state: dict, quantity: str, unit: str, quantities: dict[str, dict]) -> dict:
     evidence = state["evidence"]
     declarations = [
         {
@@ -308,16 +338,13 @@ def _property(state: dict, quantity: str, unit: str) -> dict:
         for record in evidence.get(group, ())
         if (prop := record.get("properties", {}).get(quantity)) is not None
     ]
-    use = state.get("collision_properties", {}).get(
-        quantity, {"value": None, "unit": unit, "status": "unavailable", "records": []}
-    )
+    use = quantities.get(quantity, {"value": None, "unit": unit, "status": "not_evaluated"})
     return use | {"declarations": sorted(declarations, key=lambda row: row["record_id"])}
 
 
-def _channel(document: dict, reaction: dict) -> dict:
-    calculations = reaction.get("thermochemical_calculations", {})
+def _channel(reaction: dict, calculations: dict[str, dict]) -> dict:
     difference = calculations.get("state_energy_difference_eV", {})
-    collision = energy_values(reaction)
+    collision = energy_values(reaction, calculations)
     channel = {
         "reaction_id": reaction["id"],
         "process": reaction["process"],
@@ -359,6 +386,8 @@ def _channel(document: dict, reaction: dict) -> dict:
     }
     if margin := calculations.get("collision_energy_margin_eV"):
         channel["collision_energy_margin"] = margin
+    if internal := calculations.get("total_internal_state_difference_eV"):
+        channel["internal_endpoint_difference"] = internal
     if declared := {
         key: calculations[key] for key in DECLARED_COLLISION_MARGINS if key in calculations
     }:
@@ -366,19 +395,22 @@ def _channel(document: dict, reaction: dict) -> dict:
     return channel
 
 
-def _energy_records(document: dict, reactions: list[dict]) -> dict[str, dict]:
+def _energy_records(
+    document: dict, reactions: list[dict], quantities: dict[str, dict[str, dict]]
+) -> dict[str, dict]:
     """Resolve energy inputs to the saved source records for portable DNT output."""
     relevant = {
         "state_energy_difference_eV",
+        "total_internal_state_difference_eV",
         "collision_energy_margin_eV",
         *_ENDPOINT_BOUNDS,
         *DECLARED_COLLISION_MARGINS,
     }
-    index = calculation_record_index(document)
+    index = scientific_record_index(document)
     records: dict[str, dict] = {}
     for reaction in reactions:
-        for term, use in calculation_uses(reaction):
-            if use["calculation"] in relevant and (record := calculation_source(index, term)):
+        for term, use in calculation_uses(quantities.get(reaction["id"], {})):
+            if use["calculation"] in relevant and (record := source_record(index, term)):
                 ref = term.get("record_ref") or calculation_record_reference(record)
                 records.setdefault(ref, record)
     return dict(sorted(records.items()))

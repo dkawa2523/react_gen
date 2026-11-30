@@ -9,27 +9,22 @@ NASA partition functions are inferred by this operation.
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from dataclasses import asdict
 from math import isfinite
-from pathlib import Path
 from typing import cast
 
 from reactgen.balance import mass_declaration_matches, mass_inventory
 from reactgen.chemistry import parse_state_id
-from reactgen.evidence import registry_state_candidate
 from reactgen.model import StateCandidate
 from reactgen.records import (
     Property,
     Species,
     energy_declarations_agree,
     excitation_endpoint_issue,
-    normalized_dataset,
     property_has_point_qualifier,
-    relocated_asset_payload,
     scientific_record_id,
 )
-from reactgen.registry import Registry
+from reactgen.registry import Registry, registry_state_candidate
 from reactgen.structure import physical_state_id
 from reactgen.thermo import complete_formation_reference
 from reactgen.units import energy_eV as energy_in_eV
@@ -349,7 +344,7 @@ def _declares_value(species: Species, quantity: str) -> bool:
 
 
 def _resolved_excitation(species: Species, ground_id: str) -> Property | None:
-    if species.state.resolution != "resolved" or species.phase == "unknown":
+    if species.state.scope not in {"level", "term"} or species.phase == "unknown":
         return None
     target = registry_state_candidate(species)
     offered = tuple(
@@ -358,50 +353,3 @@ def _resolved_excitation(species: Species, ground_id: str) -> Property | None:
         if _excitation_value(prop, ground_id, target) is not None
     )
     return offered[0] if offered and energy_declarations_agree(offered) else None
-
-
-def merged(acquired: dict, filled: dict) -> dict:
-    """Append derived quantities absent from the acquired independent records."""
-    declarations = acquired.get("state_records", {})
-    if not isinstance(declarations, dict):
-        raise ValueError("overlay.state_records must be a mapping")
-    combined = {}
-    for state_id, entries in declarations.items():
-        if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
-            raise ValueError(f"overlay.state_records.{state_id} must be a list of records")
-        combined[state_id] = list(entries)
-    for state_id, entries in filled["state_records"].items():
-        existing = combined.setdefault(state_id, [])
-        quantities = {quantity for entry in existing for quantity in entry.get("properties", {})}
-        for entry in entries:
-            if not quantities.intersection(entry["properties"]):
-                existing.append(entry)
-                quantities.update(entry["properties"])
-    return acquired | {"state_records": combined}
-
-
-def relocated_assets(acquired: dict, source_base: Path, destination_base: Path) -> dict:
-    """Keep an overlay's numerical assets at the same locations after saving.
-
-    Observe unsaved input references relative to their original file once;
-    retain saved observations, author checksums and complete raw declarations.
-    No values, source qualifications or missing assets are repaired here.
-    """
-    out = deepcopy(acquired)
-    datasets = out.get("datasets")
-    if datasets is None:
-        return out
-    if not isinstance(datasets, dict):
-        raise ValueError("overlay.datasets must be a mapping")
-    for entries in datasets.values():
-        if not isinstance(entries, list) or any(not isinstance(entry, dict) for entry in entries):
-            raise ValueError("overlay.datasets entries must be lists of numeric records")
-        for entry in entries:
-            dataset = normalized_dataset(entry, base=source_base)
-            if dataset.asset is not None:
-                entry.update(
-                    id=dataset.id,
-                    asset=relocated_asset_payload(dataset.asset, source_base, destination_base),
-                    source_declaration=deepcopy(dataset.source_declaration),
-                )
-    return out

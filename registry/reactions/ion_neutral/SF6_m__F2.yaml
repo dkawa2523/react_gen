@@ -1,62 +1,172 @@
-schema_version: 1
-pair:
-  family: ion_neutral
-  projectile: SF6-
-  target: F2
 channels:
-- id: SF6_m_F2_detachment
-  type: electron_detachment
-  products:
-  - species: SF6
-    n: 1
-  - species: F2
-    n: 1
-  - species: e
-    n: 1
-  status: literature_supported
-  data:
+- data:
     datasets:
-    - id: ds_SF6_m_F2_detachment_rate
+    - form: constant
+      id: ds_SF6_m_F2_detachment_rate
       kind: rate_coefficient
-      dependent_variable: rate_coefficient
-      unit: m3/s
+      observable: reaction_rate
       parameters:
         value: 5.27e-20
-        source_value: 5.27e-14
-        source_unit: cm3/s
+      reaction_order: 2
+      review_scope:
+      - rate_coefficient
       source:
-        source_type: literature_mechanism
-        source_id: doi:10.1116/1.4853675
-        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
-          (2014).
-        url: https://doi.org/10.1116/1.4853675
-        record_id: R38
-        primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
-        source_table: Table III, author proof copy p. 4
         applicability_review: Temperature and pressure applicability of this tabulated
           constant are not specified. Reactor operating points are not an elementary
           rate validity range; cited underlying measurements remain to be reviewed.
+        citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+          (2014).
         model_review: Source-model bimolecular reaction coefficient; expression, units
           and enumerated reactants checked against the author-uploaded proof. Generic-table
           expansion is not an independent measurement of each channel.
+        primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+        record_id: R38
+        source_id: doi:10.1116/1.4853675
+        source_table: Table III, author proof copy p. 4
+        source_type: literature_mechanism
+        url: https://doi.org/10.1116/1.4853675
+      source_declaration:
+        dependent_variable: rate_coefficient
+        form: constant
+        id: ds_SF6_m_F2_detachment_rate
+        kind: rate_coefficient
+        notes:
+        - Generic source-table rule expanded only over the species enumerated in its
+          footnote.
+        observable: reaction_rate
+        parameters:
+          source_unit: cm3/s
+          source_value: 5.27e-14
+          value: 5.27e-20
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Temperature and pressure applicability of this tabulated
+            constant are not specified. Reactor operating points are not an elementary
+            rate validity range; cited underlying measurements remain to be reviewed.
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          model_review: Source-model bimolecular reaction coefficient; expression,
+            units and enumerated reactants checked against the author-uploaded proof.
+            Generic-table expansion is not an independent measurement of each channel.
+          primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+          record_id: R38
+          source_id: doi:10.1116/1.4853675
+          source_table: Table III, author proof copy p. 4
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        status: literature_supported
+        unit: m3/s
       status: literature_supported
-      notes:
-      - Generic source-table rule expanded only over the species enumerated in its
-        footnote.
-      reaction_order: 2
-      observable: reaction_rate
-      form: constant
-      review_scope:
-      - rate_coefficient
+      unit: m3/s
+  id: SF6_m_F2_detachment
+  products:
+  - n: 1
+    species: SF6
+  - n: 1
+    species: F2
+  - n: 1
+    species: e
   provenance:
-    source_type: literature_mechanism
-    source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
       (2014).
-    url: https://doi.org/10.1116/1.4853675
     record_id: R38
-metadata:
+    source_id: doi:10.1116/1.4853675
+    source_type: literature_mechanism
+    url: https://doi.org/10.1116/1.4853675
   status: literature_supported
+  type: collisional_detachment
+  source_declaration:
+    data:
+      datasets:
+      - form: constant
+        id: ds_SF6_m_F2_detachment_rate
+        kind: rate_coefficient
+        observable: reaction_rate
+        parameters:
+          value: 5.27e-20
+        reaction_order: 2
+        review_scope:
+        - rate_coefficient
+        source:
+          applicability_review: Temperature and pressure applicability of this tabulated
+            constant are not specified. Reactor operating points are not an elementary
+            rate validity range; cited underlying measurements remain to be reviewed.
+          citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+            021303 (2014).
+          model_review: Source-model bimolecular reaction coefficient; expression,
+            units and enumerated reactants checked against the author-uploaded proof.
+            Generic-table expansion is not an independent measurement of each channel.
+          primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+          record_id: R38
+          source_id: doi:10.1116/1.4853675
+          source_table: Table III, author proof copy p. 4
+          source_type: literature_mechanism
+          url: https://doi.org/10.1116/1.4853675
+        source_declaration:
+          dependent_variable: rate_coefficient
+          form: constant
+          id: ds_SF6_m_F2_detachment_rate
+          kind: rate_coefficient
+          notes:
+          - Generic source-table rule expanded only over the species enumerated in
+            its footnote.
+          observable: reaction_rate
+          parameters:
+            source_unit: cm3/s
+            source_value: 5.27e-14
+            value: 5.27e-20
+          reaction_order: 2
+          review_scope:
+          - rate_coefficient
+          source:
+            applicability_review: Temperature and pressure applicability of this tabulated
+              constant are not specified. Reactor operating points are not an elementary
+              rate validity range; cited underlying measurements remain to be reviewed.
+            citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32,
+              021303 (2014).
+            model_review: Source-model bimolecular reaction coefficient; expression,
+              units and enumerated reactants checked against the author-uploaded proof.
+              Generic-table expansion is not an independent measurement of each channel.
+            primary_url: https://www.researchgate.net/publication/259780759_Modeling_of_inductively_coupled_plasma_SF6O-2Ar_plasma_discharge_Effect_of_O-2_on_the_plasma_kinetic_properties
+            record_id: R38
+            source_id: doi:10.1116/1.4853675
+            source_table: Table III, author proof copy p. 4
+            source_type: literature_mechanism
+            url: https://doi.org/10.1116/1.4853675
+          status: literature_supported
+          unit: m3/s
+        status: literature_supported
+        unit: m3/s
+    id: SF6_m_F2_detachment
+    products:
+    - n: 1
+      species: SF6
+    - n: 1
+      species: F2
+    - n: 1
+      species: e
+    provenance: &id001
+      citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303
+        (2014).
+      record_id: R38
+      source_id: doi:10.1116/1.4853675
+      source_type: literature_mechanism
+      url: https://doi.org/10.1116/1.4853675
+    status: literature_supported
+    type: electron_detachment
+    source: *id001
+  reactants:
+  - species: SF6-
+    n: 1.0
+  - species: F2
+    n: 1.0
+metadata:
   notes:
   - Explicit expansion of a source-table generic reaction; no mixture pack or DNT
     result is implied.
+pair:
+  family: ion
+  projectile: SF6-
+  target: F2

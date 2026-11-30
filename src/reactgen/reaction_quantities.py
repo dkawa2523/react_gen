@@ -5,23 +5,23 @@ This module never acquires records or runs an external calculation engine.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
-from math import fsum, isclose
+from math import fsum, isclose, isfinite
 from typing import cast
 
-from reactgen.balance import conservation
+from reactgen.balance import conservation, mass_inventory
 from reactgen.case import Conditions
-from reactgen.chemistry import (
-    electron_state,
-)
-from reactgen.data_requests import DataRequest
+from reactgen.chemistry import electron_state, parse_state_id
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest, owned_value
 from reactgen.energy import (
     EnergyInput,
     EnergyRelation,
     EnergyRelations,
     ReviewSource,
+    charge_pair_correspondences,
+    charge_pair_source_states,
     endpoint_order_issue,
     signature,
 )
@@ -29,31 +29,40 @@ from reactgen.evidence import (
     EvidenceCatalog,
     ReactionEvidence,
     StateEvidence,
+    _state_matches,
     bound_molecular_participants,
+    declared_molecular_states,
     reaction_record_candidate,
 )
 from reactgen.model import (
     ELECTRON,
     Assessment,
     CandidateSet,
+    QuantityCalculation,
     ReactionCandidate,
     Requirement,
     StateCandidate,
     StateKey,
     Term,
-    ThermochemicalCalculation,
+    binary_collision_partners,
     stoichiometric_sum,
 )
+from reactgen.numeric import DataUse
 from reactgen.process import (
     ProcessMatch,
     checked_balance,
     conservation_assessment,
+    directional_level_consistency,
+    directional_level_orientation,
     equation_assessment,
+    heavy_level_correspondence,
+    internal_state_preserving_pairs,
     isotope_inventory_requirements,
 )
 from reactgen.qualification import (
     FORMATION_ENTHALPY,
     SCREENING_QUANTITIES,
+    calculation_requirements,
     checked_use,
     declared_energy_range,
     energy_requirements,
@@ -62,11 +71,11 @@ from reactgen.qualification import (
     preferred_property_key,
     property_declarations_conflict,
     property_offers,
-    qualified_thermal_representation,
     quantity_series,
     screening_inputs,
     state_energy_incompatibility,
     state_selection_requirement,
+    thermal_representation_offer,
     thermo_declarations,
 )
 from reactgen.records import (
@@ -78,11 +87,11 @@ from reactgen.records import (
     StateRecord,
     Thermo,
     calculation_record_reference,
+    channel_energy_offer,
     channel_energy_status,
     energy_declarations_agree,
-    qualified_channel_energy,
-    qualified_reaction_observable,
     reaction_energy_definition_compatible,
+    reaction_observable_offer,
     records_for_selection,
     selectable_state_record_id,
 )
@@ -96,18 +105,25 @@ from reactgen.screening import (
 from reactgen.selection import (
     DataSelection,
     QuantitySelection,
+    ranked_candidates,
 )
 from reactgen.state_support import (
+    VERDICT_FAIL,
     _state_identity_requirements,
-    _state_support_claims,
     assess_state_consistency,
+    assess_state_support,
 )
 from reactgen.structure import (
+    StructureUnavailable,
+    _chem,
     bind_physical_state,
+    declared_ground_state,
     endpoint_structure_matches,
     named_adiabatic_structure_matches,
     physical_state_id,
     physical_state_key,
+    same_fully_assigned_level,
+    state_reference_id,
 )
 from reactgen.thermo import (
     complete_formation_reference,
@@ -139,8 +155,89 @@ class ReactionFacts:
 
 @dataclass(frozen=True)
 class EnergyResults:
-    calculations: dict[str, ThermochemicalCalculation]
+    calculations: dict[str, QuantityCalculation]
     claims: dict[str, Assessment]
+    internal_difference: QuantityCalculation
+
+
+def _source_state_declarations(
+    records: Iterable[StateRecord | ReactionRecord],
+) -> Iterator[StateCandidate]:
+    """Read active original targets and named energy endpoints, without values."""
+    for record in records:
+        if record.status in {"rejected", "conflicting"}:
+            continue
+        yield from (record.candidate,) if isinstance(record, StateRecord) else record.states
+        if isinstance(record, StateRecord):
+            for name in ("ionization_energy_eV", "electron_affinity_eV", "excitation_energy_eV"):
+                prop = record.properties.get(name)
+                if prop is not None and prop.related_state is not None:
+                    related = parse_state_id(prop.related_state)
+                    if related is not None:
+                        yield related
+
+
+def ground_role_context(
+    states: Mapping[str, StateCandidate],
+    declarations: Iterable[StateCandidate],
+    records: Iterable[StateRecord | ReactionRecord],
+    *,
+    source_bindings: Mapping[str, Mapping[str, Mapping[str, str]]],
+    state_aliases: Mapping[str, str] | None = None,
+) -> tuple[dict[str, StateCandidate], dict[str, StateCandidate]]:
+    """Project model states and ground roles using existing source graph proofs.
+
+    Live evaluation and archive validation share this recipe. It changes no
+    declared ID, original record or candidate population. A value or ordinary
+    charge pair cannot invent a ground role.
+    """
+
+    def explicit_point(identifier: str) -> bool:
+        declared = parse_state_id(identifier)
+        return (
+            declared is not None
+            and (declared.structure or "").startswith("smiles:")
+            and same_fully_assigned_level(declared, declared)
+        )
+
+    # Global proposal names and record-local nominal names have different
+    # scopes. Only an explicit complete point can share this graph binding.
+    aliases = {
+        source: target for source, target in (state_aliases or {}).items() if explicit_point(source)
+    }
+    for decisions in source_bindings.values():
+        for source, decision in decisions.items():
+            if decision["status"] == "bound" and explicit_point(source):
+                aliases.setdefault(source, decision["target"])
+
+    def bound(state: StateCandidate) -> StateCandidate:
+        key = physical_state_key(state, aliases)
+        return (
+            replace(state, structure=key.structure) if state.structure != key.structure else state
+        )
+
+    declared = {state.id: state for state in declarations}
+    declared.update((state.id, state) for state in _source_state_declarations(records))
+    grounds = {
+        name: bound(state)
+        for name, state in declared.items()
+        if state.state.kind == "ground"
+        and any(
+            target.composition == state.composition
+            and target.phase == state.phase
+            and abs(target.charge - state.charge) <= 1
+            for target in states.values()
+        )
+    }
+    model = {}
+    for name, state in states.items():
+        viewed = bound(state)
+        model[name] = (
+            replace(viewed, state=replace(viewed.state, kind="ground"))
+            if declared_ground_state(viewed, grounds.values()) is not None
+            else viewed
+        )
+    return model, grounds
 
 
 @dataclass
@@ -160,10 +257,19 @@ class ReactionContext:
     selection: DataSelection | None
     states: Mapping[str, StateCandidate]
     evidence: dict[str, StateEvidence]
-    state_assessments: dict[str, dict[str, Assessment]]
     groups: dict[str, CompleteLevelGroup]
     quantities: tuple[str, ...] = SCREENING_QUANTITIES
     energy_results: dict[tuple[str, str], EnergyResults] = field(default_factory=dict, repr=False)
+    state_aliases: Mapping[str, str] | None = field(default=None, repr=False)
+    retained_source_bindings: Mapping[str, Mapping[str, Mapping[str, str]]] | None = field(
+        default=None, repr=False
+    )
+    retained_charge_pairs: Mapping[str, Mapping] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        for name in ("state_aliases", "retained_source_bindings", "retained_charge_pairs"):
+            if (value := getattr(self, name)) is not None:
+                setattr(self, name, owned_value(value))
 
     @cached_property
     def facts(self) -> dict[str, ReactionFacts]:
@@ -184,7 +290,7 @@ class ReactionContext:
         if key not in self.energy_results:
             prepared = self.full
             facts = self.facts[reaction.id]
-            calculations, claims = screening_calculations(
+            calculations, claims, internal_difference = screening_calculations(
                 reaction,
                 self.candidates,
                 prepared.values,
@@ -192,39 +298,99 @@ class ReactionContext:
                 conditions,
                 self.selection,
                 prepared.alternatives,
-                energy_states=prepared.states,
+                energy_states=prepared.ground_role_inputs[0],
                 identity_requirements=_state_identity_requirements(prepared.support),
                 property_issues=prepared.issues,
                 state_assessments=prepared.support,
                 level_transitions=facts.process.level_transitions,
                 conservation=facts.conservation,
                 complete_groups=prepared.supported_groups,
+                internal_relations=prepared.internal_relations,
+                ground_states=tuple(prepared.ground_declarations.values()),
+                preserving_pairs=internal_state_preserving_pairs(
+                    reaction, self.candidates.states, facts.process
+                ),
             )
-            self.energy_results[key] = EnergyResults(calculations, claims)
+            self.energy_results[key] = EnergyResults(calculations, claims, internal_difference)
         return self.energy_results[key]
+
+    def event_consistency(self, reaction: ReactionCandidate, conditions: Conditions) -> Assessment:
+        """Bind a declared direction to this policy's qualified signed level gap.
+
+        Static equation facts remain independent of data and evaluation order.
+        A direction-dependent event use consumes the same gap as the consistency
+        proposition; other quantities retain their own physical prerequisites.
+        """
+        facts = self.facts[reaction.id]
+        if (
+            facts.consistency.verdict != VERDICT_PASS
+            or directional_level_orientation(reaction) is None
+        ):
+            return facts.consistency
+        gap = (
+            self.energy(reaction, conditions).calculations.get("level_gap_1_eV")
+            if facts.process.level_transitions
+            else None
+        )
+        return directional_level_consistency(
+            reaction,
+            self.candidates.states,
+            facts.consistency,
+            facts.process.level_transitions,
+            gap,
+        )
+
+    @cached_property
+    def verified_aliases(self) -> dict[str, str]:
+        return dict(
+            self.state_aliases
+            if self.state_aliases is not None
+            else {
+                name: state.id
+                for name, state in self.catalog.verified_state_aliases(self.states).items()
+            }
+        )
 
     @cached_property
     def related_aliases(self) -> dict[str, str]:
+        aliases = self.verified_aliases
+        point_targets = (
+            self.point_targets if self.quantities and self.quantities != ("mass_amu",) else {}
+        )
         return {
-            name: state.id
-            for name, state in self.catalog.verified_state_aliases().items()
-            if state.id in self.states and name not in self.states
+            name: identifier
+            for name, identifier in aliases.items()
+            if identifier in self.states and name not in self.states
+        } | {
+            name: identifier
+            for name, identifier in point_targets.items()
+            if identifier in self.states and name != identifier
         }
 
     @cached_property
     def values(self) -> dict[tuple[str, str], tuple[EnergyInput, ...]]:
+        states, evidence = (
+            (self.states, self.bound_evidence)
+            if not self.quantities or self.quantities == ("mass_amu",)
+            else self.ground_role_inputs
+        )
         return screening_inputs(
-            self.evidence,
-            self.states,
+            evidence,
+            states,
             quantities=self.quantities,
             related_aliases=self.related_aliases,
         )
 
     @cached_property
     def alternatives(self) -> dict[tuple[str, str], tuple[EnergyInput, ...]]:
+        states, evidence = (
+            (self.states, self.bound_evidence)
+            if not self.quantities or self.quantities == ("mass_amu",)
+            else self.ground_role_inputs
+        )
         return screening_inputs(
-            self.evidence,
-            self.states,
+            evidence,
+            states,
             apply_selection=False,
             quantities=self.quantities,
             related_aliases=self.related_aliases,
@@ -238,18 +404,226 @@ class ReactionContext:
 
     @cached_property
     def relations(self) -> EnergyRelations:
-        return _screening_relations(self.catalog, self.states, self.selection)
+        return _screening_relations(
+            self.catalog,
+            self.ground_role_inputs[0],
+            self.selection,
+            source_bindings=self.source_bindings,
+            charge_pairs=self.charge_pairs,
+            ground_states=tuple(self.ground_declarations.values()),
+        )
+
+    @cached_property
+    def internal_relations(self) -> EnergyRelations:
+        return _screening_relations(
+            self.catalog,
+            self.ground_role_inputs[0],
+            self.selection,
+            source_bindings=self.source_bindings,
+            charge_pairs=self.charge_pairs,
+            definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+            ground_states=tuple(self.ground_declarations.values()),
+        )
+
+    @cached_property
+    def charge_pairs(self) -> Mapping[str, Mapping]:
+        quantities = {
+            calculation_record_reference(record): self.quantities
+            for evidence in self.evidence.values()
+            for record in (*evidence.records, *evidence.related_records)
+        }
+        return self.pairs_for_targets({}, source_quantities=quantities)
+
+    @cached_property
+    def bound_evidence(self) -> dict[str, StateEvidence]:
+        return {
+            name: replace(
+                evidence, source_bindings=self.source_bindings, charge_pairs=self.charge_pairs
+            )
+            for name, evidence in self.evidence.items()
+        }
+
+    def pairs_for_targets(
+        self,
+        targets: Mapping[str, StateCandidate],
+        *,
+        source_quantities: Mapping[str, tuple[str, ...] | set[str]] | None = None,
+    ) -> Mapping[str, Mapping]:
+        if self.retained_charge_pairs is not None:
+            return self.retained_charge_pairs
+        states = charge_pair_source_states(
+            dict(self.full.states) | dict(targets),
+            self.catalog.state_records,
+            source_quantities or {},
+        )
+        states, _ = self.role_context(states)
+        return owned_value(charge_pair_correspondences(states))
+
+    @cached_property
+    def source_bindings(self) -> Mapping[str, Mapping[str, Mapping[str, str]]]:
+        """Own every evaluated local molecular-source correspondence before selection."""
+        return self._bindings_for_states(self.full.states)
+
+    def bindings_for_targets(
+        self, targets: Mapping[str, StateCandidate]
+    ) -> Mapping[str, Mapping[str, Mapping[str, str]]]:
+        """Include independent requests without adding their targets to exploration."""
+        if targets.keys() <= self.full.states.keys():
+            return self.source_bindings
+        return self._bindings_for_states(dict(self.full.states) | dict(targets))
+
+    def _bindings_for_states(
+        self, states: Mapping[str, StateCandidate]
+    ) -> Mapping[str, Mapping[str, Mapping[str, str]]]:
+        if self.retained_source_bindings is not None:
+            return self.retained_source_bindings
+        representatives = {
+            physical_state_id(state.id): state
+            for state in states.values()
+            if (state.structure or "").startswith("smiles:")
+        }
+        axes = {physical_state_key(state, {})[:-1] for state in states.values()}
+
+        def target_scope(state: StateCandidate) -> bool:
+            return physical_state_key(state, {})[:-1] in axes
+
+        bindings = {}
+        records: tuple[StateRecord | ReactionRecord, ...] = (
+            *self.catalog.state_records,
+            *self.catalog.reaction_records,
+        )
+        for record in records:
+            declared = {
+                name: state
+                for name, state in declared_molecular_states(record).items()
+                if target_scope(state)
+            }
+            if not declared:
+                continue
+            bindings[calculation_record_reference(record)] = {
+                explicit.id: _molecular_binding_decision(
+                    explicit,
+                    _molecular_binding_target(record, name, explicit, representatives),
+                    representatives,
+                )
+                for name, explicit in declared.items()
+            }
+        return owned_value(bindings)
 
     @cached_property
     def candidate_evidence(self) -> dict[str, StateEvidence]:
         return {name: self.evidence[name] for name in self.candidates.states}
 
+    def role_context(
+        self, states: Mapping[str, StateCandidate]
+    ) -> tuple[dict[str, StateCandidate], dict[str, StateCandidate]]:
+        return ground_role_context(
+            states,
+            (*self.catalog.state_definitions, *self.candidates.states.values()),
+            (*self.catalog.state_records, *self.catalog.reaction_records),
+            source_bindings=self.source_bindings,
+            state_aliases=self.verified_aliases,
+        )
+
+    @cached_property
+    def role_state_context(self) -> tuple[dict[str, StateCandidate], dict[str, StateCandidate]]:
+        return self.role_context(self.states)
+
+    @cached_property
+    def ground_declarations(self) -> dict[str, StateCandidate]:
+        """Preserve declared ground roles without adding candidate populations.
+
+        Original source targets and named charge endpoints are declarations,
+        independently of whether their numerical values can be used. Only a
+        complete, proved point correspondence can transfer a ground role to a
+        differently written candidate.
+        """
+        return self.role_state_context[1]
+
+    @cached_property
+    def point_targets(self) -> dict[str, str]:
+        """Bind ground-role views to existing active complete-point targets.
+
+        Source and model lookup IDs remain unchanged. Selection coordinates
+        use the existing candidate representative of that proved point, never
+        a new ground population or a generated comparison spelling.
+        """
+        targets = {}
+        active = tuple(self.candidates.states.values())
+        for name, state in self.ground_declarations.items():
+            matching = (
+                target
+                for target in active
+                if target.id == name
+                or (
+                    target.composition == state.composition
+                    and target.charge == state.charge
+                    and target.phase == state.phase
+                    and same_fully_assigned_level(state, self.role_state_context[0][target.id])
+                )
+            )
+            if (
+                target := min(
+                    matching,
+                    key=lambda candidate: (candidate.state.kind != "ground", candidate.id),
+                    default=None,
+                )
+            ) is not None:
+                targets[name] = target.id
+                targets[target.id] = target.id
+                targets[state_reference_id(name)] = target.id
+                targets[state_reference_id(target.id)] = target.id
+        return targets
+
+    @cached_property
+    def ground_role_inputs(
+        self,
+    ) -> tuple[dict[str, StateCandidate], dict[str, StateEvidence]]:
+        """Bind ground declarations for quantities, without candidate populations."""
+        ground_states = self.ground_declarations
+        evidence = dict(self.bound_evidence)
+        for name, state in sorted(ground_states.items()):
+            actual = self.point_targets.get(name) or self.verified_aliases.get(name)
+            if actual is not None and actual in evidence:
+                evidence[name] = evidence[actual]
+                continue
+            if name in evidence:
+                continue
+            evidence[name] = replace(
+                self.catalog.state(state),
+                selection=self.selection,
+                target=name,
+                source_bindings=self.source_bindings,
+                charge_pairs=self.charge_pairs,
+            )
+        role_states = {
+            name: state
+            for name, state in self.states.items()
+            if state.state.kind != "ground" or name in ground_states
+        }
+        return role_states | ground_states, evidence
+
+    @cached_property
+    def ground_roles(self) -> dict[str, StateCandidate]:
+        states, _ = self.ground_role_inputs
+        return {
+            name: role
+            for name, state in self.states.items()
+            if (role := declared_ground_state(state, states.values())) is not None
+        }
+
     @cached_property
     def support(self) -> dict[str, dict[str, Assessment]]:
+        states, evidence = self.ground_role_inputs
         return {
             name: {"consistency": assess_state_consistency(state)}
-            | _state_support_claims(state, self.states, self.evidence, self.related_aliases)
-            | self.state_assessments.get(name, {})
+            | assess_state_support(
+                state,
+                states,
+                evidence,
+                self.related_aliases,
+                ground_role=self.ground_roles.get(name),
+            )
             for name, state in self.states.items()
         }
 
@@ -266,7 +640,10 @@ class ReactionContext:
         if self.quantities == SCREENING_QUANTITIES and members <= self.states.keys():
             return self
         references = _screening_reference_states(
-            self.candidates.states, self.catalog, member_ids=members
+            self.candidates.states,
+            self.catalog,
+            member_ids=members,
+            state_aliases=self.state_aliases,
         )
         evidence = dict(self.evidence)
         for name, state in references.items():
@@ -299,7 +676,6 @@ class ReactionContext:
             evidence={
                 name: replace(value, selection=selection) for name, value in self.evidence.items()
             },
-            state_assessments={},
             energy_results={},
         )
 
@@ -313,14 +689,14 @@ def thermal_calculation(
     conditions: Conditions,
     selection: DataSelection | None,
     conservation: Assessment,
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     """Evaluate the requested thermal quantity, including its physical prerequisites."""
     if conservation.verdict == "fail":
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "not_applicable", None, "eV", "reaction thermochemistry requires a conserved equation"
         )
     if requirements := isotope_inventory_requirements(conservation):
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "unavailable", None, "eV", calculation_reason(requirements), requirements
         )
     if quantity == "delta_h_eV":
@@ -344,13 +720,31 @@ def calculated_quantity(
     inputs: ReactionContext,
     conditions: Conditions,
     reaction_evidence: ReactionEvidence,
-) -> ThermochemicalCalculation | None:
+) -> QuantityCalculation | None:
     """Resolve one lightweight reaction quantity without executing judgment stages.
 
     State support and equation checks are physical prerequisites shared with the
     optional propositions. They do not add those propositions to the result.
     """
     quantity = request.quantity
+    if (
+        quantity == "state_energy_difference_eV"
+        and request.definition == "products_minus_reactants"
+        and inputs.selection is not None
+    ):
+        # This explicit definition uses the reference calculation, but its
+        # source policy still belongs to its own complete query. Rebind only
+        # that query's local context; the baseline's policy and cache stay owned.
+        canonical = replace(request, definition=None)
+        policy = inputs.selection.for_request(request)
+        requests = tuple(
+            (declared, selected)
+            for declared, selected in inputs.selection.requests
+            if declared.key != canonical.key
+        )
+        if policy is not None:
+            requests += ((canonical, policy),)
+        inputs = inputs.for_selection(replace(inputs.selection, requests=requests))
     candidates = inputs.candidates
     conservation_claim = inputs.facts[reaction.id].conservation
     if quantity in {
@@ -365,10 +759,15 @@ def calculated_quantity(
             inputs.candidate_evidence,
             reaction_evidence,
             conditions,
-            inputs.selection,
+            inputs.selection.for_leaf(request) if inputs.selection else None,
             conservation_claim,
         )
     inputs = inputs.full
+    if (
+        quantity == "state_energy_difference_eV"
+        and request.definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+    ):
+        return inputs.energy(reaction, conditions).internal_difference
     if quantity.startswith("proton_transfer_"):
         return proton_transfer_calculations(
             reaction,
@@ -393,6 +792,141 @@ def quantity_collision(
         mass.values,
         conditions,
         property_issues=mass.issues,
+    )
+
+
+def resolved_internal_transfer_event(
+    reaction: ReactionCandidate, states: Mapping[str, StateCandidate]
+) -> bool:
+    """The resolved, isolated binary event accepted by the internal-transfer model."""
+    return (
+        reaction.family == "neutral"
+        and reaction.surface is None
+        and reaction.third_body is None
+        and reaction.stabilization is None
+        and binary_collision_partners(reaction.reactants) is not None
+        and binary_collision_partners(reaction.products) is not None
+        and all(
+            (state := states.get(term.species)) is not None
+            and state.phase == "gas"
+            and state.state.scope in {"level", "term"}
+            for term in reaction.reactants + reaction.products
+        )
+        and bool(heavy_level_correspondence(reaction, states))
+    )
+
+
+def internal_transfer_value(delta_e_eV: float, rate_m3_s: float) -> float | None:
+    """L=-DeltaE*k for a non-upward event, excluding nonfinite/underflowed results.
+
+    Source qualification, complete endpoint identity and coefficient units are
+    checked by the caller; this arithmetic is shared with archive validation.
+    """
+    if delta_e_eV > 0 or rate_m3_s < 0:
+        return None
+    value = -delta_e_eV * rate_m3_s
+    if not isfinite(value) or (value == 0 and delta_e_eV != 0 and rate_m3_s != 0):
+        return None
+    return value
+
+
+def relaxation_energy_transfer(
+    reaction: ReactionCandidate,
+    context: ReactionContext,
+    endpoint: QuantityCalculation,
+    rate: DataUse,
+    *,
+    input_requests: tuple[DataRequest, ...],
+) -> QuantityCalculation:
+    """L=-DeltaE*k for an explicitly requested isolated nonradiative binary event.
+
+    L is energy entering the total relative translational motion per event-rate
+    density, not one species' heating. The endpoint's complete request owns the
+    full internal-state definition. Mode and band-origin offsets alone cannot
+    satisfy that request.
+    """
+    unit = "eV*m3/s"
+    operation = "isolated_binary_nonradiative_internal_transfer"
+    inputs = tuple({"request_key": request.key} for request in input_requests)
+
+    def failure(reason: str, requirements: tuple[Requirement, ...]) -> QuantityCalculation:
+        return QuantityCalculation(
+            "unavailable",
+            None,
+            unit,
+            reason,
+            requirements,
+            inputs=inputs,
+            operation=operation,
+            dependencies=input_requests,
+        )
+
+    if not resolved_internal_transfer_event(reaction, context.candidates.states):
+        reason = "the isolated nonradiative model requires a resolved binary internal-state event"
+        return failure(
+            reason,
+            (Requirement("external_models", reaction.id, "resolved_relaxation_event", reason),),
+        )
+    requirements = tuple(dict.fromkeys((*endpoint.requirements, *rate.requirements)))
+    if endpoint.status != "computed" or rate.status != "coefficient":
+        reason = (
+            "a complete endpoint difference and a directly usable binary reaction "
+            "coefficient are required"
+        )
+        return failure(reason, requirements)
+    if not any(
+        request.quantity == "state_energy_difference_eV"
+        and request.definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+        for request in input_requests
+    ):
+        reason = (
+            "obtain the total internal-state difference for this event; "
+            "a reference-point or component offset is a different request"
+        )
+        return failure(
+            reason,
+            (
+                Requirement(
+                    "source_information",
+                    reaction.id,
+                    "complete_internal_endpoint_difference",
+                    reason,
+                    data_request=DataRequest(
+                        reaction.id,
+                        "state_energy_difference_eV",
+                        definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+                    ),
+                ),
+            ),
+        )
+    if rate.kind != "rate_coefficient" or rate.unit != "m3/s" or rate.value is None:
+        reason = "the energy-transfer model requires a binary event coefficient in m3/s"
+        return failure(
+            reason,
+            (Requirement("external_models", reaction.id, "binary_event_coefficient", reason),),
+        )
+    if endpoint.value is None or endpoint.value > 0:
+        reason = "a relaxation event must have a non-positive complete internal energy change"
+        return failure(
+            reason,
+            (Requirement("source_review", reaction.id, "relaxation_energy_direction", reason),),
+        )
+    value = internal_transfer_value(endpoint.value, rate.value)
+    if value is None:
+        reason = "the energy-transfer arithmetic is outside its finite numerical range"
+        return failure(
+            reason,
+            (Requirement("external_models", reaction.id, "numerical_evaluation_range", reason),),
+        )
+    return QuantityCalculation(
+        "computed",
+        value,
+        unit,
+        "L=-DeltaE_internal*k for the specified isolated, binary, nonradiative event; "
+        "positive L enters total relative translational motion; no species temperature evolution",
+        inputs=inputs,
+        operation=operation,
+        dependencies=input_requests,
     )
 
 
@@ -462,10 +996,10 @@ def _formation_calculation(
     reaction: ReactionCandidate,
     candidates: CandidateSet,
     evidence: dict[str, StateEvidence],
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     if reaction.surface is not None:
         requirements = _surface_thermal_requirement(reaction)
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "unavailable", None, "eV", calculation_reason(requirements), requirements
         )
     coefficients = net_stoichiometry(reaction)
@@ -491,7 +1025,7 @@ def _formation_calculation(
             candidates.states, groups, electron_required=electron_required
         )
         requirements = (*missing, *conflicts)
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "unavailable", None, "eV", calculation_reason(requirements), requirements
         )
     attempts = [
@@ -509,7 +1043,7 @@ def _formation_calculation(
             "multiple complete formation reference conditions are available; "
             "use data_selection.targets to select participant records at a common reference",
         )
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "unavailable",
             None,
             "eV",
@@ -528,7 +1062,7 @@ def _formation_calculation(
             for state_id, by_reference in groups.items()
         },
     )
-    return ThermochemicalCalculation(
+    return QuantityCalculation(
         "unavailable", None, "eV", calculation_reason(requirements), requirements
     )
 
@@ -586,7 +1120,7 @@ def _formation_at_reference(
     reaction: ReactionCandidate,
     candidates: CandidateSet,
     matched: dict[str, list[tuple[StateRecord, Property]]],
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     electron_required = net_electron_coefficient(reaction) != 0.0
     records = {}
     requirements: tuple[Requirement, ...] = ()
@@ -609,7 +1143,7 @@ def _formation_at_reference(
                 for state_id, record in records.items()
             },
         )
-    return ThermochemicalCalculation(
+    return QuantityCalculation(
         "unavailable", None, "eV", calculation_reason(requirements), requirements
     )
 
@@ -618,7 +1152,7 @@ def _formation_difference(
     reaction: ReactionCandidate,
     species: dict[str, StateRecord],
     reference: FormationReference | None,
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     value = formation_delta(reaction, species)
     if value is None:
         requirements = (
@@ -630,7 +1164,7 @@ def _formation_difference(
                 "for these declarations",
             ),
         )
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "unavailable", None, "eV", calculation_reason(requirements), requirements
         )
     reference_conditions: dict[str, float] = {}
@@ -639,7 +1173,7 @@ def _formation_difference(
             reference_conditions["delta_h_reference_temperature_K"] = reference.temperature_K
         if reference.standard_pressure_Pa is not None:
             reference_conditions["delta_h_standard_pressure_Pa"] = reference.standard_pressure_Pa
-    return ThermochemicalCalculation(
+    return QuantityCalculation(
         "computed",
         value,
         "eV",
@@ -806,7 +1340,7 @@ def _nasa_standard_calculation(
     evidence: dict[str, StateEvidence],
     conditions: Conditions,
     quantity: str,
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     coefficients = net_stoichiometry(reaction)
     gibbs = quantity == _STANDARD_GIBBS
     name = "Gibbs energy" if gibbs else "enthalpy"
@@ -815,14 +1349,14 @@ def _nasa_standard_calculation(
         term.species == ELECTRON for term in (*reaction.reactants, *reaction.products)
     ):
         reason = "standard NASA7 thermal gas ground-state calculations exclude electron channels"
-        return ThermochemicalCalculation("unavailable", None, "eV", reason)
+        return QuantityCalculation("unavailable", None, "eV", reason)
     temperature = conditions.gas_temperature_K
     requested_pressure = conditions.thermochemistry_standard_pressure_Pa
     species, status, requirements = _nasa_inputs(
         reaction, candidates, evidence, temperature, requested_pressure, gibbs=gibbs
     )
     if not coefficients and not requirements:
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "computed",
             0.0,
             "eV",
@@ -833,7 +1367,7 @@ def _nasa_standard_calculation(
     pressure = reference_pressure(reaction, species) or requested_pressure
     queries = _standard_result_conditions(quantity, temperature, pressure)
     if requirements:
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             status, None, "eV", calculation_reason(requirements), requirements, queries
         )
     sources = {(state_id, "thermochemical_model"): record for state_id, record in species.items()}
@@ -844,7 +1378,7 @@ def _nasa_standard_calculation(
         gibbs=gibbs,
     )
     if value is not None:
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "computed",
             value,
             "eV",
@@ -862,21 +1396,21 @@ def _nasa_standard_calculation(
             f"the thermal arithmetic cannot represent a finite standard reaction {name}",
         ),
     )
-    return ThermochemicalCalculation(
+    return QuantityCalculation(
         "unavailable", None, "eV", calculation_reason(requirements), requirements, queries
     )
 
 
 def equilibrium_from_gibbs(
-    reaction: ReactionCandidate, gibbs: ThermochemicalCalculation
-) -> ThermochemicalCalculation:
+    reaction: ReactionCandidate, gibbs: QuantityCalculation, gibbs_request: DataRequest
+) -> QuantityCalculation:
     density_power = fsum(net_stoichiometry(reaction).values())
     unit = "dimensionless" if density_power == 0 else f"m{-3 * density_power:g}"
-    conditions = gibbs.conditions | {"equilibrium_constant_density_power": density_power}
-    inputs = ({"calculation": "delta_g_eV", "coefficient": 1.0},)
+    conditions = dict(gibbs.conditions) | {"equilibrium_constant_density_power": density_power}
+    inputs = ({"request_key": gibbs_request.key, "coefficient": 1.0},)
     operation = "number_density_equilibrium_from_standard_gibbs"
     if gibbs.value is None:
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             gibbs.status,
             None,
             unit,
@@ -885,6 +1419,7 @@ def equilibrium_from_gibbs(
             conditions,
             inputs=inputs,
             operation=operation,
+            dependencies=(gibbs_request,),
         )
     value = (
         number_density_equilibrium(
@@ -897,7 +1432,7 @@ def equilibrium_from_gibbs(
         else 1.0
     )
     if value is not None:
-        return ThermochemicalCalculation(
+        return QuantityCalculation(
             "computed",
             value,
             unit,
@@ -906,6 +1441,7 @@ def equilibrium_from_gibbs(
             conditions=conditions,
             inputs=inputs,
             operation=operation,
+            dependencies=(gibbs_request,),
         )
     requirements = (
         Requirement(
@@ -915,7 +1451,7 @@ def equilibrium_from_gibbs(
             "the thermal arithmetic cannot represent a finite equilibrium ratio for this reference",
         ),
     )
-    return ThermochemicalCalculation(
+    return QuantityCalculation(
         "unavailable",
         None,
         unit,
@@ -924,6 +1460,7 @@ def equilibrium_from_gibbs(
         conditions,
         inputs=inputs,
         operation=operation,
+        dependencies=(gibbs_request,),
     )
 
 
@@ -932,14 +1469,14 @@ def _select_standard_reaction_quantity(
     evidence: ReactionEvidence,
     conditions: Conditions,
     quantity: str,
-    model: ThermochemicalCalculation,
+    model: QuantityCalculation,
     selection: DataSelection | None,
     *,
     model_sources: tuple[tuple[str, str | None, str | None], ...],
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     if model.value is not None and not model.conditions:
         return model  # A cancelling equation has no reference dependence to select.
-    policy = selection.for_quantity(quantity, reaction.id) if selection is not None else None
+    policy = selection.for_record_quantity(quantity, reaction.id) if selection is not None else None
     fixed_record = policy is not None and policy.record is not None
     hard_selection = fixed_record or (policy is not None and policy.mode == "only")
     temperature = conditions.gas_temperature_K
@@ -950,6 +1487,21 @@ def _select_standard_reaction_quantity(
         )
     offers = _standard_reaction_offers(reaction, evidence, quantity, policy)
     if not offers and not hard_selection:
+        issues = calculation_requirements(
+            (
+                record
+                for record in evidence.observable_records
+                if record.process == reaction.process
+                and record.stabilization == reaction.stabilization
+            ),
+            quantity,
+            policy,
+        )
+        if model.value is None and issues:
+            requirements = tuple(dict.fromkeys((*model.requirements, *issues)))
+            return replace(
+                model, reason=calculation_reason(requirements), requirements=requirements
+            )
         return model
     at_pressure = [offer for offer in offers if pressure in {None, offer[2].standard_pressure_Pa}]
     if temperature is None and at_pressure:
@@ -1018,7 +1570,7 @@ def _standard_reaction_offers(
         if record.process == reaction.process
         and record.stabilization == reaction.stabilization
         and (
-            prop := qualified_reaction_observable(
+            prop := reaction_observable_offer(
                 record, quantity, allow_checked_calculation=checked_use(policy)
             )
         )
@@ -1028,7 +1580,7 @@ def _standard_reaction_offers(
 
 
 def _standard_model_sources(
-    model: ThermochemicalCalculation, evidence: dict[str, StateEvidence]
+    model: QuantityCalculation, evidence: dict[str, StateEvidence]
 ) -> tuple[tuple[str, str | None, str | None], ...]:
     """Retain the actual NASA provenance behind a calculated reaction quantity."""
     sources = []
@@ -1069,19 +1621,29 @@ def _select_standard_offers(
         ], True
     if policy.mode == "only":
         return (
-            [offer for offer in offers if policy.allows(*axes(offer[1]))],
+            ranked_candidates(
+                (
+                    (offer, policy.rank(*axes(offer[1])))
+                    for offer in offers
+                    if policy.allows(*axes(offer[1]))
+                ),
+                prefer=False,
+            ),
             policy.route_rank(model_sources) is None,
         )
     if len({reference.standard_pressure_Pa for _, _, reference in offers}) != 1:
         return offers, False
-    best = min(policy.rank(*axes(prop)) for _, prop, _ in offers)
+    chosen = ranked_candidates(
+        ((offer, policy.rank(*axes(offer[1]))) for offer in offers), prefer=True
+    )
+    best = policy.rank(*axes(chosen[0][1]))
     model_rank = policy.route_rank(model_sources)
     if model_rank is not None and model_rank < best:
         return [], False
     if best == policy.rank("", None, None):
         return offers, False
     return (
-        [offer for offer in offers if policy.rank(*axes(offer[1])) == best],
+        chosen,
         model_rank is None or best < model_rank,
     )
 
@@ -1089,10 +1651,10 @@ def _select_standard_offers(
 def _compare_standard_reaction_offers(
     reaction_id: str,
     quantity: str,
-    model: ThermochemicalCalculation,
+    model: QuantityCalculation,
     offers: list[tuple[ReactionRecord, ReactionObservable, StandardReactionConditions]],
     preferred: bool,
-) -> ThermochemicalCalculation:
+) -> QuantityCalculation:
     direct = [
         _direct_standard_calculation(quantity, record, prop, ref) for record, prop, ref in offers
     ]
@@ -1141,8 +1703,8 @@ def _compare_standard_reaction_offers(
 
 def _direct_standard_calculation(
     quantity: str, record: ReactionRecord, prop: ReactionObservable, ref: StandardReactionConditions
-) -> ThermochemicalCalculation:
-    return ThermochemicalCalculation(
+) -> QuantityCalculation:
+    return QuantityCalculation(
         "computed",
         energy_eV(cast(float, prop.value), prop.unit),
         "eV",
@@ -1168,7 +1730,7 @@ def _direct_standard_calculation(
     )
 
 
-def _thermal_alternative(result: ThermochemicalCalculation) -> dict:
+def _thermal_alternative(result: QuantityCalculation) -> dict:
     return {
         "value": result.value,
         "unit": result.unit,
@@ -1187,8 +1749,8 @@ def _standard_quantity_unavailable(
     target_quantity: str | None = None,
     status: str = "unavailable",
     alternatives: tuple[dict, ...] = (),
-) -> ThermochemicalCalculation:
-    return ThermochemicalCalculation(
+) -> QuantityCalculation:
+    return QuantityCalculation(
         status,
         None,
         "eV",
@@ -1218,10 +1780,16 @@ def _nasa_inputs(
     )
     for state_id in targets:
         state = candidates.states[state_id]
-        if state.phase != "gas" or state.state.kind != "ground":
+        if (
+            state.phase != "gas"
+            or state.state.kind != "ground"
+            or state.state.scope not in {"level", "term"}
+            or state.identity_scope != "state"
+        ):
+            unresolved = state.phase == "unknown" or state.state.scope == "hypothesis"
             requirements.append(
                 Requirement(
-                    "identity" if state.phase == "unknown" else "external_models",
+                    "identity" if unresolved else "external_models",
                     state_id,
                     "phase" if state.phase == "unknown" else "thermal_state_model",
                     "the implemented NASA7 calculation requires an identified thermal "
@@ -1258,7 +1826,7 @@ def _nasa_inputs(
         qualified = [
             (record, thermo)
             for record, thermo in declarations
-            if qualified_thermal_representation(record) is not None
+            if thermal_representation_offer(record) is not None
         ]
         if qualified:
             offers[state_id] = qualified
@@ -1434,7 +2002,7 @@ def _complete_level_groups(
     groups = {}
     for state in states.values():
         if (
-            state.state.resolution != "lumped"
+            state.state.scope not in {"term", "group"}
             or (qualified := catalog.complete_group(state)) is None
         ):
             continue
@@ -1456,21 +2024,42 @@ def _screening_reference_states(
     catalog: EvidenceCatalog,
     *,
     member_ids: set[str] | None = None,
+    state_aliases: Mapping[str, str] | None = None,
 ) -> dict[str, StateCandidate]:
     """Resolve catalog ground references for the charge/level cycles independently of search."""
     participants: dict[tuple[tuple[str, int], ...], list[tuple[StateKey, StateCandidate]]] = {}
     for state in states.values():
-        if state.phase == "gas" and state.state.resolution == "resolved":
+        if state.phase == "gas" and state.state.scope in {"level", "term"}:
             key = physical_state_key(state)
-            participants.setdefault(key[0], []).append((key, state))
+            participants.setdefault(key.composition, []).append((key, state))
     represented = {key for group in participants.values() for key, _ in group}
     references: dict[str, StateCandidate] = {}
-    aliases = {
-        name: state
-        for name, state in catalog.verified_state_aliases().items()
-        if name not in states
-    }
-    for offered in catalog.declared_states(structural_context=states.values()):
+
+    def relevant_reference(state: StateCandidate) -> bool:
+        return (member_ids is not None and state.id in member_ids) or any(
+            min(0, particle.charge) <= state.charge <= max(0, particle.charge)
+            for _, particle in participants.get(tuple(sorted(state.composition.items())), ())
+        )
+
+    declared = catalog.declared_states(
+        structural_context=states.values(), state_filter=relevant_reference
+    )
+    aliases = (
+        {
+            name: states[target]
+            for name, target in state_aliases.items()
+            if target in states and name not in states
+        }
+        if state_aliases is not None
+        else {
+            name: state
+            for name, state in catalog.verified_state_aliases(
+                state.id for state in (*states.values(), *declared)
+            ).items()
+            if name not in states
+        }
+    )
+    for offered in declared:
         state = bind_physical_state(offered, aliases)
         canonical = physical_state_id(state.id)
         if (
@@ -1484,18 +2073,18 @@ def _screening_reference_states(
             state.id in states
             or state.phase != "gas"
             or state.state.kind != "ground"
-            or state.state.resolution != "resolved"
+            or state.state.scope not in {"level", "term"}
         ):
             continue
         key = physical_state_key(state)
         comparison = (key, offered.key) if offered.id in aliases else (key,)
         if key in represented or not any(
-            min(0, participant[1]) <= state.charge <= max(0, participant[1])
+            min(0, participant.charge) <= state.charge <= max(0, participant.charge)
             and (
                 any(endpoint_structure_matches(participant, related) for related in comparison)
                 or named_adiabatic_structure_matches(particle, state)
             )
-            for participant, particle in participants.get(key[0], ())
+            for participant, particle in participants.get(key.composition, ())
         ):
             continue
         if assess_state_consistency(state).verdict == VERDICT_PASS:
@@ -1572,10 +2161,62 @@ def _mass_property_issues(
     return ()
 
 
+def _molecular_binding_target(
+    record: StateRecord | ReactionRecord,
+    name: str,
+    explicit: StateCandidate,
+    representatives: Mapping[str, StateCandidate],
+) -> StateCandidate | None:
+    """Bind source and original-calculation targets through the same identity owner."""
+    possible = tuple(
+        target
+        for target in representatives.values()
+        if physical_state_key(target, {})[:-1] == physical_state_key(explicit, {})[:-1]
+    )
+    if not possible or assess_state_consistency(explicit).verdict == VERDICT_FAIL:
+        return None
+    for target in sorted(possible, key=lambda state: state.id):
+        if assess_state_consistency(target).verdict == VERDICT_FAIL:
+            continue
+        matches = (
+            _state_matches(target, record, exact=True)
+            if isinstance(record, StateRecord) and name == record.candidate.id
+            else physical_state_key(target) == physical_state_key(explicit)
+        )
+        if matches:
+            return target
+    return None
+
+
+def _molecular_binding_decision(
+    source: StateCandidate,
+    target: StateCandidate | None,
+    representatives: Mapping[str, StateCandidate],
+) -> dict[str, str]:
+    if target is not None:
+        return {"status": "bound", "target": target.id}
+    potential = any(
+        physical_state_key(state, {})[:-1] == physical_state_key(source, {})[:-1]
+        and mass_inventory(state) == mass_inventory(source)
+        for state in representatives.values()
+    )
+    if potential:
+        try:
+            _chem()
+        except StructureUnavailable:
+            return {"status": "unresolved", "reason": "graph_unavailable"}
+    return {"status": "unbound"}
+
+
 def _screening_relations(
     catalog: EvidenceCatalog,
     states: Mapping[str, StateCandidate],
     selection: DataSelection | None = None,
+    *,
+    source_bindings: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None,
+    charge_pairs: Mapping[str, Mapping] | None = None,
+    definition: str = "products_minus_reactants",
+    ground_states: tuple[StateCandidate, ...] = (),
 ) -> EnergyRelations:
     relations = []
     rejected = []
@@ -1585,15 +2226,23 @@ def _screening_relations(
         for state in states.values()
         if (state.structure or "").startswith("smiles:")
     }
-    for record in catalog.reaction_records:
-        prop = record.energy_properties.get("delta_e_eV")
-        if not _usable_state_relation(record, prop):
-            continue
-        prop = cast(Property, prop)
-        if channel_energy_status(record, "delta_e_eV") in {"rejected", "conflicting"}:
-            continue
+    offered = tuple(
+        record
+        for record in catalog.reaction_records
+        if _usable_state_relation(record, record.energy_properties.get("delta_e_eV"), definition)
+        and channel_energy_status(record, "delta_e_eV") not in {"rejected", "conflicting"}
+    )
+    for record in _connected_energy_records(offered, states):
+        record = ReactionEvidence(records=(record,), source_bindings=source_bindings).records[0]
+        prop = record.energy_properties["delta_e_eV"]
         original = {state.id: state for state in record.states}
-        bound = bound_molecular_participants(record, representatives)
+        bound = bound_molecular_participants(
+            record,
+            representatives,
+            saved_bindings=source_bindings.get(calculation_record_reference(record), {})
+            if source_bindings is not None
+            else None,
+        )
         scoped = catalog.molecularly_scoped_participants(record)
         if scoped - bound.keys():
             continue
@@ -1604,7 +2253,15 @@ def _screening_relations(
         )
         value = cast(float, energy_eV(cast(float, prop.value), prop.unit))
         policy = (
-            selection.for_quantity("delta_e_eV", reaction_record_candidate(record).id)
+            selection.for_request(
+                DataRequest(
+                    reaction_record_candidate(record).id,
+                    "state_energy_difference_eV",
+                    definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+                    if definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+                    else None,
+                )
+            )
             if selection
             else None
         )
@@ -1612,14 +2269,25 @@ def _screening_relations(
         for view in views:
             if (vector := _screening_relation_vector(record, view)) is None:
                 continue
-            issue = endpoint_order_issue(vector, value)
+            issue = endpoint_order_issue(
+                vector,
+                value,
+                ground_states=(*ground_states, *record.states),
+                definition=definition,
+            )
             if source is None:
                 ref = calculation_record_reference(record)
                 axes = prop.method, prop.provenance.provider, prop.provenance.collection
                 review_sources[ref] = (record.id, axes)
                 reason = issue or "review the supplied 0 K products-minus-reactants energy"
+                calculation = calculation_requirements((record,), "delta_e_eV", policy)
                 rejected.append(
-                    (signature(vector), Requirement("source_review", ref, "delta_e_eV", reason))
+                    (
+                        signature(vector),
+                        calculation[0]
+                        if calculation and not issue
+                        else Requirement("source_review", ref, "delta_e_eV", reason),
+                    )
                 )
             elif issue:
                 rejected.append(
@@ -1636,16 +2304,51 @@ def _screening_relations(
         ),
         rejected=rejected,
         review_sources=review_sources,
+        charge_pairs=charge_pairs,
     )
+
+
+def _connected_energy_records(
+    records: tuple[ReactionRecord, ...], states: Mapping[str, StateCandidate]
+) -> tuple[ReactionRecord, ...]:
+    """Select the potentially connected energy system before graph interpretation.
+
+    Graph spellings are deliberately ignored at this coarse boundary so aliases
+    cannot disconnect a useful cycle. Free electrons and exact spectators have
+    zero state-energy coefficients and do not connect independent systems.
+    """
+    axes: list[set[tuple]] = []
+    waiting: dict[tuple, list[int]] = {}
+    for index, record in enumerate(records):
+        coefficients: dict[str, list[float]] = {}
+        for side, sign in ((record.equation_key[2], -1.0), (record.equation_key[3], 1.0)):
+            for name, count in side:
+                if name != ELECTRON:
+                    coefficients.setdefault(name, []).append(sign * count)
+        active = {name for name, values in coefficients.items() if stoichiometric_sum(values)}
+        record_axes = {
+            physical_state_key(state, {})[:-1] for state in record.states if state.id in active
+        }
+        axes.append(record_axes)
+        for key in record_axes:
+            waiting.setdefault(key, []).append(index)
+    pending = [
+        physical_state_key(state, {})[:-1] for state in states.values() if state.id != ELECTRON
+    ]
+    selected = set()
+    while pending:
+        for index in waiting.pop(pending.pop(), ()):
+            if index not in selected:
+                selected.add(index)
+                pending.extend(axes[index])
+    return tuple(record for index, record in enumerate(records) if index in selected)
 
 
 def _qualified_relation_input(
     record: ReactionRecord, prop: Property, value: float, policy: QuantitySelection | None = None
 ) -> EnergyInput | None:
     if (
-        qualified_channel_energy(
-            record, "delta_e_eV", allow_checked_calculation=checked_use(policy)
-        )
+        channel_energy_offer(record, "delta_e_eV", allow_checked_calculation=checked_use(policy))
         is None
     ):
         return None
@@ -1699,8 +2402,8 @@ def _screening_relation_vector(
     return {key: v for key, xs in coefficients.items() if (v := stoichiometric_sum(xs))}
 
 
-def _usable_state_relation(record: ReactionRecord, prop: Property | None) -> bool:
-    if prop is None or prop.value is None or prop.definition != "products_minus_reactants":
+def _usable_state_relation(record: ReactionRecord, prop: Property | None, definition: str) -> bool:
+    if prop is None or prop.value is None or prop.definition != definition:
         return False
     if not reaction_energy_definition_compatible(prop, "delta_e_eV"):
         return False
@@ -1714,8 +2417,8 @@ def _usable_state_relation(record: ReactionRecord, prop: Property | None) -> boo
             state.id == ELECTRON
             or (
                 state.phase == "gas"
-                and state.state.resolution == "resolved"
-                and state.state.kind != "composition"
+                and state.state.scope in {"level", "term"}
+                and state.identity_scope != "composition"
             )
             for state in record.states
         )

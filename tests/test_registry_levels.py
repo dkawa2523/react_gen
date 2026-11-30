@@ -3,11 +3,13 @@
 from pathlib import Path
 
 import pytest
+from quantity_helpers import quantity_payload
 
 from reactgen import export
 from reactgen.balance import mass_inventory
-from reactgen.case import Case, CollisionPair, Conditions, Limits, RequestedReaction
+from reactgen.case import Case, CollisionPair, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import parse_equation, parse_state_id
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 from reactgen.structure import StructureUnavailable, physical_equation_key, structure_key
@@ -15,15 +17,15 @@ from reactgen.structure import StructureUnavailable, physical_equation_key, stru
 
 @pytest.fixture(scope="module")
 def catalog() -> EvidenceCatalog:
-    return EvidenceCatalog.load(Path(__file__).resolve().parents[1] / "registry")
+    return EvidenceCatalog.load_paths((Path(__file__).resolve().parents[1] / "registry",))
 
 
 @pytest.mark.parametrize(
     ("gas", "target", "energy", "levels", "manifold"),
     [
         ("Ar", "Ar", 11.6, {"1s5": (11.54836, "pass"), "1s4": (11.62359, "fail")}, "4s"),
-        ("Ar", "Ar+", 0.18, {"2p1/2": (0.17749368, "pass")}, None),
-        ("O", "O", 0.022, {"3p1": (0.01962236, "pass"), "3p0": (0.02814156, "fail")}, "3p"),
+        ("Ar", "Ar+", 0.18, {"2P1/2": (0.17749368, "pass")}, None),
+        ("O", "O", 0.022, {"3P1": (0.01962236, "pass"), "3P0": (0.02814156, "fail")}, "3P"),
     ],
 )
 def test_resolved_registry_levels_qualify_separate_endpoint_gaps(
@@ -42,10 +44,11 @@ def test_resolved_registry_levels_qualify_separate_endpoint_gaps(
             target_state=target,
         ),
         limits=Limits(max_depth=1, max_atoms=1),
+        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
     )
     result = analyze(case, catalog)
     by_label = {
-        result.candidates.states[term.species].state.label.casefold(): (reaction, term.species)
+        result.candidates.states[term.species].state.label: (reaction, term.species)
         for reaction in result.candidates.reactions.values()
         if reaction.family == "electron" and reaction.process == "excitation"
         if {term.species for term in reaction.reactants} == {"e", f"{target}@ground"}
@@ -55,12 +58,12 @@ def test_resolved_registry_levels_qualify_separate_endpoint_gaps(
     for label, (gap_eV, verdict) in levels.items():
         reaction, state_id = by_label[label]
         claims = result.evaluation.reaction_assessments[reaction.id]
-        gap = result.evaluation.thermochemical_calculations[reaction.id]["level_gap_1_eV"]
+        gap = quantity_payload(result.evaluation, reaction.id, "level_gap_1_eV")
         assert result.evaluation.state_assessments[state_id]["state"].verdict == "pass"
         assert gap.value == pytest.approx(gap_eV, rel=1e-6)
         assert claims["energy"].verdict == verdict
         assert claims["reaction_evidence"].verdict == "unknown"
-    if manifold == "3p":
+    if manifold == "3P":
         # O(^3P) includes O(^3P_2), the incident ground level in this case.
         assert manifold not in by_label
     elif manifold:
@@ -92,7 +95,14 @@ def test_registry_vibrational_levels_follow_only_the_identified_graph(
         )
     )
     excitation = RequestedReaction(f"e + {gas} -> e + {gas}@{label}", "excitation")
-    arguments = {"conditions": conditions, "supplies": ("e",), "limits": limits}
+    arguments = {
+        "conditions": conditions,
+        "supplies": ("e",),
+        "limits": limits,
+        "screening": Screening(
+            families=("electron",), processes=("excitation",), layers=("state", "energy")
+        ),
+    }
     case = Case("structured vibration", (gas,), structures={gas: smiles}, **arguments)
     generated = analyze(case, catalog)
     target = next(
@@ -111,16 +121,28 @@ def test_registry_vibrational_levels_follow_only_the_identified_graph(
     excited_id = next(term.species for term in target.products if term.species != "e")
     ground_id = next(term.species for term in target.reactants if term.species != "e")
     excited = generated.candidates.states[excited_id]
+    assert excited.state.kind == "vibrational"
+    assert excited.state.scope == "level"
     assert excited.structure == generated.candidates.states[ground_id].structure
     assert generated.evaluation.state_evidence[excited_id].match == "exact"
     assert generated.evaluation.state_assessments[excited_id]["state"].verdict == "pass"
-    assert generated.evaluation.reaction_assessments[target.id]["energy"].verdict == "pass"
-    gap = generated.evaluation.thermochemical_calculations[target.id]["level_gap_1_eV"]
-    assert gap.value == pytest.approx(wavenumber * 1.239841984e-4)
-    difference = generated.evaluation.thermochemical_calculations[target.id][
-        "state_energy_difference_eV"
-    ]
+    assert generated.evaluation.reaction_assessments[target.id]["energy"].verdict == "unknown"
+    gap = quantity_payload(generated.evaluation, target.id, "level_gap_1_eV")
+    assert gap.value is None
+    difference = quantity_payload(generated.evaluation, target.id, "state_energy_difference_eV")
+    assert difference.value == pytest.approx(wavenumber * 1.239841984e-4)
     assert any(term.get("related_state") == ground_id for term in difference.inputs)
+    # The mode offset leaves other vibrations and rotation unspecified. It
+    # supplies a reference component rather than the event's full internal gap.
+    actual = generated.query(
+        DataRequest(
+            target.id, "state_energy_difference_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+        )
+    ).document()
+    assert actual["value"] is None
+    assert any(
+        need["quantity"] == "collision_internal_state_domain" for need in actual["requirements"]
+    )
     assert any(
         state.id == ground_id for state in catalog.declared_states(structural_context=(excited,))
     )
@@ -131,7 +153,7 @@ def test_registry_vibrational_levels_follow_only_the_identified_graph(
     )
     assert target.id in requested.candidates.reactions
     assert parse_equation(requested.input["reactions"][0]["equation"])[0] == target.equation_key
-    assert requested.evaluation.reaction_assessments[target.id]["energy"].verdict == "pass"
+    assert requested.evaluation.reaction_assessments[target.id]["energy"].verdict == "unknown"
     assert any(
         pair["target_state"] == excited_id
         for pair in requested.input["conditions"]["collision_pairs"]
@@ -163,9 +185,9 @@ def test_registry_vibrational_levels_follow_only_the_identified_graph(
     assert conservation.verdict == "unknown"
     assert {need.quantity for need in conservation.requirements} == {"isotopic_composition"}
     assert claims["energy"].verdict == "unknown"
-    difference = different_request.evaluation.thermochemical_calculations[isotope_reaction.id][
-        "state_energy_difference_eV"
-    ]
+    difference = quantity_payload(
+        different_request.evaluation, isotope_reaction.id, "state_energy_difference_eV"
+    )
     assert difference.value is None
 
 
@@ -207,7 +229,7 @@ def test_penning_donor_direction_is_independent_of_collision_energy(
     assert claims[generic]["consistency"].verdict == "pass"
     for reaction in (penning, generic):
         assert claims[reaction]["energy"].verdict == "pass"
-        actual = result.evaluation.thermochemical_calculations[reaction]["level_gap_1_eV"]
+        actual = quantity_payload(result.evaluation, reaction, "level_gap_1_eV")
         assert actual.value == pytest.approx(gap)
 
 
@@ -234,7 +256,7 @@ def test_atom_pair_internal_change_has_no_net_association_loss(catalog):
 
 
 def test_group_exchange_generation_excludes_internal_state_changes(catalog):
-    equation = "N2 + NF -> N2 + NF@a1d"
+    equation = "N2 + NF -> N2 + NF@a1Delta"
     exchange = RequestedReaction(equation, "net_group_exchange")
     case = Case("NF internal change", ("N2", "NF"), limits=Limits(max_depth=1, max_atoms=4))
     result = analyze(case, catalog)
@@ -257,15 +279,15 @@ def test_group_exchange_generation_excludes_internal_state_changes(catalog):
     assert claims["consistency"].verdict == "fail"
 
 
-def test_electron_direction_uses_signed_gap_between_excited_levels(catalog):
+def test_electronic_term_origins_do_not_determine_an_actual_state_direction(catalog):
     # NIST WebBook C13967061 lists the origins of the a¹Δ and b¹Σ⁺ NF bands.
-    equation = "e + NF@b1s%2B -> e + NF@a1d"
+    equation = "e + NF@b1Sigma%2B -> e + NF@a1Delta"
     upward = RequestedReaction(equation, "excitation")
     downward = RequestedReaction(equation, "deexcitation")
     case = Case(
         "signed NF level gap",
         ("He",),
-        supplies=("e", "NF@b1s%2B"),
+        supplies=("e", "NF@b1Sigma%2B"),
         conditions=Conditions(collision_energy_eV=0.1, collision_energy_frame="com"),
         limits=Limits(max_depth=1, max_atoms=2),
         reactions=(upward, downward),
@@ -274,8 +296,21 @@ def test_electron_direction_uses_signed_gap_between_excited_levels(catalog):
     bound_reactions = {
         row.process: row.candidate.id for row in Case.from_document(result.input).reactions
     }
-    for process, verdict in (("excitation", "fail"), ("deexcitation", "pass")):
+    for process in ("excitation", "deexcitation"):
         identifier = bound_reactions[process]
-        assert result.evaluation.reaction_assessments[identifier]["consistency"].verdict == verdict
-        gap = result.evaluation.thermochemical_calculations[identifier]["level_gap_1_eV"]
-        assert gap.value == pytest.approx(-0.926167)
+        assert (
+            result.evaluation.reaction_assessments[identifier]["consistency"].verdict == "unknown"
+        )
+        gap = quantity_payload(result.evaluation, identifier, "level_gap_1_eV")
+        assert gap.value is None
+        reference = quantity_payload(result.evaluation, identifier, "state_energy_difference_eV")
+        assert reference.value == pytest.approx(-0.926167)
+        actual = result.query(
+            DataRequest(
+                identifier, "state_energy_difference_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+            )
+        ).document()
+        assert actual["value"] is None
+        assert {need["quantity"] for need in actual["requirements"]} == {
+            "collision_internal_state_domain"
+        }

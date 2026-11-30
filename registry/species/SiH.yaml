@@ -1,18 +1,14 @@
-schema_version: 1
-id: SiH
-composition:
-  Si: 1
-  H: 1
 charge: 0
-phase: gas
 classes:
 - neutral
 - molecule
-state:
-  kind: ground
+composition:
+  H: 1
+  Si: 1
+id: SiH
+phase: gas
 records:
-- evidence_tier: reviewed
-  existence: confirmed
+- existence: confirmed
   existence_source: Mass-selected photoelectron spectrum identifies the gas-phase
     neutral X 2Pi state.
   members: []
@@ -36,11 +32,11 @@ records:
         compilation_url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C13774942&Mask=20
         scope: Adiabatic gas-phase laser photoelectron affinity of SiH.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.0087
       unit: eV
       value: 1.2771
-      evidence_tier: reviewed
     ionization_energy_eV:
       definition: adiabatic
       method: measured
@@ -55,16 +51,17 @@ records:
       source_declaration:
         scope: Neutral X 2Pi (v=0) to cation X+ 1Sigma+ (v=0), Table II.
       status: reviewed
+      tier: reviewed
       uncertainty:
         absolute: 0.005
       unit: eV
       value: 7.934
-      evidence_tier: reviewed
   provenance:
     citation: N. L. Chen et al., J. Chem. Phys. 157, 014303 (2022)
     provider: AIP
     source_id: registry:SiH
     url: https://doi.org/10.1063/5.0094863
+  record_id: local-state:ee269e98fb2baca58d8d
   review_scope:
   - state_existence
   source:
@@ -87,15 +84,15 @@ records:
     status: reviewed
     term: X 2Pi
   species: SiH@ground
-  state:
-    kind: ground
-    label: ''
-    resolution: resolved
   status: reviewed
   term: X 2Pi
-  record_id: local-state:ee269e98fb2baca58d8d
-- evidence_tier: imported
-  existence: unknown
+  tier: reviewed
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+- existence: unknown
   members: []
   method: unknown
   phase: gas
@@ -133,9 +130,9 @@ records:
           release: '1.228'
           url: https://atct.anl.gov/Thermochemical%20Data/version%201.228/species/?species_number=392
       status: reviewed
+      tier: reviewed
       unit: kJ/mol
       value: 371.63
-      evidence_tier: reviewed
   provenance:
     citation: B. Ruscic and D. H. Bross, Active Thermochemical Tables, Thermochemical
       Network v1.228, Argonne National Laboratory (2026)
@@ -188,8 +185,15 @@ records:
     status: imported
     tier: imported
   species: SiH@ground
+  status: imported
+  tier: imported
   state:
     kind: ground
+    scope: term
     label: ''
-    resolution: resolved
-  status: imported
+    lifetime_class: unspecified
+state:
+  kind: ground
+  scope: term
+  label: ''
+  lifetime_class: unspecified

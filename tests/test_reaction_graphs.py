@@ -2,6 +2,11 @@
 
 from xml.etree import ElementTree
 
+from quantity_helpers import saved_quantities
+
+from reactgen.case import Conditions, Limits
+from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest, bound_request
+from reactgen.quantities import QuantityResult
 from reactgen.reaction_graphs import energy_graphs, judgment_graph, reaction_diagram
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -20,7 +25,13 @@ def _state(identifier: str, composition: dict, *, charge: int = 0, label: str = 
         "id": identifier,
         "composition": composition,
         "charge": charge,
-        "state": {"kind": "electronic" if label else "ground", "label": label},
+        "state": {
+            "kind": "electronic" if label else "ground",
+            "label": label,
+            "scope": "level",
+            "lifetime_class": "unspecified",
+        },
+        "identity_scope": "state",
         "phase": "gas",
         "structure": None,
     }
@@ -32,26 +43,44 @@ def _terms(*species: str) -> list[dict]:
 
 def test_energy_figure_keeps_distinct_entrances_and_omits_missing_residuals() -> None:
     def branch(identifier, entrance, product, process, verdict, difference, residual) -> dict:
+        for name, definition, value in (
+            ("state_energy_difference_eV", None, difference),
+            ("state_energy_difference_eV", TOTAL_INTERNAL_STATE_DIFFERENCE, difference),
+            ("collision_energy_margin_eV", None, residual),
+        ):
+            request = bound_request(
+                DataRequest(identifier, name, definition=definition),
+                Conditions(collision_energy_eV=10, collision_energy_frame="com"),
+            )
+            payload = {
+                "status": "computed" if value is not None else "unavailable",
+                "value": value,
+                "unit": "eV",
+                "reason": "saved figure quantity",
+                "conditions": {},
+            }
+            if name == "collision_energy_margin_eV":
+                payload.update(
+                    inputs=[
+                        {"input": "conditions.collision_energy_eV", "frame": "com", "energy_eV": 10}
+                    ],
+                    conditions={"relative_collision_energy_eV": 10},
+                )
+            saved["quantity_results"][request.key] = QuantityResult(request, payload).document()
         return {
             "id": identifier,
             "reactants": _terms("e", entrance),
             "products": _terms("e", product),
             "process": process,
             "assessments": {"energy": {"verdict": verdict}},
-            "thermochemical_calculations": {
-                "state_energy_difference_eV": {"value": difference},
-                "collision_energy_margin_eV": {
-                    "value": residual,
-                    "inputs": [
-                        {"input": "conditions.collision_energy_eV", "frame": "com", "energy_eV": 10}
-                    ],
-                    "conditions": {"relative_collision_energy_eV": 10},
-                },
-            },
         }
 
     saved = {
-        "input": {"conditions": {"collision_energy_eV": 10}},
+        "input": {
+            "conditions": {"collision_energy_eV": 10, "collision_energy_frame": "com"},
+            "limits": Limits(max_depth=1, expand_unresolved_states=False).document(),
+        },
+        "quantity_results": {},
         "metadata": {"generation": {"complete": False, "stop_reason": "max_depth=1"}},
         "states": [
             _state("e", {}, charge=-1),
@@ -69,7 +98,7 @@ def test_energy_figure_keeps_distinct_entrances_and_omits_missing_residuals() ->
     missing = branch("rxn-unresolved", "Ar@ground", "Ar@4s", "excitation", "unknown", None, None)
     elastic = branch("rxn-elastic", "He@ground", "He@ground", "elastic", "pass", 0, 10)
     for branch_reaction in (finite, missing):
-        margin = branch_reaction["thermochemical_calculations"]["collision_energy_margin_eV"]
+        margin = saved_quantities(saved, branch_reaction["id"])["collision_energy_margin_eV"]
         margin["inputs"][0].update(projectile_state="e", target_state="Ar@ground")
     figures = energy_graphs(saved, [finite, missing, elastic], selection="family=electron")
 
@@ -83,12 +112,16 @@ def test_energy_figure_keeps_distinct_entrances_and_omits_missing_residuals() ->
     assert "Fail" in labels
     assert "Pass" not in labels
     assert "[rxn-excitation]" in ar
-    assert "COM input: 10 eV; endpoint difference: 11.5 eV; residual: -1.5 eV" in ar
+    assert "COM input: 10 eV" in ar
+    assert "0 K reference difference: 11.5 eV" in ar
+    assert "total internal difference: 11.5 eV" in ar
+    assert "residual: -1.5 eV" in ar
     assert "[rxn-unresolved]" not in ar
     assert "[rxn-elastic]" not in ar
     assert "[rxn-elastic]" in he
     assert "family=electron" in ar
     assert "Partial candidate exploration" in ar
+    assert "Mechanical expansion uses resolved states" in ar
     assert energy_graphs(saved, [missing]) == {}
 
 

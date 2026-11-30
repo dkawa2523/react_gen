@@ -3,26 +3,35 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from hashlib import sha256
+from math import dist
 from pathlib import Path
 from typing import cast
 
 from reactgen import yamlio
-from reactgen.calculation_checks import _number, _positive_integers, _rotation, _vibrations
 from reactgen.chemistry import parse_state_id, state_id
 from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
 from reactgen.energy import ground_reference_state
 from reactgen.model import ReactionCandidate, StateCandidate
+from reactgen.stationary_models import (
+    finite_scalar,
+    harmonic_fundamental,
+    level_component_model,
+    rigid_rotor_quantum,
+    rotational_levels,
+    rotational_model_problem,
+)
 from reactgen.structure import physical_state_id
 from reactgen_compute import prepare
 from reactgen_compute.archive import (
     archived_endpoint_files,
     calculation_files,
+    endpoint_report_checksum,
     publish_calculation,
     read_endpoint_report,
 )
+from reactgen_compute.errors import CalculationFailed, CalculationModelUnavailable
 
 
 def _ground(value: object) -> StateCandidate:
@@ -31,24 +40,25 @@ def _ground(value: object) -> StateCandidate:
         state is None
         or state.phase != "gas"
         or state.state.kind != "ground"
-        or state.state.resolution != "resolved"
+        or state.state.scope not in {"level", "term"}
+        or state.identity_scope != "state"
         or sum(state.composition.values()) < 2
     ):
         raise ValueError("state must identify a gas-phase molecular ground endpoint")
     return state
 
 
-def _snapshot_record(ground: StateCandidate, level: dict, source: dict, provenance: dict) -> dict:
-    # Use the same identity as a named Registry vibration such as SiH4@v4=1.
-    # Rotational records carry an explicit kind because their labels also start with v.
-    kind = "resolved" if level["kind"] == "vibrational" else level["kind"]
+def _snapshot_record(ground: StateCandidate, level: dict, source: dict, declaration: dict) -> dict:
+    # Mode assignments and complete v/J levels have different state scopes;
+    # a transition classification is not part of the level's physical identity.
+    kind = "vibrational" if level["kind"] == "vibrational" else "rovibronic"
     record = {
         "species": state_id(
             ground.composition,
             ground.charge,
             kind,
             level["label"],
-            resolution="resolved",
+            scope="level",
             structure=ground.structure,
         ),
         "related_state": ground.id,
@@ -62,11 +72,72 @@ def _snapshot_record(ground: StateCandidate, level: dict, source: dict, provenan
         "status": "imported",
         "review_scope": ["excitation_energy_eV"],
         "source": source,
-        "source_declaration": {**provenance, "level": level},
+        "source_declaration": {**declaration, "level": level},
     }
     if "J" in level:
         record["J"] = str(level["J"])
     return record
+
+
+def _positive_integers(value: object, name: str) -> list[int]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{name} must list distinct positive integers")
+    if any(type(item) is not int or item < 1 for item in value) or len(set(value)) != len(value):
+        raise ValueError(f"{name} must list distinct positive integers")
+    return sorted(value)
+
+
+def _vibration_levels(value: object, frequencies: list[float], resolution: float) -> list[dict]:
+    if not isinstance(value, list) or not value:
+        raise ValueError("vibrations must list the assigned mode and indices for each fundamental")
+    levels = []
+    assigned_modes: set[str] = set()
+    assigned_indices: set[int] = set()
+    for item in value:
+        entry = yamlio.mapping(item, "vibration", {"mode", "indices"})
+        mode = cast(str, entry.get("mode"))
+        indices = _positive_integers(entry.get("indices"), f"{mode} indices")
+        level = harmonic_fundamental(mode, indices, frequencies, resolution)
+        if mode in assigned_modes or assigned_indices.intersection(indices):
+            raise ValueError(f"{mode}: a level label and each mode index can be used only once")
+        levels.append(level)
+        assigned_modes.add(mode)
+        assigned_indices.update(indices)
+    return levels
+
+
+def _rotation_levels(value: object, ground: StateCandidate, endpoint: dict) -> list[dict]:
+    entry = yamlio.mapping(value, "rotation", {"electronic_symmetry", "J"})
+    geometry, masses = endpoint.get("geometry_bohr"), endpoint.get("masses_amu")
+    if (
+        not isinstance(geometry, list)
+        or len(geometry) != 2
+        or any(not isinstance(row, list) or len(row) != 3 for row in geometry)
+        or not isinstance(masses, list)
+        or len(masses) != 2
+    ):
+        raise ValueError("rotation requires the archived bond geometry and masses")
+    symmetry = entry.get("electronic_symmetry")
+    if not isinstance(symmetry, str):
+        raise ValueError("rotation.electronic_symmetry must name the electronic symmetry")
+    if problem := rotational_model_problem(
+        composition=ground.composition,
+        charge=ground.charge,
+        multiplicity=endpoint["multiplicity"],
+        electronic_symmetry=symmetry,
+    ):
+        raise CalculationModelUnavailable(problem)
+    return rotational_levels(
+        _positive_integers(entry.get("J"), "rotation.J"),
+        composition=ground.composition,
+        charge=ground.charge,
+        multiplicity=endpoint["multiplicity"],
+        electronic_symmetry=symmetry,
+        bond_length_bohr=dist(
+            *([finite_scalar(x, "endpoint coordinate") for x in row] for row in geometry)
+        ),
+        masses_amu=masses,
+    )
 
 
 def run_job(job: Path, out: Path) -> Path:
@@ -74,30 +145,41 @@ def run_job(job: Path, out: Path) -> Path:
     data = yamlio.mapping(
         yamlio.load(original),
         "levels job",
-        {"endpoint_report", "state", "vibrations", "mode_resolution_cm", "rotation"},
+        {
+            "endpoint_report",
+            "endpoint_report_sha256",
+            "state",
+            "vibrations",
+            "mode_resolution_cm",
+            "rotation",
+        },
     )
     ground = _ground(data.get("state"))
     source_file = data.get("endpoint_report")
     if not isinstance(source_file, str) or not source_file.strip():
-        raise ValueError("endpoint_report must identify a completed endpoint report.json")
+        raise ValueError("endpoint_report must identify a completed endpoint report file")
     archive_path = (job.parent / source_file).resolve()
-    if archive_path.is_dir():
-        archive_path = archive_path / "report.json"
     archive, digest = read_endpoint_report(
-        archive_path, required_states=(ground.id,), stage="baseline"
+        archive_path,
+        required_states=(ground.id,),
+        stage="baseline",
+        expected_sha256=endpoint_report_checksum(data),
     )
     endpoint = archive["states"].get(ground.id)
     if not endpoint or endpoint.get("status") != "computed":
-        raise ValueError(f"{ground.id}: a completed stationary endpoint in the archive is required")
+        reason = endpoint.get("reason") if endpoint else None
+        raise CalculationFailed(
+            f"{ground.id}: {reason or 'a completed stationary endpoint in the archive is required'}"
+        )
     frequencies = cast(list[float], endpoint["frequencies_cm"])
-    resolution = _number(data.get("mode_resolution_cm", 0), "mode_resolution_cm")
+    resolution = finite_scalar(data.get("mode_resolution_cm", 0), "mode_resolution_cm")
     if resolution < 0 or ("mode_resolution_cm" in data and "vibrations" not in data):
         raise ValueError("mode_resolution_cm must be nonnegative and applies to vibrations")
     levels = []
     if "vibrations" in data:
-        levels.extend(_vibrations(data["vibrations"], frequencies, resolution))
+        levels.extend(_vibration_levels(data["vibrations"], frequencies, resolution))
     if "rotation" in data:
-        levels.extend(_rotation(data["rotation"], ground, endpoint))
+        levels.extend(_rotation_levels(data["rotation"], ground, endpoint))
     if not levels:
         raise ValueError("specify vibrations or rotation to calculate")
     references, copies = archived_endpoint_files(archive_path, digest, archive)
@@ -117,18 +199,23 @@ def run_job(job: Path, out: Path) -> Path:
         "masses_amu": endpoint.get("masses_amu"),
     }
     source = {"provider": "psi4_calculation", "collection": "gas_state_levels"}
+    input_reference = {"path": "levels-input.yaml", "sha256": sha256(original).hexdigest()}
     report = (
-        json.dumps({**provenance, "levels": levels}, indent=2, allow_nan=False) + "\n"
+        json.dumps(
+            {**provenance, "input": input_reference, "levels": levels}, indent=2, allow_nan=False
+        )
+        + "\n"
     ).encode()
     copies["levels-input.yaml"] = original
     copies["levels.json"] = report
-    references = calculation_files(
-        {"path": "levels-input.yaml", "sha256": sha256(original).hexdigest()},
-        {"path": "levels.json", "sha256": sha256(report).hexdigest()},
-        references,
-    )
+    declaration = {
+        "input": input_reference,
+        "report": {"path": "levels.json", "sha256": sha256(report).hexdigest()},
+        "calculation": provenance,
+    }
+    references = calculation_files(declaration["input"], declaration["report"], references)
     records = [
-        _snapshot_record(ground, level, source, provenance) | {"calculation_assets": references}
+        _snapshot_record(ground, level, source, declaration) | {"calculation_assets": references}
         for level in levels
     ]
     publish_calculation(out, copies, source, records)
@@ -153,9 +240,9 @@ def declared_requests(job: dict) -> tuple[tuple[DataRequest, ...], tuple[str, ..
             state_id(
                 ground.composition,
                 ground.charge,
-                "resolved",
+                "vibrational",
                 f"{vibration['mode']}=1",
-                resolution="resolved",
+                scope="level",
                 structure=ground.structure,
             )
         )
@@ -165,9 +252,9 @@ def declared_requests(job: dict) -> tuple[tuple[DataRequest, ...], tuple[str, ..
             state_id(
                 ground.composition,
                 ground.charge,
-                "rotational",
+                "rovibronic",
                 f"v=0, J={quantum}",
-                resolution="resolved",
+                scope="level",
                 structure=ground.structure,
             )
         )
@@ -182,18 +269,31 @@ def outcomes(
     report = json.loads((out / REPORT_FILE).read_bytes())
     attempts = []
     for request, output in zip(requests, outputs, strict=True):
-        item = report["levels"][int(output.removeprefix("level:"))]
+        index = int(output.removeprefix("level:"))
+        item = report["levels"][index]
         status, reason = (
             ("produced", "")
             if "energy_eV" in item
             else ("failed", item.get("reason", "level unavailable"))
         )
-        attempts.append(DataAttempt(request, status, reason, "compute.levels", output=output))
+        attempts.append(
+            DataAttempt(
+                request,
+                status,
+                reason,
+                "compute.levels",
+                output=output,
+                records=(index,) if status == "produced" else (),
+            )
+        )
     return tuple(attempts)
 
 
 def _level_job(request: DataRequest, inputs: dict) -> dict:
     state, ground = parse_state_id(request.target), parse_state_id(request.related_state or "")
+    model = _component_model(request, state)
+    if model is None:
+        raise prepare.RequestUnavailable("the requested level is outside the component models")
     if state is None or ground is None or ground.state.kind != "ground":
         raise prepare.RequestUnavailable(
             "identify the level and its ground-state reference", "identity_unresolved"
@@ -209,35 +309,56 @@ def _level_job(request: DataRequest, inputs: dict) -> dict:
         raise prepare.RequestUnavailable(
             "these level differences have no condition-dependent model"
         )
+    try:
+        _ground(ground.id)
+    except ValueError as error:
+        raise prepare.RequestUnavailable(str(error)) from error
+    if model == "rigid_rotor_at_equilibrium_geometry" and (
+        problem := rotational_model_problem(
+            composition=ground.composition,
+            charge=ground.charge,
+        )
+    ):
+        raise prepare.RequestUnavailable(problem)
     parent = prepare.parent_path(inputs.get("endpoint_report"))
     job: dict = {"endpoint_report": parent, "state": ground.id}
-    if state.state.manifold == "vibrational":
-        if request.definition not in {
-            None,
-            "harmonic_fundamental",
-        } or not state.state.label.endswith("=1"):
-            raise prepare.RequestUnavailable(
-                "only assigned one-quantum harmonic levels are supported"
-            )
+    if model == "harmonic_fundamental":
         mode = state.state.label.removesuffix("=1")
         indices = _mode_indices(inputs.get("mode_indices", {}), request.target)
         job["vibrations"] = [{"mode": mode, "indices": indices}]
         if "mode_resolution_cm" in inputs:
             job["mode_resolution_cm"] = inputs["mode_resolution_cm"]
     else:
-        matched = re.fullmatch(r"v=0, J=(\d+)", state.state.label)
-        if (
-            request.definition not in {None, "rigid_rotor_at_equilibrium_geometry"}
-            or matched is None
-        ):
-            raise prepare.RequestUnavailable("the requested rigid-rotor level is not supported")
-        if "electronic_symmetry" not in inputs:
-            raise prepare.RequestUnavailable("specify the rotor electronic_symmetry", "needs_input")
-        job["rotation"] = {
-            "electronic_symmetry": inputs.get("electronic_symmetry"),
-            "J": [int(matched[1])],
-        }
+        job["rotation"] = _rotation_input(state, ground, inputs, parent)
     return job
+
+
+def _rotation_input(
+    state: StateCandidate, ground: StateCandidate, inputs: dict, parent: str
+) -> dict:
+    if "electronic_symmetry" not in inputs:
+        raise prepare.RequestUnavailable("specify the rotor electronic_symmetry", "needs_input")
+    symmetry = inputs["electronic_symmetry"]
+    if not isinstance(symmetry, str) or not symmetry.strip():
+        raise ValueError("electronic_symmetry must name the electronic symmetry")
+    archive, _ = read_endpoint_report(Path(parent), required_states=(ground.id,), stage="baseline")
+    endpoint = archive["states"].get(ground.id)
+    if endpoint is None:
+        raise ValueError(f"{ground.id}: the parent does not contain the required endpoint")
+    if endpoint.get("status") != "computed":
+        reason = endpoint.get("reason") or "the endpoint calculation did not complete"
+        raise prepare.RequestUnavailable(f"{ground.id}: {reason}", "failed")
+    if problem := rotational_model_problem(
+        composition=ground.composition,
+        charge=ground.charge,
+        multiplicity=endpoint["multiplicity"],
+        electronic_symmetry=symmetry,
+    ):
+        raise prepare.RequestUnavailable(problem)
+    return {
+        "electronic_symmetry": symmetry,
+        "J": [cast(int, rigid_rotor_quantum(state.state.label))],
+    }
 
 
 def _mode_indices(modes: object, target: str) -> object:
@@ -290,10 +411,17 @@ FILE_FIELDS = frozenset(["endpoint_report"])
 DESCRIPTION = "calculate assigned harmonic or rigid-rotor levels from an endpoint archive"
 
 
+def _component_model(request: DataRequest, state: StateCandidate | None) -> str | None:
+    """Select the actual assigned component model, independently of display axes.
+
+    A v/J description is rovibronic even when this model computes only the
+    explicitly requested rigid-rotor component. No omitted v, electronic term,
+    parity, coupling or population is supplied by this dispatch.
+    """
+    if request.quantity != "excitation_energy_eV":
+        return None
+    return level_component_model(state, request.definition)
+
+
 def supports(request: DataRequest) -> bool:
-    state = parse_state_id(request.target)
-    return (
-        request.quantity == "excitation_energy_eV"
-        and state is not None
-        and state.state.manifold in {"vibrational", "rotational"}
-    )
+    return _component_model(request, parse_state_id(request.target)) is not None

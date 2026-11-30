@@ -12,11 +12,12 @@ from acquire import http
 from acquire.operation import execute_job as acquire_job
 from acquire.operation import prepare_jobs as prepare_acquisition
 from acquire.sources import supports as acquisition_supports
-from reactgen import adopt, dnt, export, needs, yamlio
+from reactgen import RUN_MANIFEST_VERSION, adopt, export, yamlio
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult, PreparedJob
 from reactgen.evidence import EvidenceCatalog
-from reactgen.reaction_tables import reaction_table
+from reactgen.output import require_empty_output
+from reactgen.selection import NUMERICAL_QUANTITIES
 from reactgen.structure import physical_state_id
 from reactgen.views import view
 from reactgen_compute.operations import CalculationProcessError as CalculationProcessError
@@ -25,6 +26,7 @@ from reactgen_compute.resolver import prepare_jobs as prepare_calculation
 from reactgen_compute.resolver import supports as calculation_supports
 from reactgen_workflow import work
 from reactgen_workflow.config import Config, Provider
+from reactgen_workflow.produced_evidence import ProducedEvidence
 
 
 @dataclass(frozen=True)
@@ -40,38 +42,45 @@ class RunResult:
 def run(config: Config) -> RunResult:
     """Supply quantities, preserve source records, then publish one evaluated result."""
     _fresh_output(config)
-    paths = list(config.evidence)
-    if config.persist is not None:
-        config.persist.mkdir(parents=True, exist_ok=True)
-        if (config.persist / "species").is_dir() and config.persist not in paths:
-            paths.append(config.persist)
-    current = work.evaluate(config, EvidenceCatalog.load_paths(tuple(paths)))
+    initial = EvidenceCatalog.load_paths(config.evidence)
+    current = work.evaluate(config, initial)
+    supplied = ProducedEvidence(config.output)
     config.output.mkdir(parents=True, exist_ok=True)
     report = _initial_report(config, current)
     coverage: dict[tuple[str, str], DataAttempt] = {}
     try:
         with http.session():
-            current = _resolve(config, paths, current, coverage, report)
-        _finish(config, current, report, coverage)
+            current = _resolve(config, initial, supplied, current, coverage, report)
+        _finish(config, current, report, coverage, supplied)
     except Exception as error:
         # This boundary records an operation failure and re-raises it. It never
         # converts an implementation error into missing scientific evidence.
-        report.update(status="failed", error=str(error))
+        partial = isinstance(error, export.PartialOutputError)
+        report.update(status="incomplete" if partial else "failed", error=str(error))
         if report["providers"] and report["providers"][-1]["status"] == "running":
             report["providers"][-1].update(status="failed", reason=str(error))
-        _save(config.output / "run.yaml", report)
+        manifest = config.output / "run.yaml"
+        try:
+            _save(manifest, report)
+        except OSError as manifest_error:
+            if partial:
+                raise export.PartialOutputError(
+                    f"{error}; cannot publish run manifest at {manifest}: {manifest_error}"
+                ) from error
+            raise
         raise
     return RunResult(config.output, report)
 
 
 def _resolve(
     config: Config,
-    paths: list[Path],
+    initial: EvidenceCatalog,
+    supplied: ProducedEvidence,
     current: work.Work,
     coverage: dict[tuple[str, str], DataAttempt],
     report: dict,
 ) -> work.Work:
-    executions: dict[tuple[str, str], DataResult] = {}
+    executions: dict[tuple[str, str], tuple[DataResult, str | None]] = {}
     attempted: dict[tuple[str, str], str] = {}
     pending: dict[tuple[str, str], dict] = {}
     while True:
@@ -79,15 +88,29 @@ def _resolve(
         for provider in config.providers:
             if not provider.enabled:
                 continue
-            requests = tuple(
-                request
-                for request in work.needed(current, always=provider.when == "always")
-                if _supports(provider, request, current)
-            )
-            if not requests:
+            requested = work.needed(current, always=provider.when == "always")
+            if not requested:
                 continue
-            jobs, blocked = _prepare_pending(provider, requests, current, attempted)
-            for attempt in blocked:
+            requests = tuple(request for request in requested if _supports(provider, request))
+            unsupported = tuple(
+                DataAttempt(
+                    request,
+                    "not_supported",
+                    (
+                        "match collision datasets to the saved physical result separately; "
+                        "numerical matching does not update physical-analysis evidence"
+                        if request.quantity in NUMERICAL_QUANTITIES
+                        else "provider does not supply this physical target and quantity"
+                    ),
+                    provider.source or provider.operation,
+                )
+                for request in requested
+                if not _supports(provider, request)
+            )
+            jobs, blocked = (
+                _prepare_pending(provider, requests, current, attempted) if requests else ((), ())
+            )
+            for attempt in (*unsupported, *blocked):
                 coverage[provider.id, attempt.request.key] = attempt
                 pending[provider.id, attempt.request.key] = {
                     "id": provider.id,
@@ -99,11 +122,12 @@ def _resolve(
             for job in jobs:
                 identifier = provider.id, job.key
                 if identifier not in executions:
-                    result = _produce(config, provider, job, report)
-                    executions[identifier] = result
-                    changed = True
-                    current = _integrate(config, provider, result, paths, current, report)
-                result = executions[identifier].bind(job)
+                    executions[identifier] = _produce(config, provider, job, report)
+                produced, digest = executions[identifier]
+                result = produced.bind(job)
+                evaluated = _refresh(config, initial, supplied, current, result, digest)
+                changed |= evaluated is not current
+                current = evaluated
                 for attempt in result.attempts:
                     coverage[provider.id, attempt.request.key] = attempt
                     pending.pop((provider.id, attempt.request.key), None)
@@ -118,12 +142,59 @@ def _resolve(
                 )
                 _save(config.output / "run.yaml", report)
         if not changed:
-            report["preparation"] = [
-                row
-                for (_, request), row in pending.items()
-                if request in current.requests or request in current.forced_requests
-            ]
+            report["preparation"] = _current_preparation(config, current, pending, coverage)
             return current
+
+
+def _refresh(
+    config: Config,
+    initial: EvidenceCatalog,
+    supplied: ProducedEvidence,
+    current: work.Work,
+    result: DataResult,
+    digest: str | None,
+) -> work.Work:
+    if not supplied.add(result, digest):
+        return current
+    delta = EvidenceCatalog.from_snapshot(supplied.document(), config.output)
+    catalog = EvidenceCatalog.combine((initial, delta))
+    return (
+        work.evaluate(config, catalog)
+        if catalog.fingerprint != current.catalog.fingerprint
+        else current
+    )
+
+
+def _current_preparation(
+    config: Config,
+    current: work.Work,
+    pending: dict[tuple[str, str], dict],
+    coverage: dict[tuple[str, str], DataAttempt],
+) -> list[dict]:
+    """Keep only outstanding data work or an independently required operation."""
+    requests = current.requests | current.forced_requests
+    providers = {provider.id: provider for provider in config.providers}
+    preparation = []
+    for (provider_id, key), row in pending.items():
+        if key not in requests:
+            continue
+        provider = providers[provider_id]
+        if current.analysis.quantity_results[key].status in {"available", "not_applicable"} and (
+            not _forced_execution_required(provider, requests[key], coverage)
+        ):
+            continue
+        preparation.append(row)
+    return preparation
+
+
+def _forced_execution_required(
+    provider: Provider, request: DataRequest, coverage: dict[tuple[str, str], DataAttempt]
+) -> bool:
+    """An operation's authoritative outcome refines its coarse dispatch capability."""
+    if not provider.enabled or provider.when != "always":
+        return False
+    attempt = coverage.get((provider.id, request.key))
+    return attempt is None or attempt.status != "not_supported"
 
 
 def _prepare_pending(
@@ -148,29 +219,6 @@ def _prepare_pending(
     remaining = tuple(request for request in requests if request.key in pending)
     fresh, unavailable = _prepare(provider, remaining, current) if remaining else ((), ())
     return fresh, (*blocked, *unavailable)
-
-
-def _integrate(
-    config: Config,
-    provider: Provider,
-    result: DataResult,
-    paths: list[Path],
-    current: work.Work,
-    report: dict,
-) -> work.Work:
-    snapshot = result.artifacts.get("snapshot")
-    if snapshot is None:
-        return current
-    catalog = EvidenceCatalog.load_paths((*paths, snapshot))
-    _persist(config, provider, snapshot, catalog, report)
-    paths.append(snapshot)
-    if (
-        config.persist is not None
-        and (config.persist / "species").is_dir()
-        and config.persist not in paths
-    ):
-        paths.append(config.persist)
-    return work.evaluate(config, EvidenceCatalog.load_paths(tuple(paths)))
 
 
 def _prepare(
@@ -199,17 +247,23 @@ def _prepare(
     )
 
 
-def _supports(provider: Provider, request: DataRequest, current: work.Work) -> bool:
+def _supports(provider: Provider, request: DataRequest) -> bool:
+    # This loop enriches physical knowledge and re-analyzes it. Collision
+    # datasets belong to the subsequent matching step: merging them here can
+    # change candidates or energy claims through their parent declarations.
+    if request.quantity in NUMERICAL_QUANTITIES:
+        return False
     if provider.operation == "acquire":
         return acquisition_supports(provider.source or "", request)
     return calculation_supports(
         provider.operation.removeprefix("compute."),
         request,
-        candidates=current.analysis.candidates.reactions,
     )
 
 
-def _produce(config: Config, provider: Provider, job: PreparedJob, report: dict) -> DataResult:
+def _produce(
+    config: Config, provider: Provider, job: PreparedJob, report: dict
+) -> tuple[DataResult, str | None]:
     number = 1 + sum(row["id"] == provider.id for row in report["providers"])
     directory = config.output / "providers" / provider.id / str(number)
     row = {
@@ -225,11 +279,10 @@ def _produce(config: Config, provider: Provider, job: PreparedJob, report: dict)
     result = execute(job, directory)
     bound = result.bind(job)
     row["attempts"] = [attempt.document() for attempt in bound.attempts]
-    row["artifacts"] = {
-        name: _artifact(path, config.output) for name, path in result.artifacts.items()
-    }
+    artifacts = {name: _artifact(path, config.output) for name, path in result.artifacts.items()}
+    row["artifacts"] = artifacts
     row["status"] = result.status
-    return result
+    return result, artifacts.get("snapshot", {}).get("sha256")
 
 
 def _calculation_inputs(inputs: dict, current: work.Work) -> dict:
@@ -273,26 +326,22 @@ def _calculation_inputs(inputs: dict, current: work.Work) -> dict:
     return result
 
 
-def _persist(
-    config: Config, provider: Provider, snapshot: Path, catalog: EvidenceCatalog, report: dict
-) -> None:
-    if config.persist is None or not (
-        catalog.state_records or catalog.reaction_records or catalog.overlay_datasets
-    ):
-        return
-    # Only an actual scientific result is saved. A skipped or empty acquisition
-    # has no imaginary artifact for a separate persistence step to depend on.
-    source = yamlio.load(snapshot.read_bytes())
-    if not source.get("records"):
-        return
-    adoption = adopt.adopt(snapshot, config.persist)
-    report["persistence"].append({"provider": provider.id, **asdict(adoption)})
+def _persist(registry: Path, snapshot: Path, digest: str, row: dict) -> None:
+    try:
+        registry.mkdir(parents=True, exist_ok=True)
+        adoption = adopt.adopt(snapshot, registry, expected_sha256=digest)
+    except adopt.AdoptionRecoveryError as error:
+        row.update(status="recovery_required", reason=str(error))
+        raise
+    except (OSError, adopt.AdoptionConflict) as error:
+        row.update(status="failed", reason=str(error))
+    else:
+        row.update(status="incomplete" if adoption.unplaced else "completed", **asdict(adoption))
 
 
 def _fresh_output(config: Config) -> None:
     output = config.output
-    if output.exists() and (not output.is_dir() or any(output.iterdir())):
-        raise ValueError(f"run output must be a new or empty directory: {output}")
+    require_empty_output(output)
     for source in (config.path, *config.evidence, *config.input_files):
         if source == output or output in source.parents:
             raise ValueError("run output cannot contain its inputs")
@@ -312,12 +361,12 @@ def _initial_report(config: Config, current: work.Work) -> dict:
         path.write_bytes(raw)
         inputs.append({"source": str(source), **_artifact(path, config.output)})
     return {
-        "format": 3,
+        "format": RUN_MANIFEST_VERSION,
         "status": "running",
         "config": _artifact(original, config.output),
         "inputs": inputs,
-        "case": config.case.document(),
         "evidence": [str(path) for path in config.evidence],
+        "evidence_inputs": [item.document() for item in current.catalog.input_files],
         "initial_evidence_fingerprint": current.catalog.fingerprint,
         "providers": [],
         "coverage": {},
@@ -330,101 +379,76 @@ def _finish(
     current: work.Work,
     report: dict,
     coverage: dict[tuple[str, str], DataAttempt],
+    supplied: ProducedEvidence,
 ) -> None:
-    payload = export.write(config.output / "result", current.analysis)
-    decision = current.delivery
-    by_id = {row["id"]: row for row in payload["reactions"]}
-    selected = [by_id[row["id"]] for row in decision.reactions]
-    excluded = decision.excluded
-    destination = config.output / "selected"
-    export.write_tables(destination, {"reactions.csv": reaction_table(payload, reactions=selected)})
-    outcomes = current.outcomes
-    values = {name: outcomes[name] for name in current.goals}
-    _save(
-        destination / "data.yaml",
-        _quantity_delivery(current, payload, values),
-    )
-    _save(
-        destination / "reactions.yaml",
-        {
-            "source_result": "../result/result.yaml",
-            "quantities": "data.yaml",
-            "selection": config.selection,
-            "reactions": selected,
-            "reaction_ids": [row["id"] for row in selected],
-        },
-    )
-    summary = needs.build(
-        payload, detail=True, reactions=[by_id[row["id"]] for row in current.scope]
-    )
-    summary["required_quantities"] = [
-        value for value in values.values() if value["status"] != "available"
-    ]
-    _save(config.output / "needs.yaml", summary)
-    _write_views(config, payload, selected)
-    report["requirements"] = values
-    report["unresolved_selection_targets"] = current.pending_targets
-    report["selection_pending"] = current.selection_pending
-    report["excluded_from_delivery"] = excluded
-    report["delivery"] = decision.document()
-    report["generation"] = payload["metadata"]["generation"]
+    canonical = config.output / "result" / "result.yaml"
+    publication_error = None
+    try:
+        payload = export.write(canonical.parent, current.analysis)
+    except export.PartialOutputError as error:
+        publication_error = error
+    try:
+        report["artifacts"] = {"result": _artifact(canonical, config.output)}
+        persistence: dict = {"registry": str(config.persist), "status": "pending"}
+        if config.persist is not None and supplied.has_records:
+            report["persistence"].append(persistence)
+        _finish_report(config, current, report, coverage)
+        if supplied.has_records:
+            snapshot = config.output / "evidence-supplement.yaml"
+            digest = _publish_supplement(snapshot, supplied)
+            report["artifacts"]["supplement"] = {"path": snapshot.name, "sha256": digest}
+            if config.persist is not None:
+                _persist(config.persist, snapshot, digest, persistence)
+                _finish_report(config, current, report, coverage)
+        if publication_error is not None:
+            raise publication_error
+        _write_views(config, payload)
+        _save(config.output / "run.yaml", report)
+    except OSError as error:
+        for row in report["persistence"]:
+            if row["status"] == "pending":
+                row.update(status="failed", reason=str(error))
+        raise export.PartialOutputError(
+            f"canonical result saved at {canonical}; run outputs incomplete: {error}"
+        ) from error
+
+
+def _publish_supplement(snapshot: Path, supplied: ProducedEvidence) -> str:
+    try:
+        document = supplied.document(recheck_originals=True)
+    except ValueError as error:
+        raise OSError(f"cannot publish the evidence supplement: {error}") from error
+    return _save(snapshot, document)
+
+
+def _finish_report(
+    config: Config,
+    current: work.Work,
+    report: dict,
+    coverage: dict[tuple[str, str], DataAttempt],
+) -> None:
     report["final_evidence_fingerprint"] = current.catalog.fingerprint
-    report["selection"] = {
-        "criteria": config.selection,
-        "reaction_ids": [row["id"] for row in selected],
-    }
     report["completion"] = {
-        **decision.completion,
+        **current.delivery.completion,
         "generation": current.analysis.candidates.complete,
-        "persistence": not any(row["unplaced"] for row in report["persistence"]),
+        "persistence": all(row["status"] == "completed" for row in report["persistence"]),
         "forced_providers": all(
             (attempt := coverage.get((provider.id, request.key))) is not None
             and attempt.status == "produced"
             for provider in config.providers
             if provider.enabled and provider.when == "always"
             for request in work.needed(current, always=True)
-            if _supports(provider, request, current)
+            if _forced_execution_required(provider, request, coverage)
         ),
     }
     report["status"] = "complete" if all(report["completion"].values()) else "incomplete"
-    report["artifacts"] = {
-        name: _artifact(config.output / file, config.output)
-        for name, file in {
-            "result": "result/result.yaml",
-            "reactions": "selected/reactions.yaml",
-            "data": "selected/data.yaml",
-            "csv": "selected/reactions.csv",
-            "needs": "needs.yaml",
-        }.items()
-    }
-    _save(config.output / "run.yaml", report)
 
 
-def _quantity_delivery(current: work.Work, payload: dict, values: dict[str, dict]) -> dict:
-    # The canonical result owns every requested quantity and its scientific
-    # originals, including foreign targets and unsuccessful source choices.
-    return {
-        "source_result": "../result/result.yaml",
-        "conditions": payload["input"]["conditions"],
-        "data_selection": current.data_selection.document(),
-        "quantities": [value for value in values.values() if value["status"] == "available"],
-    }
-
-
-def _write_views(config: Config, payload: dict, selected: list[dict]) -> None:
+def _write_views(config: Config, payload: dict) -> None:
     for index, options in enumerate(config.views, 1):
         destination = config.output / "views" / str(index)
         if options["kind"] == "dnt":
-            inputs = dnt.dnt_inputs(
-                payload, reactions=selected, selection=yamlio.dump(config.selection)
-            )
-            export.write_tables(
-                destination,
-                {
-                    "dnt_inputs.yaml": yamlio.dump(inputs, sort_keys=False, allow_unicode=True),
-                    **dnt.dnt_tables(payload, inputs),
-                },
-            )
+            export.write_dnt(destination, payload, scope="delivered")
         else:
             query = {key: value for key, value in options.items() if key != "kind"}
             if "seeds" in query:
@@ -433,8 +457,7 @@ def _write_views(config: Config, payload: dict, selected: list[dict]) -> None:
                 payload,
                 destination,
                 options["kind"],
-                reactions=selected,
-                selection=yamlio.dump(config.selection),
+                scope="delivered",
                 **query,
             )
 
@@ -449,16 +472,18 @@ def _artifact(path: Path, root: Path) -> dict[str, str]:
     }
 
 
-def _save(path: Path, document: dict) -> None:
+def _save(path: Path, document: dict) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
+    content = yamlio.dump(document, sort_keys=False, allow_unicode=True).encode()
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, prefix=".run-", suffix=".tmp", delete=False
+            dir=path.parent, prefix=".run-", suffix=".tmp", delete=False
         ) as stream:
             temporary = Path(stream.name)
-            stream.write(yamlio.dump(document, sort_keys=False, allow_unicode=True))
+            stream.write(content)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+    return sha256(content).hexdigest()
