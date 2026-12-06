@@ -12,6 +12,23 @@ metadata:
   source_state_label: X
 phase: gas
 records:
+- species: F@ground
+  phase: gas
+  state: {kind: ground, scope: level, label: '', lifetime_class: unspecified}
+  record_id: nist-handbook:F-ground-term
+  configuration: 2s2 2p5
+  term: 2P°
+  J: '3/2'
+  parity: odd
+  status: reviewed
+  tier: reviewed
+  method: evaluated
+  review_scope: [electronic_state_assignment]
+  source:
+    provider: NIST
+    collection: SRD108
+    citation: NIST Handbook of Basic Atomic Spectroscopic Data, fluorine ground level
+    url: https://physics.nist.gov/PhysRefData/Handbook/Tables/fluorinetable5.htm
 - J: 3/2
   existence: confirmed
   existence_source: NIST Atomic Spectra Database, F I ground level 2P°3/2; https://physics.nist.gov/PhysRefData/Handbook/Tables/fluorinetable5.htm

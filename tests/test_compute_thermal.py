@@ -10,7 +10,7 @@ import pytest
 from reactgen import yamlio
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import DataRequest
+from reactgen.data_requests import RRHO_STATE_POINTS, DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 from reactgen.selection import DataSelection, QuantitySelection
@@ -111,7 +111,10 @@ def test_thermal_cli_normalizes_state_spelling_and_qualifies_the_retained_raw_in
         limits=Limits(max_depth=1, max_atoms=2),
         screening=Screening(layers=(), families=("neutral",), processes=("dissociation",)),
         data_selection=DataSelection(
-            quantities={"delta_h_standard_eV": QuantitySelection(use="checked_calculation")}
+            quantities={
+                q: QuantitySelection(use="checked_calculation")
+                for q in ("delta_h_standard_eV", *RRHO_STATE_POINTS)
+            }
         ),
     )
     quantity = analyze(case, EvidenceCatalog.load_paths((out / "snapshot.yaml",))).query(
@@ -119,6 +122,69 @@ def test_thermal_cli_normalizes_state_spelling_and_qualifies_the_retained_raw_in
     )
     assert quantity.status == "available"
     assert quantity.document()["value"] == pytest.approx(report["delta_h_standard_eV"])
+
+    # Independent ground-state point queries retain their own T, p and source.
+    result = analyze(case, EvidenceCatalog.load_paths((out / "snapshot.yaml",)))
+    points = {}
+    for state in canonical:
+        points[state] = {}
+        for q, (field, unit) in RRHO_STATE_POINTS.items():
+            observation = result.query(DataRequest(state, q)).document()
+            assert observation["status"] == "available", observation
+            assert observation["unit"] == unit
+            assert observation["value"] == report["states"][state][field]
+            assert observation["selected_record_refs"]
+            points[state][field] = observation["value"]
+        mismatch = result.query(
+            DataRequest(state, "rrho_enthalpy_increment_eV", conditions={"gas_temperature_K": 400})
+        )
+        assert mismatch.status == "unavailable"
+    for field, quantity in (
+        ("enthalpy_increment_eV", "delta_h_standard_eV"),
+        ("gibbs_increment_eV", "delta_g_standard_eV"),
+    ):
+        assert sum(
+            (p["e0_eV"] + p[field]) * report["states"][state]["coefficient"]
+            for state, p in points.items()
+        ) == pytest.approx(report[quantity])
+    state_job = {k: v for k, v in job_data.items() if k not in {"equation", "process", "states"}}
+    state_job.update(state=names[0], states={names[0]: job_data["states"][names[0]]})
+    isolated_path = tmp_path / "state.yaml"
+    isolated_path.write_text(yamlio.dump(state_job), encoding="utf-8")
+    standalone = tmp_path / "state-only"
+    assert main(["thermal", str(isolated_path), "--out", str(standalone)]) == 0
+    (only,) = yamlio.load((standalone / "snapshot.yaml").read_bytes())["records"]
+    assert only["species"] == molecular_id
+    assert only["properties"].keys() == RRHO_STATE_POINTS.keys()
+    state_result = analyze(case, EvidenceCatalog.load_paths((standalone / "snapshot.yaml",)))
+    assert (
+        state_result.query(DataRequest(molecular_id, "rrho_entropy_eV_per_K")).document()["value"]
+        == points[molecular_id]["entropy_eV_per_K"]
+    )
+
+    for outside in ("e", "Ar@4s;scope=group"):
+        assert state_result.query(DataRequest(outside, "rrho_entropy_eV_per_K")).status in {
+            "not_supported",
+            "identity_unresolved",
+        }
+    snapshot_file = standalone / "snapshot.yaml"
+    staged = yamlio.load(snapshot_file.read_bytes())
+    staged["records"][0]["properties"]["rrho_entropy_eV_per_K"]["value"] *= 2
+    snapshot_file.write_text(yamlio.dump(staged), encoding="utf-8")
+    modified = analyze(case, EvidenceCatalog.load_paths((snapshot_file,)))
+    assert (
+        modified.query(DataRequest(molecular_id, "rrho_entropy_eV_per_K")).status == "unavailable"
+    )
+    assert (
+        modified.query(DataRequest(molecular_id, "rrho_enthalpy_increment_eV")).status
+        == "available"
+    )
+    (standalone / "thermal-input.yaml").unlink()
+    missing = analyze(case, EvidenceCatalog.load_paths((snapshot_file,)))
+    assert (
+        missing.query(DataRequest(molecular_id, "rrho_enthalpy_increment_eV")).status
+        == "unavailable"
+    )
 
     duplicate = tmp_path / "duplicate.yaml"
     duplicate.write_text(
@@ -256,7 +322,8 @@ def test_thermal_checks_only_contributing_archives_and_rejects_a_changed_total(t
     assert result["endpoint_report"]["electronic_model"] == report["model"]
     pending = yamlio.load((output / "snapshot.yaml").read_bytes())
     assert pending["candidate_scope"] == "reference_only"
-    (record,) = pending["records"]
+    (record,) = [r for r in pending["records"] if "reaction" in r]
+    assert {r["species"] for r in pending["records"] if "species" in r} == set(request["states"])
     assert record["reaction"] == request["equation"]
     assert record["type"] == result["process"] == request["process"]
     assert record["status"] == "imported"

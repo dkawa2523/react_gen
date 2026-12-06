@@ -24,6 +24,7 @@ from reactgen.records import (
     StateRecord,
     Validity,
 )
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.structure import bind_structure
 
@@ -33,7 +34,7 @@ def selected_result(equal_values: bool = False, mode: str = "prefer"):
         "sample",
         ("Ar",),
         supplies=("e",),
-        screening=Screening(layers=("kinetics", "reaction_evidence")),
+        screening=Screening(layers=("rate_coefficient", "reaction_evidence")),
         conditions=Conditions(gas_temperature_K=300),
         limits=Limits(max_atoms=1, max_depth=1),
     )
@@ -99,7 +100,7 @@ def test_cli_api_shape_and_saved_number_share_the_selection(
     assert quantity["selection_policy"] == request["quantities"]["rate_coefficient"]
     assert use["disagreements"] == ["lab-b-rate"]
     assert reaction["assessments"]["reaction_evidence"]["verdict"] == "unknown"
-    assert reaction["assessments"]["kinetics"]["verdict"] == "pass"
+    assert reaction["assessments"]["rate_coefficient"]["verdict"] == "pass"
     assert "source_declaration" in reaction["evidence"]["overlay_datasets"][0]
     assert (
         main(["records", str(tmp_path), "--target", target, "--quantity", "rate_coefficient"]) == 0
@@ -122,7 +123,7 @@ def test_saved_disagreement_must_refer_to_a_dataset() -> None:
     next(item for item in document["reactions"] if item["id"] == target)
     saved_quantities(document, target)["rate_coefficient"]["disagreements"] = ["not-a-dataset"]
     with pytest.raises(ValueError, match="disagreement"):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize("reverse_records", [False, True])
@@ -212,7 +213,7 @@ def test_reference_and_total_internal_differences_keep_independent_exact_policie
         "record": "origin-a",
     }
     with pytest.raises(ValueError, match="policy|selection"):
-        export.validate(forged)
+        validate_result(forged)
 
 
 def test_exact_property_policy_uses_the_bound_query_point_without_changing_the_case(tmp_path):
@@ -361,7 +362,7 @@ def test_known_pair_policy_governs_physical_consumers_and_retains_the_pair(
         binding["record_inputs"][0]["record_ref"] = bare["selected_record_refs"][0]
         binding["basis"] = ["fallback"]
         with pytest.raises(ValueError, match="policy|selection|qualification"):
-            export.validate(forged)
+            validate_result(forged)
 
 
 @pytest.mark.parametrize("selected_value", [0.5, -0.5])
@@ -488,7 +489,7 @@ def test_duplicate_dataset_identity_conflict_can_be_saved(tmp_path: Path) -> Non
             "sample",
             ("Ar",),
             supplies=("e",),
-            screening=Screening(layers=("kinetics", "reaction_evidence")),
+            screening=Screening(layers=("rate_coefficient", "reaction_evidence")),
             conditions=Conditions(gas_temperature_K=300),
             limits=Limits(max_atoms=1, max_depth=1),
         ),
@@ -509,7 +510,7 @@ def test_saved_equal_value_does_not_bypass_the_source_request(mode: str) -> None
     next(item for item in document["reactions"] if item["id"] == target)
     saved_quantities(document, target)["rate_coefficient"]["dataset_id"] = "lab-b-rate"
     with pytest.raises(ValueError, match="restrictions|priority"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_saved_kind_must_describe_the_selected_scientific_record() -> None:
@@ -528,7 +529,7 @@ def test_saved_kind_must_describe_the_selected_scientific_record() -> None:
     assert saved_quantities(document, target)["rate_coefficient"]["status"] == "needs_input"
     saved_quantities(document, target)["rate_coefficient"]["kind"] = "sticking_coefficient"
     with pytest.raises(ValueError, match="quantity contradicts"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_unsupported_native_quantity_keeps_its_declaration_without_a_rate_claim(tmp_path) -> None:

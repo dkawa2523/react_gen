@@ -6,14 +6,19 @@ from pathlib import Path
 
 import pytest
 
-from reactgen import adopt, export, ingest, numeric, records, yamlio
+from reactgen import adopt, export, ingest, records, yamlio
 from reactgen.case import Case, Conditions, Limits
 from reactgen.data_requests import DataRequest, baseline_quantity_index
-from reactgen.evidence import EvidenceCatalog, ReactionEvidence, snapshot_reaction
+from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
 from reactgen.numeric import data_use, table_points
 from reactgen.pipeline import analyze
-from reactgen.records import AssetReference, dataset_payload, normalized_dataset
+from reactgen.records import (
+    AssetReference,
+    dataset_payload,
+    normalized_dataset,
+    parse_reaction_record,
+)
 from reactgen.registry import Registry, registry_reaction_candidate
 
 TABLE = b"temperature_K,k_m3_s\n300,1e-15\n500,2e-15\n"
@@ -62,6 +67,96 @@ def write(path: Path, document: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yamlio.dump(document), encoding="utf-8")
     return path
+
+
+def test_table_point_evaluation_retains_the_declared_knots_and_small_rates(tmp_path):
+    path = tmp_path / "rates.csv"
+    path.write_text("300,1e-12\n400,1e-30\n500,2e-30\n", encoding="utf-8")
+    source = normalized_dataset(record(path.name), base=tmp_path)
+    evidence = ReactionEvidence(overlay_datasets=(source,))
+    for temperature, expected in ((300, 1e-12), (400, 1e-30), (450, 1.5e-30), (500, 2e-30)):
+        result = data_use(REACTION, evidence, Conditions(gas_temperature_K=temperature))
+        assert result.status == "coefficient"
+        if temperature == 450:
+            assert result.value == pytest.approx(expected, rel=1e-14, abs=0)
+        else:
+            assert result.value == expected
+    assert data_use(REACTION, evidence, Conditions(gas_temperature_K=501)).value is None
+
+
+def test_small_interpolation_weight_preserves_a_representable_result(tmp_path):
+    path = tmp_path / "rates.csv"
+    declaration = record(path.name)
+    declaration["validity"].update(minimum=0, maximum=1e200)
+    conditions = Conditions(gas_temperature_K=1e-200)
+    # For y=x the interpolated ordinate equals the query even when x/width
+    # rounds to zero. For y=x/1e200 the result itself rounds to zero.
+    for end_value, expected in ((1e200, 1e-200), (1, None), (0, 0)):
+        path.write_text(f"0,0\n1e200,{end_value}\n", encoding="utf-8")
+        source = normalized_dataset(declaration, base=tmp_path)
+        result = data_use(REACTION, ReactionEvidence(overlay_datasets=(source,)), conditions)
+        assert result.value == expected
+        if expected is None:
+            assert result.datasets[0].status == "unavailable"
+            assert any(r.quantity == "numerical_evaluation_range" for r in result.requirements)
+    path.write_text("0,1e-400\n1e200,0\n", encoding="utf-8")
+    source = normalized_dataset(declaration, base=tmp_path)
+    result = data_use(REACTION, ReactionEvidence(overlay_datasets=(source,)), conditions)
+    assert result.datasets[0].status == "invalid"
+    assert result.value is None
+
+
+def test_curve_comparison_uses_verified_tables_without_rereading_per_sample(tmp_path, monkeypatch):
+    paths = [tmp_path / "a.csv", tmp_path / "b.csv"]
+    original_read = Path.read_bytes
+    reads = []
+
+    def counted_read(path):
+        if path in paths:
+            reads.append(path)
+        return original_read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted_read)
+    counts = []
+    for size, different in ((8, False), (128, False), (128, True)):
+        datasets = []
+        for index, path in enumerate(paths):
+            path.write_text(
+                "".join(
+                    f"{x},{2e-20 if different and index and x == 7 else 1e-20}\n"
+                    for x in range(1, size + 1)
+                ),
+                encoding="utf-8",
+            )
+            declaration = record(path.name) | {
+                "id": path.stem,
+                "kind": "cross_section",
+                "observable": "elastic",
+                "review_scope": ["cross_section"],
+                "unit": "m2",
+                "independent_variable": "collision_energy",
+                "validity": {
+                    "quantity": "collision_energy",
+                    "minimum": 1,
+                    "maximum": size,
+                    "unit": "eV",
+                },
+            }
+            datasets.append(normalized_dataset(declaration, base=tmp_path))
+        reads.clear()
+        outcome = data_use(
+            REACTION,
+            ReactionEvidence(overlay_datasets=tuple(datasets)),
+            Conditions(),
+            native_quantity="cross_section",
+        )
+        assert (outcome.status == "conflict") == different
+        if not different:
+            assert outcome.dataset_id in {"a", "b"}
+            counts.append(len(reads))
+        else:
+            assert set(outcome.disagreements) == {"a", "b"}
+    assert 0 < counts[0] == counts[1]
 
 
 def registry(root: Path) -> Path:
@@ -127,13 +222,15 @@ def test_change_during_evaluation_is_invalid_rather_than_missing_user_input(tmp_
     path = tmp_path / "curve.csv"
     path.write_bytes(TABLE)
     dataset = normalized_dataset(record(path.name), base=tmp_path)
-    original = numeric._value
+    original = Path.read_bytes
 
-    def change_before_evaluation(dataset, conditions, energy):
-        path.write_bytes(CHANGED)
-        return original(dataset, conditions, energy)
+    def change_after_read(target):
+        content = original(target)
+        if target == path:
+            target.write_bytes(CHANGED)
+        return content
 
-    monkeypatch.setattr(numeric, "_value", change_before_evaluation)
+    monkeypatch.setattr(Path, "read_bytes", change_after_read)
     result = use(dataset)
     assert result.value is None
     assert result.datasets[0].status == "invalid"
@@ -364,15 +461,15 @@ def test_mixed_ingest_and_adoption_preserve_relocated_acquisitions_and_repeat(tm
 )
 def test_anonymous_mixed_claims_keep_scientific_differences_in_their_identity(changed):
     entry = record("curve.csv") | {"source": {"provider": "laboratory"}}
-    first = snapshot_reaction(entry, datasets=())
-    second = snapshot_reaction(entry | changed, datasets=())
+    first = parse_reaction_record(entry, datasets=())
+    second = parse_reaction_record(entry | changed, datasets=())
     assert first.id != second.id
 
 
 def test_anonymous_mixed_claim_identity_ignores_only_independent_quantity_fields():
     entry = record("first.csv") | {"source": {"provider": "laboratory"}}
-    first = snapshot_reaction(entry, datasets=())
-    second = snapshot_reaction(
+    first = parse_reaction_record(entry, datasets=())
+    second = parse_reaction_record(
         entry | {"asset": "second.csv", "parameters": {"value": 99}}, datasets=()
     )
     assert first.id == second.id

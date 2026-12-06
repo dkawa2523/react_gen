@@ -167,12 +167,15 @@ def acquire_page(inputs: dict, data: Acquired) -> tuple[list[Listed], tuple[str,
     else:
         got = download.fetch(LIST_URL, expect="html")
         attempts: list[dict] = []
+        if got.body is not None:
+            data.raw = snapshot.raw_input("cccbdb.html", got.body)
         if got.response is not None:
-            data.pages, attempts = http_originals((got.response,), "nist_cccbdb")
-        if got.body is None:
+            data.pages, attempts = http_originals(
+                (got.response,), "nist_cccbdb", (data.raw,) if data.raw else ()
+            )
+        if data.raw is None:
             data.source["acquisition"] = {"http_attempts": attempts}
             return [], source_issue(got, got.error or "no CCCBDB response body")
-        data.raw = snapshot.raw_input("cccbdb.html", got.body)
         data.raw[1]["source_manifest"] = {
             "provider": "nist_cccbdb",
             "requested_url": LIST_URL,

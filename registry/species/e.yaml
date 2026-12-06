@@ -1,0 +1,25 @@
+id: e
+composition: {}
+charge: -1
+phase: gas
+classes: [electron]
+candidate_scope: reference_only
+state: {kind: electron, scope: level, label: electron}
+records:
+  - record_id: CODATA2022:electron_mass_u
+    source:
+      provider: CODATA
+      citation: "CODATA recommended values of the fundamental physical constants: 2022, Table XXXIII"
+      url: https://doi.org/10.1103/RevModPhys.97.025002
+    status: reviewed
+    tier: reviewed
+    method: evaluated
+    review_scope: [mass_amu]
+    properties:
+      mass_amu:
+        value: 0.0005485799090441
+        unit: u
+        uncertainty: {absolute: 9.7e-15}
+        method: evaluated
+        tier: reviewed
+        review_scope: [mass_amu]

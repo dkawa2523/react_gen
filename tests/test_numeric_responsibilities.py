@@ -8,11 +8,11 @@ from quantity_helpers import saved_quantities
 
 from reactgen import export, needs
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
-from reactgen.evidence import EvidenceCatalog, ReactionEvidence, snapshot_reaction
+from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
-from reactgen.numeric import assess_dataset, data_use, table_points
+from reactgen.numeric import data_use, table_points
 from reactgen.pipeline import analyze
-from reactgen.records import NumericDataset, normalized_dataset
+from reactgen.records import NumericDataset, normalized_dataset, parse_reaction_record
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.units import EV_PER_K
 
@@ -85,7 +85,7 @@ def test_unrepresentable_positive_rate_is_a_calculation_limit_after_roundtrip(
         ("Ar",),
         Conditions(gas_temperature_K=1000),
         supplies=("e",),
-        screening=Screening(layers=("kinetics",)),
+        screening=Screening(layers=("rate_coefficient",)),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     initial = analyze(case, EvidenceCatalog())
@@ -110,7 +110,7 @@ def test_unrepresentable_positive_rate_is_a_calculation_limit_after_roundtrip(
     native = saved_quantities(saved, item["id"])["rate_coefficient"]["datasets"][0]
     assert native["status"] == "unavailable"
     assert native["blocking_causes"] == ["model_unsupported"]
-    assert item["assessments"]["kinetics"]["verdict"] == "unknown"
+    assert item["assessments"]["rate_coefficient"]["verdict"] == "unknown"
     work = needs.build(saved, detail=True)["work_details"]
     assert any(
         item["responsibility"] == "external_models"
@@ -160,17 +160,16 @@ def test_native_curve_does_not_imply_a_point_query_or_distribution(energy) -> No
     source = curve()
     conditions = Conditions(electron_energy_eV=energy)
     evidence = ReactionEvidence(overlay_datasets=(source,))
-    native = assess_dataset(source, REACTION, evidence, conditions)
+    use = data_use(REACTION, evidence, conditions)
+    (native,) = use.datasets
     assert native.status == "valid"
     assert native.kind == "cross_section"
     assert native.observable == "elastic"
     assert native.value is None
     assert native.requirements == ()
     assert "scalar point" in native.scope
-    use = data_use(REACTION, evidence, conditions)
     assert use.status == "needs_transform"
     assert use.value is None
-    assert use.datasets == (native,)
     assert {(item.responsibility, item.quantity) for item in use.requirements} == {
         ("external_models", "electron_energy_distribution"),
         ("transforms", "eedf_integration"),
@@ -192,7 +191,7 @@ def test_curve_threshold_comparison_requires_a_common_collision_coordinate(
 ) -> None:
     equation = f"Ar + {pair} -> Ar+ + {pair} + e"
     reaction = RequestedReaction(equation, "collision_ionization").candidate
-    record = snapshot_reaction(
+    record = parse_reaction_record(
         {
             "reaction": equation,
             "type": reaction.process,
@@ -224,7 +223,9 @@ def test_curve_threshold_comparison_requires_a_common_collision_coordinate(
             "unresolved_conditions": {"energy_frame": "com"},
         },
     )
-    native = assess_dataset(source, reaction, ReactionEvidence((record,)), Conditions())
+    (native,) = data_use(
+        reaction, ReactionEvidence((record,), overlay_datasets=(source,)), Conditions()
+    ).datasets
     assert (native.status == "invalid") is excluded
     assert ("below the" in native.reason) is excluded
 
@@ -455,7 +456,9 @@ def test_native_missing_conditions_record_the_actual_input_boundary_once() -> No
         parameter_units={"Ea": "eV"},
         reference_temperature_K=300,
     )
-    native = assess_dataset(source, REACTION, ReactionEvidence(), Conditions())
+    (native,) = data_use(
+        REACTION, ReactionEvidence(overlay_datasets=(source,)), Conditions()
+    ).datasets
     assert native.status == "needs_input"
     assert len(native.requirements) == 1
     missing = native.requirements[0]

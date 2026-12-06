@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
 
 from reactgen import yamlio
 from reactgen.data_requests import (
@@ -25,10 +26,32 @@ def bind_inputs(operation: str, inputs: dict, base: Path) -> dict:
     producer = operations.PRODUCERS[operation]
     return {
         key: str((base / value).resolve())
-        if key in producer.FILE_FIELDS and isinstance(value, str)
+        if key in producer.FILE_FIELDS and isinstance(value, str) and value.strip()
         else value
         for key, value in inputs.items()
     }
+
+
+def bind_shared_states(operation: str, inputs: dict, states: dict[str, dict]) -> dict:
+    """Project one state catalog onto the physical fields consumed by this producer."""
+    if "states" in inputs:
+        raise ValueError("specify state inputs once in calculations.states")
+    if operation == "levels":
+        return inputs
+    if operation == "thermal" and "endpoint_report" not in inputs:
+        return inputs | {"states": states}
+    # A thermal calculation from an archive consumes statistical weights.
+    # Producers calculating endpoints instead consume geometry and electronic input.
+    statistics_only = operation == "thermal"
+    selected = {
+        state: {
+            name: value
+            for name, value in declared.items()
+            if (name in thermal_jobs.STATISTICAL_FIELDS) == statistics_only
+        }
+        for state, declared in states.items()
+    }
+    return inputs | {"states": {state: fields for state, fields in selected.items() if fields}}
 
 
 def supports(
@@ -40,6 +63,79 @@ def supports(
     return producer is not None and producer.supports(request)
 
 
+def _model_states(
+    operation: str, request: DataRequest, inputs: dict, candidates: Mapping[str, ReactionCandidate]
+) -> set[str]:
+    """Bind the model's physical subject before preparing jobs or opening an archive."""
+    if operation == "endpoints":
+        quantity = prepare.endpoint_projection(request, inputs, candidates)
+        return prepare.endpoint_targets(quantity)
+    if operation == "thermal":
+        point = thermal_jobs.thermal_request(request, candidates)
+        if not inputs.get("endpoint_report"):
+            return set(thermal_jobs.thermal.contributing_states(point))
+    elif operation == "electronic":
+        from reactgen_compute import electronic
+
+        return {state.id for state in electronic.term_gap_targets(request, inputs)}
+    elif operation == "barrier":
+        from reactgen_compute import path
+
+        path.validate_barrier_request(request)
+        _, sides = path.barrier_subject(request.target, candidates)
+        return {s for side in sides.values() for s in side}
+    elif operation == "levels":
+        from reactgen_compute import levels
+
+        levels.level_subject(request)
+    return set()
+
+
+def applicable_request(
+    operation: str, request: DataRequest, inputs: dict, candidates: Mapping[str, ReactionCandidate]
+) -> bool:
+    """General operations skip known model exclusions and keep unresolved prerequisites."""
+    if not supports(operation, request):
+        return False
+    try:
+        _model_states(operation, request, inputs, candidates)
+    except prepare.RequestUnavailable as error:
+        return error.status != "not_supported"
+    return True
+
+
+def assignment_targets(
+    operation: str, request: DataRequest, inputs: dict, candidates: Mapping[str, ReactionCandidate]
+) -> set[str]:
+    """Physical states whose electronic inputs this calculation consumes."""
+    if not supports(operation, request):
+        return set()
+    try:
+        return _model_states(operation, request, inputs, candidates)
+    except prepare.RequestUnavailable:
+        return set()
+
+
+def _preparer(operation: str) -> ModuleType:
+    if operation == "endpoints":
+        return prepare
+    if operation == "thermal":
+        return thermal_jobs
+    if operation not in operations.PRODUCERS:
+        raise ValueError(f"unknown calculation operation: {operation}")
+    return operations.PRODUCERS[operation]
+
+
+def validate_settings(operation: str, inputs: dict, resources: dict | None = None) -> None:
+    """Validate an explicit provider declaration without selecting targets or starting an engine."""
+    preparer = _preparer(operation)
+    preparer.validate_inputs(inputs)
+    resource_operation = (
+        "endpoints" if operation == "thermal" and "endpoint_report" not in inputs else operation
+    )
+    operations.validated_resources(resource_operation, resources)
+
+
 def prepare_jobs(
     operation: str,
     requests: tuple[DataRequest, ...],
@@ -49,12 +145,9 @@ def prepare_jobs(
     candidates: Mapping[str, ReactionCandidate] | None = None,
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
     """Prepare concrete operations without loading geometries or executing native code."""
-    if operation not in operations.OPERATIONS:
-        raise ValueError(f"unknown calculation operation: {operation}")
     if not isinstance(inputs, dict) or any(not isinstance(item, DataRequest) for item in requests):
         raise ValueError("calculation inputs and physical requests must be validated mappings")
-    if operation != "thermal":
-        operations.validated_resources(operation, resources)
+    validate_settings(operation, inputs, resources)
     requested = {item.key: item for item in map(normalize_request, requests)}
     active, blocked = [], []
     for request in requested.values():
@@ -68,30 +161,41 @@ def prepare_jobs(
             )
     if not active:
         return (), tuple(blocked)
-    jobs, pending = _prepare_operation(
-        operation, tuple(active), inputs, resources, candidates or {}
+    jobs, pending = _preparer(operation).prepare_jobs(
+        tuple(active), inputs, resources, candidates or {}
     )
     return jobs, (*blocked, *pending)
 
 
-def _prepare_operation(
-    operation: str,
-    requests: tuple[DataRequest, ...],
-    inputs: dict,
-    resources: dict | None,
-    candidates: Mapping[str, ReactionCandidate],
-) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    if operation == "endpoints":
-        return prepare.prepare_jobs(requests, inputs, resources, candidates)
-    if operation == "thermal":
-        return thermal_jobs.prepare_jobs(requests, inputs, resources, candidates)
-    return operations.PRODUCERS[operation].prepare_jobs(requests, inputs, resources, candidates)
+class CompletedOutputs:
+    """Index executed thermal points and endpoint quantities across batch boundaries."""
+
+    def __init__(self) -> None:
+        self._outputs: dict[tuple[str, str], tuple[PreparedJob, str]] = {}
+
+    def remember(self, job: PreparedJob, result: DataResult) -> None:
+        if job.operation == "compute.thermal":
+            # Each receipt slot names both the point inputs and the RRHO observable.
+            self._outputs.update(
+                ((job.operation, attempt.output), (job, attempt.output))
+                for attempt in result.attempts
+                if attempt.output
+            )
+        elif job.operation == "compute.endpoints":
+            # The single-quantity input already includes its observable. The
+            # native quantity:N slot is local to the archive that produced it.
+            for key, slot in zip(job.input_keys, job.outputs, strict=True):
+                self._outputs[job.operation, key] = job, slot
+
+    def find(self, operation: str, input_key: str, slot: str) -> tuple[PreparedJob, str] | None:
+        key = input_key if operation == "compute.endpoints" else slot
+        return self._outputs.get((operation, key))
 
 
 def execute_job(job: PreparedJob, out: Path) -> DataResult:
     """Execute declared inputs, returning unique output slots before request binding."""
     namespace, _, operation = job.operation.partition(".")
-    if namespace != "compute" or operation not in operations.OPERATIONS:
+    if namespace != "compute" or operation not in operations.PRODUCERS:
         raise ValueError("prepared calculation requires a compute operation")
     output = Path(out).resolve()
     require_empty_output(output)
@@ -109,8 +213,6 @@ def execute_job(job: PreparedJob, out: Path) -> DataResult:
         scientific,
         output / "calculation",
         job.resources or None,
-        requests=job.requests,
-        outputs=job.outputs,
     )
     return collect_results(output, [(result, result.attempts)])
 

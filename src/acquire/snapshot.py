@@ -37,7 +37,7 @@ def input_acquisition(input_path: Path) -> RawInput:
     sidecar = input_path.with_name("acquisition.yaml")
     if sidecar.exists():
         manifest = _manifest(sidecar)
-        if manifest["file"] == input_path.name:
+        if manifest.get("file") == input_path.name:
             if manifest["sha256"].lower() != acquisition["sha256"]:
                 raise ValueError(f"{sidecar}: acquisition hash does not match {input_path.name}")
             acquisition["source_manifest"] = manifest
@@ -96,6 +96,12 @@ def _manifest(path: Path) -> dict[str, Any]:
     if not isinstance(manifest, dict) or any(not isinstance(key, str) for key in manifest):
         raise ValueError(f"{path}: acquisition manifest must be a mapping with text keys")
     filename = manifest.get("file")
+    if manifest.get("status") in ("not_supported", "not_found", "failed"):
+        if "file" in manifest or "sha256" in manifest:
+            raise ValueError(
+                f"{path}: failed acquisition manifest cannot declare an accepted original"
+            )
+        return manifest
     if not isinstance(filename, str) or not filename or Path(filename).name != filename:
         raise ValueError(f"{path}: acquisition manifest file must be a filename")
     checksum = manifest.get("sha256")
@@ -162,18 +168,19 @@ def write(
         allow_unicode=True,
     )
     inputs = raw_pages if input_data is None else (input_data, *raw_pages)
-    for data, declaration in inputs:
-        _publish_asset(outdir / declaration["raw_path"], data)
-    _replace_bytes(path, body.encode("utf-8"))
+    write_originals(outdir, inputs)
+    write_bytes(path, body.encode("utf-8"))
     return path
 
 
-def _publish_asset(path: Path, data: bytes) -> None:
-    if not path.is_file() or path.read_bytes() != data:
-        _replace_bytes(path, data)
+def write_originals(outdir: Path, inputs: tuple[RawInput, ...]) -> None:
+    for data, declaration in inputs:
+        path = outdir / declaration["raw_path"]
+        if not path.is_file() or path.read_bytes() != data:
+            write_bytes(path, data)
 
 
-def _replace_bytes(path: Path, data: bytes) -> None:
+def write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staged: Path | None = None
     try:

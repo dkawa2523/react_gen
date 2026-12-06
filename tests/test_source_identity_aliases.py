@@ -32,6 +32,7 @@ from reactgen.records import (
     scientific_state_content,
     state_record_payload,
 )
+from reactgen.result_validation import validate_result
 from reactgen.structure import (
     StructureUnavailable,
     physical_state_id,
@@ -294,7 +295,7 @@ def test_silane_graph_and_inventory_use_the_same_endpoints_in_downstream_channel
         if any(record["id"] == source_id for record in row["evidence"]["records"])
     ]
     assert {term["species"] for term in ionization["reactants"]} == {"e", hydrogen}
-    assert saved["pathways"]["conditioned"]["reaction_layers"][ionization["id"]] == 2
+    assert saved["pathways"]["candidate"]["reaction_layers"][ionization["id"]] == 2
     assert ionization["assessments"]["reaction_evidence"]["verdict"] == "pass"
     (record,) = [
         record for record in ionization["evidence"]["records"] if record["id"] == source_id
@@ -361,8 +362,12 @@ def test_named_charge_endpoint_data_survives_registry_alias_binding(tmp_path, bi
     if bind_ions:
         source = SourceRef(citation="Test structure declaration", url="https://example.org/ions")
         graphs = {"SiH2+@ground": "[SiH2+]", "SiH2-@ground": "[SiH2-]"}
-        catalog = replace(
-            catalog,
+        catalog = EvidenceCatalog(
+            reaction_records=catalog.reaction_records,
+            state_definitions=catalog.state_definitions,
+            materials=catalog.materials,
+            overlay_datasets=catalog.overlay_datasets,
+            input_files=catalog.input_files,
             state_records=tuple(
                 replace(record, molecular_identity=MolecularIdentity(graph, source))
                 if (graph := graphs.get(record.candidate.id)) is not None
@@ -420,7 +425,6 @@ def mapped(identity, formula, alias, *, structure=None):
     original = deepcopy(raw)
     result = targets.records_for(request, [raw], identity=identity)[0]
     assert raw == original
-    assert "source_query" not in result
     assert result["source_declaration"]["acquisition"]["request"]["query"] == alias
     return result
 
@@ -619,7 +623,7 @@ def test_verified_smiles_aliases_bind_reaction_and_state_evidence(tmp_path, monk
         ),
         limits=Limits(max_depth=1, max_atoms=2),
         screening=Screening(
-            layers=("state", "thermochemistry", "energy", "kinetics", "reaction_evidence")
+            layers=("state", "thermochemistry", "energy", "rate_coefficient", "reaction_evidence")
         ),
     )
     output = tmp_path / "result"
@@ -716,6 +720,16 @@ def test_input_graph_aliases_share_supply_and_conditions_without_inventing_produ
     assert saved["metadata"]["supply_state_ids"] == sorted(
         {"He@ground", "e", ethanol, physical_state_id(isomer)}
     )
+    # Two spellings of ethanol consume one place, while the ether is independent.
+    # Those identities are only available after resolving the graphs.
+    bounded = replace(case, limits=replace(case.limits, max_species=4))
+    assert (
+        analyze(bounded, EvidenceCatalog()).metadata["supply_state_ids"]
+        == saved["metadata"]["supply_state_ids"]
+    )
+    too_small = replace(case, limits=replace(case.limits, max_species=3))
+    with pytest.raises(ValueError, match="max_species.*at least 4"):
+        analyze(too_small, EvidenceCatalog())
     assert alias in saved["input"]["supplies"]
     assert saved["metadata"]["input_structure_bindings"][alias] == {
         "smiles": "OCC",
@@ -837,7 +851,7 @@ def test_registry_molecular_identity_is_local_and_preserves_dissociation_source(
     bound = next(item for item in modified["reactions"] if item["id"] == channel["id"])
     bound["evidence"]["records"][0].pop("molecular_identities")
     with pytest.raises(ValueError, match="reaction record contradicts its physical target"):
-        export.validate(modified)
+        validate_result(modified)
 
     def unavailable(*_args):
         raise StructureUnavailable("test environment lacks RDKit")
@@ -997,7 +1011,7 @@ def test_saved_reaction_binding_cannot_omit_comparisons_or_borrow_an_isomer_proo
     monkeypatch.setattr("reactgen.registry.structure_key", unavailable)
     monkeypatch.setattr("reactgen.structure._chem", unavailable)
     with pytest.raises(ValueError, match="molecular source binding"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_saved_reaction_binding_rechecks_negative_decisions_with_graph_support(tmp_path):
@@ -1008,7 +1022,7 @@ def test_saved_reaction_binding_rechecks_negative_decisions_with_graph_support(t
     ]
     decision[next(iter(decision))] = {"status": "unbound"}
     with pytest.raises(ValueError, match="molecular source binding omits an applicable"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_saved_reaction_bindings_keep_explicit_unmatched_source_decisions(tmp_path, monkeypatch):
@@ -1043,7 +1057,7 @@ def test_saved_reaction_binding_preserves_explicit_nuclides_without_graph_suppor
     monkeypatch.setattr("reactgen.registry.structure_key", unavailable)
     monkeypatch.setattr("reactgen.structure._chem", unavailable)
     with pytest.raises(ValueError, match="molecular source binding contradicts its physical"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def _state_molecular_result(identity_kind, *, compare=False, foreign=False):
@@ -1155,7 +1169,7 @@ def test_saved_molecular_state_binding_cannot_drop_a_comparison_source(
     monkeypatch.setattr("reactgen.registry.structure_key", unavailable)
     monkeypatch.setattr("reactgen.structure._chem", unavailable)
     with pytest.raises(ValueError, match="molecular (source bindings|state identity)"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 @pytest.mark.parametrize("identity_kind", ["registry", "explicit"])
@@ -1381,4 +1395,4 @@ def test_saved_charge_pair_cannot_change_scope_or_support_an_unconfirmed_calcula
             "ordinary" if damage == "classification" else "unresolved"
         )
     with pytest.raises(ValueError, match="charge pair correspondence|calculated quantity"):
-        export.validate(saved)
+        validate_result(saved)

@@ -6,15 +6,15 @@ build-backend = "setuptools.build_meta"
 name = "plasma-reactgen"
 dynamic = ["version"]
 description = "Registry-independent plasma reaction candidate generator with evidence assessment"
-readme = "README.md"
+readme = {file = "README.txt", content-type = "text/plain"}
 requires-python = ">=3.11"
 dependencies = [
-  "Pillow>=10.0",
   "pyyaml>=6.0",
   "jsonschema>=4.23"
 ]
 
 [project.optional-dependencies]
+figures-png = ["resvg-py>=0.5,<1"]
 structure = ["rdkit>=2024.9"]
 thermo = ["chemicals>=1.3", "mendeleev>=0.15"]
 quality = [
@@ -44,6 +44,7 @@ version = {attr = "reactgen.__version__"}
 [tool.setuptools.package-data]
 acquire = ["source_catalog.yaml"]
 reactgen = ["result.schema.yaml", "delivery.schema.yaml"]
+"reactgen.figures" = ["web/*.js", "web/*.cjs", "web/*.html", "web/*.css", "web/*.txt"]
 
 [tool.ruff]
 target-version = "py311"

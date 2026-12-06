@@ -9,7 +9,7 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
-from acquire import http, operation, pubchem
+from acquire import download, http, operation, pubchem
 from reactgen import adopt, structure_inputs, yamlio
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataRequest
@@ -85,6 +85,27 @@ def test_every_property_and_synonym_http_request_obeys_the_same_rate_limit(clock
     assert all(identity.resolved for identity in pubchem.fetch(["962", "962"]))
     assert len(starts) == 4
     assert all(second - first >= 0.25 for first, second in pairwise(starts))
+
+
+def test_formula_to_graph_lookup_only_requests_the_compound_property_page(
+    tmp_path, clock, monkeypatch
+):
+    pytest.importorskip("rdkit.Chem")
+    queries = []
+
+    def retrieve(request, **kwargs):
+        queries.append(request.full_url)
+        return Response(request.full_url, json.dumps(properties()).encode())
+
+    monkeypatch.setattr(http, "urlopen", retrieve)
+    result = operation.run(
+        "pubchem",
+        {"species": [{"id": "H2O", "query": "962"}]},
+        tmp_path,
+        (DataRequest("H2O@ground", "structure_identity"),),
+    )
+    assert [attempt.status for attempt in result.attempts] == ["produced"]
+    assert queries == [f"{pubchem.BASE}/cid/962/property/{pubchem.PROPERTIES}/JSON"]
 
 
 def test_transient_responses_use_finite_backoff_and_retain_each_original(clock, monkeypatch):
@@ -238,23 +259,29 @@ def test_body_cutoff_records_failure_and_allows_the_next_configured_provider(
     config.write_text(
         yamlio.dump(
             {
-                "case": {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
-                "requirements": {"states": ["mass_amu"]},
-                "providers": [
-                    {
-                        "id": "cutoff",
-                        "operation": "acquire",
-                        "source": "pubchem",
-                        "inputs": {"queries": {"Ar": "first"}},
-                    },
-                    {
-                        "id": "fallback",
-                        "operation": "acquire",
-                        "source": "pubchem",
-                        "inputs": {"queries": {"Ar": "23968"}},
-                    },
-                ],
+                "case": {"gases": ["Ar"]},
+                "exploration": {"families": []},
+                "assessments": [],
+                "data": {
+                    "operations": [
+                        {
+                            "id": "cutoff",
+                            "operation": "acquire",
+                            "source": "pubchem",
+                            "inputs": {"queries": {"Ar": "first"}},
+                            "for": ["delivery"],
+                        },
+                        {
+                            "id": "fallback",
+                            "operation": "acquire",
+                            "source": "pubchem",
+                            "inputs": {"queries": {"Ar": "23968"}},
+                            "for": ["delivery"],
+                        },
+                    ]
+                },
                 "output": {"directory": "run"},
+                "delivery": {"quantities": {"per_state": ["mass_amu"]}},
             }
         ),
         encoding="utf-8",
@@ -302,7 +329,7 @@ def test_optional_synonym_schema_failure_keeps_primary_data_and_all_originals(
     )
     mass, structure = result.attempts
     assert mass.status == "produced"
-    assert mass.identified_target != mass.target
+    assert mass.identified_target != mass.request.target
     assert structure.status == "identity_unresolved"
     assert "RDKit" in structure.reason
     document = yamlio.load(result.artifacts["snapshot"].read_bytes())
@@ -381,28 +408,38 @@ def test_invalid_primary_payload_is_failed_and_retains_the_response(
     assert identity["failure_kind"] == "schema"
 
 
-@pytest.mark.parametrize("existing", [18.015, 100])
-def test_existing_mass_comparison_does_not_discard_a_new_source_value(
-    tmp_path, clock, monkeypatch, existing
+@pytest.mark.parametrize(
+    ("formula", "verdict"),
+    [("H2O", "records_staged"), ("CO2", "wrong_compound"), (None, "unresolved")],
+)
+def test_source_mass_requires_an_independently_matching_composition(
+    tmp_path, clock, monkeypatch, formula, verdict
 ):
     def get(request, **kwargs):
-        payload = (
-            {"InformationList": {"Information": []}}
-            if "/synonyms/" in request.full_url
-            else properties()
-        )
+        payload = properties()
+        if "/synonyms/" in request.full_url:
+            payload = {"InformationList": {"Information": []}}
+        else:
+            payload["PropertyTable"]["Properties"][0]["MolecularFormula"] = formula
         return Response(request.full_url, json.dumps(payload).encode())
 
     monkeypatch.setattr(http, "urlopen", get)
     result = operation.run(
         "pubchem",
-        {"species": [{"id": "H2O", "query": "962", "mass_amu": existing}]},
+        {"species": [{"id": "H2O", "query": "962"}]},
         tmp_path,
         (DataRequest("H2O@ground", "mass_amu"),),
     )
-    assert result.attempts[0].status == "produced"
+    assert (
+        yamlio.load(result.artifacts["identity"].read_bytes())["identity"][0]["verdict"] == verdict
+    )
     records = yamlio.load(result.artifacts["snapshot"].read_bytes())["records"]
-    assert next(row["value"] for row in records if row.get("property") == "mass_amu") == 18.015
+    if formula == "H2O":
+        assert result.attempts[0].status == "produced"
+        assert next(row["value"] for row in records if row.get("property") == "mass_amu") == 18.015
+    else:
+        assert result.attempts[0].status == "identity_unresolved"
+        assert not records
 
 
 def test_a_validated_source_graph_binds_all_its_quantities_without_changing_originals(
@@ -599,13 +636,17 @@ def test_download_conversion_and_adoption_retain_retry_responses(tmp_path, clock
         encoding="utf-8",
     )
     out = tmp_path / "provider"
-    downloaded = operation.run(
-        "fetch", {"catalog": catalog, "source_id": "rates"}, tmp_path / "download"
-    )
-    result = operation.run("nasa", {"file": downloaded.artifacts["file"], "species": ["Ar"]}, out)
+    download_dir = tmp_path / "download"
+    receipt = download.fetch_file("rates", catalog, download_dir)
+    failed, accepted = [entry["acquisition"] for entry in receipt["http_attempts"]]
+    assert (download_dir / failed["raw_path"]).read_bytes() == b"original retry response"
+    assert accepted["raw_path"] == receipt["file"]
+    assert len([p for p in download_dir.rglob("*") if p.is_file() and p.read_bytes() == body]) == 1
+    result = operation.run("nasa", {"file": download_dir / receipt["file"], "species": ["Ar"]}, out)
     document = yamlio.load(result.artifacts["snapshot"].read_bytes())
     attempts = document["acquisition"]["http_attempts"]
     assert [attempt["status"] for attempt in attempts] == [503, 200]
+    assert attempts[1]["acquisition"]["raw_path"] == document["acquisition"]["raw_path"]
     for attempt in attempts:
         reference = attempt["acquisition"]
         assert (

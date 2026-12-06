@@ -29,7 +29,7 @@ def validate_initial_geometry(identifier: str, document: dict) -> dict:
     declared = yamlio.mapping(
         document,
         identifier,
-        {"initial_geometry", "multiplicity", "electronic_state"},
+        {"initial_geometry", "multiplicity", "electronic_state", "electronic_state_records"},
     )
     state = parse_state_id(identifier)
     if state is None:

@@ -3,7 +3,6 @@
 import importlib.util
 from copy import deepcopy
 from dataclasses import replace
-from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -29,6 +28,7 @@ from reactgen.records import (
     normalized_dataset,
 )
 from reactgen.result_data import summary
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection, QuantitySelection
 
 
@@ -97,7 +97,7 @@ def test_saved_quantity_rejects_changed_request_or_selected_value():
         else:
             quantity["request"]["target"] = "Ne@ground"
         with pytest.raises(ValueError, match="quantity"):
-            export.validate(changed)
+            validate_result(changed)
 
 
 def test_missing_formation_references_remain_distinct_work():
@@ -118,7 +118,7 @@ def test_missing_formation_references_remain_distinct_work():
     } == {0, 300}
 
 
-def _rate_analysis(*, reverse=False, layers=("kinetics",)):
+def _rate_analysis(*, reverse=False, layers=("rate_coefficient",)):
     channel = RequestedReaction("e + Ar -> e + Ar", "elastic")
     case = Case(
         "saved rate",
@@ -177,10 +177,10 @@ def test_saved_case_point_quantity_cannot_disagree_with_its_row_projection(field
         "selected_record_refs": ["other"],
     }[field]
     with pytest.raises(ValueError, match="quantity"):
-        export.validate(payload)
+        validate_result(payload)
 
 
-def _curve_analysis(*, layers=("kinetics",)):
+def _curve_analysis(*, layers=("rate_coefficient",)):
     channel, case, _, _ = _rate_analysis(layers=layers)
     curve = normalized_dataset(
         {
@@ -211,7 +211,7 @@ def test_saved_native_curve_keeps_the_analysis_source_policy(tmp_path):
     changed = saved["quantity_results"][DataRequest(**outcome["request"]).key]
     changed["selection_policy"] = {"mode": "prefer", "providers": ["unlisted"]}
     with pytest.raises(ValueError, match="source policy"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def _single_quantity_analysis(quantity):
@@ -249,7 +249,7 @@ def test_saved_available_quantity_requires_eligible_source_declarations(quantity
     changed = analyze(case, changed_catalog)
     assert changed.query(request).document()["status"] != "available"
     with pytest.raises(ValueError, match="quantity|dataset|numerical"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_saved_rate_requires_its_own_declared_application_range():
@@ -260,7 +260,7 @@ def test_saved_rate_requires_its_own_declared_application_range():
     row = next(row for row in saved["reactions"] if row["id"] == channel.candidate.id)
     row["evidence"]["overlay_datasets"][0]["validity"]["maximum"] = 250
     with pytest.raises(ValueError, match="quantity|dataset|numerical"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def _energy_rate_analysis(*, source_frame="lab"):
@@ -339,14 +339,14 @@ def test_saved_rate_requires_its_own_incident_coordinate_declaration(field, valu
     source = row["evidence"]["overlay_datasets"][0]
     source["validity"]["unresolved_conditions"][field] = value
 
-    changed_catalog = replace(
-        catalog,
+    changed_catalog = EvidenceCatalog(
+        state_records=catalog.state_records,
         overlay_datasets={channel.candidate.id: (normalized_dataset(source),)},
     )
     changed = analyze(case, changed_catalog)
     assert changed.query(request).document()["status"] != "available"
     with pytest.raises(ValueError, match="quantity|dataset|numerical"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_saved_rate_retains_the_observed_coordinate_conversion(tmp_path):
@@ -391,10 +391,10 @@ def test_stopped_parent_keeps_only_independently_qualified_numerical_offers(quan
     fresh = analyze(case, stopped)
     assert (fresh.query(request).document()["status"] == "available") == independent
     if independent:
-        export.validate(saved)
+        validate_result(saved)
     else:
         with pytest.raises(ValueError, match="quantity|dataset|numerical"):
-            export.validate(saved)
+            validate_result(saved)
 
 
 def test_public_quantity_store_cannot_replace_a_result(tmp_path):
@@ -466,7 +466,7 @@ def test_saved_table_point_does_not_reopen_its_original_asset(tmp_path, monkeypa
         row = next(row for row in changed["reactions"] if row["id"] == channel.candidate.id)
         row["evidence"]["overlay_datasets"][0]["asset"]["sha256"] = checksum
         with pytest.raises(ValueError, match="asset observation"):
-            export.validate(changed)
+            validate_result(changed)
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -496,7 +496,7 @@ def test_alternate_rate_point_keeps_source_arithmetic_units_and_policy(tmp_path,
         selected = next(row for row in changed["datasets"] if row["dataset_id"] == "chosen")
         selected[field] = changed[field]
     with pytest.raises(ValueError, match="quantity"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def _standard_reaction_analysis():
@@ -554,7 +554,7 @@ def test_alternate_direct_standard_quantity_validates_its_own_saved_point_and_so
         changed = deepcopy(original)
         changed["quantity_results"][key][field] = value
     with pytest.raises(ValueError, match="calculated quantity"):
-        export.validate(changed)
+        validate_result(changed)
 
 
 @pytest.mark.parametrize("quantity", ["mass_amu", "ionization_energy_eV"])
@@ -590,7 +590,7 @@ def test_state_quantity_cannot_hide_a_qualified_comparison_source(quantity, reve
     changed.update(outcomes.numerical_outcome(changed))
     document["summary"] = summary(document)
     with pytest.raises(ValueError, match="state quantity is not qualified"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_state_quantity_sources_remain_scoped_to_definition_pair_reference_and_review():
@@ -639,11 +639,11 @@ def test_state_quantity_sources_remain_scoped_to_definition_pair_reference_and_r
     ).document()
     assert (outcome["status"], outcome["value"]) == ("available", 15.8)
     document = export.document(analysis)
-    export.validate(document)
+    validate_result(document)
     changed = document["quantity_results"][DataRequest(**outcome["request"]).key]
     changed.update(selected_record_refs=[], value=900)
     with pytest.raises(ValueError, match="quantity value"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_archived_nasa_model_uses_its_own_original_and_selected_source():
@@ -676,11 +676,60 @@ def test_archived_nasa_model_uses_its_own_original_and_selected_source():
     ).document()
     assert outcome["status"] == "available"
     document = export.document(analysis)
-    export.validate(document)
+    validate_result(document)
     changed = document["quantity_results"][DataRequest(**outcome["request"]).key]
     changed["model"]["low"][0] = 3.5
     with pytest.raises(ValueError, match="quantity model"):
-        export.validate(document)
+        validate_result(document)
+
+    # Agreement on the low-temperature polynomial does not identify the whole
+    # model a recipient could evaluate above 1000 K.
+    alternative = replace(
+        record,
+        record_id="different-high-range",
+        thermo=replace(
+            record.thermo,
+            high=(3.5, 0, 0, 0, 0, 0, 0),
+            t_max=4000,
+            provenance=SourceRef(provider="extended_range"),
+        ),
+    )
+    case, catalog, ambiguous = _analysis((alternative, record))
+    request = DataRequest(**outcome["request"])
+    conflict = ambiguous.query(request).document()
+    assert conflict["status"] == "conflict"
+    assert conflict["selected_record_refs"] == []
+    assert conflict["requirements"][0]["responsibility"] == "source_selection"
+    validate_result(export.document(ambiguous))
+    reference_point = replace(request, conditions={}, reference={"temperature_K": 300})
+    case = replace(
+        case,
+        data_selection=DataSelection(
+            requests=((reference_point, QuantitySelection(record=record.record_id)),)
+        ),
+    )
+    preferred = analyze(case, catalog)
+    chosen = preferred.query(request)
+    assert preferred.query(reference_point) is chosen
+    assert chosen.document()["model"]["high"] == list(coefficients)
+    preferred_source = ambiguous.query(
+        request,
+        selection=DataSelection(
+            quantities={request.quantity: QuantitySelection(providers=("extended_range",))}
+        ),
+    ).document()
+    assert preferred_source["status"] == "available"
+    assert preferred_source["model"]["t_max"] == 4000
+
+    for requested_point in (
+        {"thermochemistry_standard_pressure_Pa": 200000},
+        {"gas_temperature_K": 300, "thermochemistry_standard_pressure_Pa": 200000},
+        {"gas_temperature_K": 9000, "thermochemistry_standard_pressure_Pa": 100000},
+    ):
+        outside = analysis.query(replace(request, conditions=requested_point)).document()
+        assert outside["status"] == "out_of_range"
+        assert outside["requirements"][0]["responsibility"] == "source_information"
+    validate_result(export.document(analysis))
 
 
 def _direct_reaction_analysis(quantity, values=(2.0,)):
@@ -734,7 +783,7 @@ def test_direct_reaction_quantity_requires_its_qualified_source(quantity):
     saved = document["quantity_results"][DataRequest(**outcome["request"]).key]
     saved.update(selected_record_refs=[], value=900)
     with pytest.raises(ValueError, match="reaction quantity"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_reaction_quantity_cannot_hide_a_qualified_comparison_source():
@@ -754,7 +803,7 @@ def test_reaction_quantity_cannot_hide_a_qualified_comparison_source():
     changed.update(outcomes.numerical_outcome(changed))
     document["summary"] = summary(document)
     with pytest.raises(ValueError, match="reaction quantity is not qualified"):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize(
@@ -784,7 +833,7 @@ def test_equilibrium_quantity_uses_its_own_saved_gibbs_request(damage):
     else:
         saved["conditions"]["temperature_K"] = 600
     with pytest.raises(ValueError, match="calculated quantity|quantity calculation"):
-        export.validate(document)
+        validate_result(document)
 
 
 def _calculated_endpoint_analysis(values=(15.0,)):
@@ -846,10 +895,6 @@ def test_saved_calculated_endpoint_and_margin_keep_their_scientific_inputs(
         changed["conditions"]["relative_collision_energy_eV"] = 999
     else:
         changed["value"] = 999
-    document["helper_views"] = {
-        name: sha256(value.encode()).hexdigest()
-        for name, value in export.csv_views(document).items()
-    }
     (tmp_path / "result.yaml").write_text(yamlio.dump(document), encoding="utf-8")
     with pytest.raises(ValueError, match="calculated quantity"):
         export.read(tmp_path)
@@ -869,12 +914,8 @@ def test_saved_calculated_endpoint_cannot_hide_an_applicable_source(reverse):
     changed["selected_record_refs"] = [changed["inputs"][0]["record_ref"]]
     changed.update(outcomes.numerical_outcome(changed))
     document["summary"] = summary(document)
-    document["helper_views"] = {
-        name: sha256(value.encode()).hexdigest()
-        for name, value in export.csv_views(document).items()
-    }
     with pytest.raises(ValueError, match="calculated quantity"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_saved_calculated_endpoint_keeps_verified_graphs_without_the_graph_engine(

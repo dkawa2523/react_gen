@@ -7,15 +7,15 @@ from typing import Any
 
 from reactgen.case import DEFAULT_SCREENING_LAYERS
 from reactgen.chemistry import charged_formula, parse_state_id
-from reactgen.data_requests import source_quantity
+from reactgen.data_requests import STANDARD_THERMOCHEMISTRY_PAIR, source_quantity
 from reactgen.model import (
     EXACT_STATE_RELATION_OPERATIONS,
     THIRD_BODY,
     Term,
-    side_key,
 )
 from reactgen.record_index import (
     ScientificRecordIndex,
+    offered_datasets,
     scientific_record_index,
     source_record,
 )
@@ -45,27 +45,11 @@ def state_name(state: dict) -> str:
     return name
 
 
-def state_meaning(state: dict) -> str:
-    """Explain the declared representation without assessing its physical support."""
-    return (
-        f"{state['phase']}; {state['state']['kind']}; "
-        f"scope={state['state']['scope']}; identity={state['identity_scope']}; "
-        f"structure={state['structure'] or 'unspecified'}"
-    )
-
-
 def reaction_equation(reaction: dict, names: Mapping[str, str]) -> str:
     """Show stoichiometry with readable state names and explicit environment terms."""
     left = _reaction_side(reaction, "reactants", names)
     right = _reaction_side(reaction, "products", names)
     return f"{left} → {right}"
-
-
-def diagram_terms(reaction: dict, side: str) -> tuple[Term, ...]:
-    """Stoichiometric participants of a drawn side, including the unchanged third body."""
-    terms = tuple(Term(**term) for term in reaction[side])
-    combined = tuple(Term(*term) for term in side_key(terms))
-    return (*combined, Term(THIRD_BODY)) if reaction.get("third_body") else combined
 
 
 def _reaction_side(reaction: dict, side: str, names: Mapping[str, str]) -> str:
@@ -77,19 +61,6 @@ def _reaction_side(reaction: dict, side: str, names: Mapping[str, str]) -> str:
     if side == "reactants" and reaction.get("surface"):
         terms.append(f"[{reaction['surface']}]")
     return " + ".join(terms) if terms else "∅"
-
-
-def numerical_records(reaction: dict) -> list[dict]:
-    """Return saved offered records, preserving competing declarations and sources."""
-    evidence = reaction.get("evidence", {})
-    return [
-        *evidence.get("overlay_datasets", []),
-        *(
-            dataset
-            for record in evidence.get("records", [])
-            for dataset in record.get("datasets", [])
-        ),
-    ]
 
 
 def conditions_text(conditions: Mapping[str, object]) -> str:
@@ -192,26 +163,31 @@ def analysis_overview(document: dict) -> list[str]:
             f"Rate coefficient requests available: {rates.get('available', 0)} "
             f"of {sum(rates.values())} complete requests"
         )
-    energy = summary["judgments"]["reactions"].get("energy")
-    if energy is not None:
-        counts = (
-            f"{energy.get(verdict, 0)} {label}"
-            for verdict, label in (
-                ("pass", "pass"),
-                ("fail", "fail"),
-                ("unknown", "unknown"),
-                ("not_applicable", "outside scope"),
+    judgments = summary["judgments"]["reactions"]
+    for group, heading in (
+        ("energy", "Intrinsic energy balance"),
+        ("collision", "Collision-energy check"),
+    ):
+        if group in judgments:
+            counts = (
+                f"{judgments[group].get(verdict, 0)} {label}"
+                for verdict, label in (
+                    ("pass", "pass"),
+                    ("fail", "fail"),
+                    ("unknown", "unknown"),
+                    ("not_applicable", "outside scope"),
+                )
             )
-        )
-        lines.append("Collision-energy check: " + ", ".join(counts))
+            lines.append(heading + ": " + ", ".join(counts))
+    collision = judgments.get("collision")
     conditions = document["input"].get("conditions", {})
     if (
         (
             conditions.get("collision_pairs")
             or (conditions.get("projectile_state") and conditions.get("target_state"))
         )
-        and energy is not None
-        and energy.get("not_applicable", 0) == summary["reaction_count"]
+        and collision is not None
+        and collision.get("not_applicable", 0) == summary["reaction_count"]
     ):
         lines.append("No saved reaction received a collision-energy check for these conditions.")
     if missing_states := missing_collision_state_notes(document):
@@ -235,10 +211,12 @@ def analysis_overview(document: dict) -> list[str]:
 
 def screening_scope_lines(saved_input: dict) -> list[str]:
     """Describe explicitly stored assessment order and candidate restrictions."""
-    if not (screening := saved_input.get("screening")):
-        return []
+    screening = saved_input.get("screening", {})
     layers = screening.get("layers", DEFAULT_SCREENING_LAYERS)
-    lines = [f"Optional assessments in execution order: {', '.join(layers) or 'none'}"]
+    lines = [
+        "Automatic checks: element and charge conservation, equation consistency",
+        f"Optional assessments in execution order: {', '.join(layers) or 'none'}",
+    ]
     if omitted := [name for name in DEFAULT_SCREENING_LAYERS if name not in layers]:
         lines.append(f"Not run: {', '.join(omitted)}")
     for field, title in (("families", "Reaction families"), ("processes", "Reaction processes")):
@@ -251,12 +229,12 @@ def _pathway_overview(document: dict) -> list[str]:
     pathways = document["pathways"]
     names = {state["id"]: state_name(state) for state in document["states"]}
     seeds = set(pathways["seeds"])
-    conditioned = pathways["conditioned"]
-    reached = set(conditioned["state_layers"]) - seeds
+    candidate = pathways["candidate"]
+    reached = set(candidate["state_layers"]) - seeds
     lines = [
         "Supplied particles: " + ", ".join(names[state_id] for state_id in sorted(seeds)),
-        f"Conditioned pathways: {len(reached)} additional states reachable; "
-        f"{len(conditioned['excluded'])} reactions excluded by saved necessary checks.",
+        f"Candidate pathways: {len(reached)} additional states reachable. "
+        f"Excluded reactions: {len(candidate['excluded'])}.",
     ]
     if (
         not reached
@@ -288,6 +266,17 @@ def saved_target_id(document: dict, written: str) -> str:
     return aliases.get(target, target)
 
 
+def _quantities_for_inspection(quantities: dict, quantity: str | None) -> dict:
+    """Include the two adopted component values when inspecting a thermochemical pair."""
+    shown = {key: row for key, row in quantities.items() if quantity in (None, row["quantity"])}
+    if quantity == STANDARD_THERMOCHEMISTRY_PAIR:
+        components = [
+            term["request_key"] for result in shown.values() for term in result.get("inputs", ())
+        ]
+        shown.update((key, quantities[key]) for key in components)
+    return shown
+
+
 def registered_records(
     document: dict, target: str, quantity: str | None = None, *, detail: bool = False
 ) -> dict:
@@ -297,42 +286,44 @@ def registered_records(
     candidates = (*document["states"], *document["reactions"])
     found = next((item for item in candidates if item["id"] == target), None)
     context: dict[str, Any] = {}
+    quantities = {
+        key: result
+        for key, result in document.get("quantity_results", {}).items()
+        if result["target"] == target
+    }
+    shown = _quantities_for_inspection(quantities, quantity)
     if found is None:
-        archived = [
-            record
+        archived = {
+            calculation_record_reference(record): record
             for record in document.get("scientific_records", {}).values()
             if record.get("calculation_target") == target
-        ]
-        if not archived and target not in document.get("metadata", {}).get(
-            "calculation_reference_state_ids", ()
+        }
+        refs = {ref for value in quantities.values() for ref in value["record_refs"]}
+        for (subject, _), records_by_ref in scientific_record_index(document).items():
+            if subject == target:
+                archived.update((ref, row) for ref, row in records_by_ref.items() if ref in refs)
+        if (
+            not archived
+            and not quantities
+            and target
+            not in document.get("metadata", {}).get("calculation_reference_state_ids", ())
         ):
             raise ValueError(f"target is absent from the saved result: {target}")
-        context["target_scope"] = (
-            "quantity_reference"
-            if any(
-                result["request"]["target"] == target
-                for result in document.get("quantity_results", {}).values()
-            )
-            else "calculation_reference"
-        )
+        context["target_scope"] = "quantity_reference" if quantities else "calculation_reference"
         records = _state_quantity_records(
-            [record | {"record_ref": calculation_record_reference(record)} for record in archived],
+            [record | {"record_ref": ref} for ref, record in sorted(archived.items())],
             record_quantity,
         )
     elif "reactants" in found:
-        records = [
-            record
-            for record in numerical_records(found)
-            if record_quantity is None or record.get("kind") == record_quantity
-        ]
-        quantities = {
-            key: value
-            for key, value in document["quantity_results"].items()
-            if value["target"] == target
-        }
-        records += reaction_calculation_records(
-            scientific_record_index(document), found, quantities, record_quantity
+        records = _reaction_quantity_listing(
+            scientific_record_index(document), found, quantities, shown, record_quantity
         )
+        if quantity is None:
+            context["assessment_method_results"] = [
+                claim
+                for claim in found["assessments"].values()
+                if claim.get("method_verdicts") or claim.get("method_comparisons")
+            ]
     else:
         evidence = found["evidence"]
         records = [
@@ -345,14 +336,8 @@ def registered_records(
         )
     if found is not None:
         _append_assessment_record_sources(document, found, record_quantity, records)
-    context["quantity_results"] = [
-        result
-        for result in document.get("quantity_results", {}).values()
-        if result["request"]["target"] == target
-        and (quantity is None or result["request"]["quantity"] == quantity)
-    ]
-    if not context["quantity_results"]:
-        del context["quantity_results"]
+    if shown:
+        context["quantity_results"] = list(shown.values())
     if not detail:
         records = [_compact_record(record) for record in records]
     return {
@@ -362,7 +347,7 @@ def registered_records(
         "records": records,
         "interpretation": (
             "These are saved source declarations. Use record_ref for an exact state or direct "
-            "energy declaration, or a dataset id, with data_selection.targets. Direct endpoint "
+            "energy declaration, or a dataset id, with data.selection.targets. Direct endpoint "
             "relations can use the source direction or its reversal. An energy_role of "
             "derived traces a calculation input; declaration identifies a source record "
             "without a saved calculation use. Listing does not qualify a record. "
@@ -406,6 +391,28 @@ def _append_assessment_record_sources(
                 "quantity": term["quantity"],
             }
         )
+
+
+def _reaction_quantity_listing(
+    index: ScientificRecordIndex,
+    reaction: dict,
+    quantities: dict,
+    shown: dict,
+    quantity: str | None,
+) -> list[dict]:
+    if quantity == STANDARD_THERMOCHEMISTRY_PAIR:
+        refs = {ref for row in shown.values() for ref in row["selected_record_refs"]}
+        return [
+            record
+            for record in reaction_calculation_records(index, reaction, shown)
+            if record["record_ref"] in refs
+        ]
+    datasets = [
+        record
+        for record in offered_datasets(reaction)
+        if quantity is None or record.get("kind") == quantity
+    ]
+    return datasets + reaction_calculation_records(index, reaction, quantities, quantity)
 
 
 def reaction_calculation_records(
@@ -654,6 +661,8 @@ def _state_quantity_records(records: list[dict], quantity: str | None) -> list[d
         return records
     if quantity == "thermochemical_model":
         return [record for record in records if record.get("thermo") is not None]
+    if quantity == "electronic_state_assignment":
+        return [record for record in records if record.get("term")]
     if quantity == "structure_identity":
         return [
             record

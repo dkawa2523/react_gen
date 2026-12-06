@@ -78,6 +78,55 @@ def copies() -> tuple[NumericDataset, NumericDataset]:
     return first, second
 
 
+@pytest.mark.parametrize(("form", "amplitude"), [("constant", "value"), ("arrhenius", "A")])
+def test_parameter_units_bind_the_amplitude_before_source_selection(form, amplitude):
+    unit_fields = {"Ea": "eV", "b": "1"} if form == "arrhenius" else {}
+    parameters = {"Ea": 0, "b": 0} if form == "arrhenius" else {}
+    base = normalized_dataset(
+        document(
+            form=form,
+            unit="cm3/s",
+            parameters=parameters | {amplitude: 1e-9},
+            parameter_units=unit_fields | {amplitude: "cm^3/s"},
+            reference_temperature_K=300,
+        )
+    )
+    other = replace(base, id="conflicting-units", parameter_units=unit_fields | {amplitude: "m3/s"})
+    conditions = Conditions(electron_temperature_eV=350 * EV_PER_K)
+    evidence = ReactionEvidence(overlay_datasets=(other,))
+    unusable = data_use(REACTION, evidence, conditions)
+    assert unusable.datasets[0].status == "invalid"
+    assert unusable.value is None
+    for records in ((base, other), (other, base)):
+        chosen = data_use(REACTION, ReactionEvidence(overlay_datasets=records), conditions)
+        assert chosen.dataset_id == base.id
+        assert chosen.value == pytest.approx(1e-15, rel=1e-14, abs=0)
+    if form == "arrhenius":
+        for equivalent in ("dimensionless", None):
+            units = dict(base.parameter_units)
+            if equivalent is None:
+                units.pop("b")
+            else:
+                units["b"] = equivalent
+            copy = normalized_dataset(
+                document(
+                    form=form,
+                    unit=base.unit,
+                    parameters=base.parameters,
+                    parameter_units=units,
+                    reference_temperature_K=300,
+                )
+            )
+            assert scientific_datasets_equivalent(base, copy)
+        dimensional_b = replace(base, parameter_units=base.parameter_units | {"b": "K"})
+        assert (
+            data_use(
+                REACTION, ReactionEvidence(overlay_datasets=(dimensional_b,)), conditions
+            ).value
+            is None
+        )
+
+
 def test_equivalent_numeric_units_do_not_mutate_declarations_or_fingerprints() -> None:
     first, second = copies()
     held = deepcopy((dataset_payload(first), dataset_payload(second)))

@@ -44,7 +44,9 @@ def test_resolved_registry_levels_qualify_separate_endpoint_gaps(
             target_state=target,
         ),
         limits=Limits(max_depth=1, max_atoms=1),
-        screening=Screening(layers=("state", "thermochemistry", "energy", "reaction_evidence")),
+        screening=Screening(
+            layers=("state", "thermochemistry", "energy", "collision", "reaction_evidence")
+        ),
     )
     result = analyze(case, catalog)
     by_label = {
@@ -61,14 +63,14 @@ def test_resolved_registry_levels_qualify_separate_endpoint_gaps(
         gap = quantity_payload(result.evaluation, reaction.id, "level_gap_1_eV")
         assert result.evaluation.state_assessments[state_id]["state"].verdict == "pass"
         assert gap.value == pytest.approx(gap_eV, rel=1e-6)
-        assert claims["energy"].verdict == verdict
+        assert claims["collision"].verdict == verdict
         assert claims["reaction_evidence"].verdict == "unknown"
     if manifold == "3P":
         # O(^3P) includes O(^3P_2), the incident ground level in this case.
         assert manifold not in by_label
     elif manifold:
         reaction, _ = by_label[manifold]
-        assert result.evaluation.reaction_assessments[reaction.id]["energy"].verdict == "unknown"
+        assert result.evaluation.reaction_assessments[reaction.id]["collision"].verdict == "unknown"
 
 
 @pytest.mark.parametrize(

@@ -3,7 +3,7 @@ title: Portable model inputs from a reactgen workflow
 type: object
 required: [format, source_run, conditions, representation, supply_state_ids, states, reactions, independent_reaction_targets, quantities]
 properties:
-  format: {const: reactgen-delivery/1}
+  format: {const: reactgen-delivery/5}
   source_run:
     type: object
     required: [status, result_sha256, output_publication, completion, coverage, exclusion_reasons, generation, selection_pending, unavailable_requests]
@@ -18,9 +18,48 @@ properties:
       coverage:
         type: object
         additionalProperties: {type: integer, minimum: 0}
+      reaction_scope:
+        type: object
+        required: [candidate_count, matched_count]
+        anyOf: [{required: [family]}, {required: [process]}]
+        additionalProperties: false
+        properties:
+          family: {enum: [electron, ion, neutral, surface]}
+          process: {$ref: '#/$defs/text'}
+          candidate_count: {type: integer, minimum: 0}
+          matched_count: {type: integer, minimum: 0}
       exclusion_reasons:
         type: object
         additionalProperties: {type: integer, minimum: 1}
+      scope_issues:
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: object
+          required: [reason, quantity]
+          anyOf: [{required: [family]}, {required: [process]}]
+          additionalProperties: false
+          properties:
+            reason: {const: no_reactions_matching_quantity_scope}
+            quantity: {$ref: '#/$defs/text'}
+            family: {enum: [electron, ion, neutral, surface]}
+            process: {$ref: '#/$defs/text'}
+      unresolved_targets:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          required: [reason, name, request, matching_reaction_ids]
+          properties:
+            reason: {const: unresolved_quantity_target}
+            name: {$ref: '#/$defs/text'}
+            request: {$ref: '#/$defs/request'}
+            matching_reaction_ids:
+              type: array
+              uniqueItems: true
+              not: {minItems: 1, maxItems: 1}
+              items: {type: string, pattern: '^rxn_[0-9a-f]{12}$'}
       generation:
         type: object
         required: [complete]
@@ -34,6 +73,7 @@ properties:
           properties:
             request: {$ref: '#/$defs/request'}
             status: {type: string, not: {const: available}}
+            reason: {$ref: '#/$defs/text'}
   conditions: {type: object}
   representation:
     type: object
@@ -65,6 +105,11 @@ properties:
         membership_source: [complete_membership_record]
   reactions: {$ref: '#/$defs/reactions'}
   independent_reaction_targets: {$ref: '#/$defs/reactions'}
+  thermal_reports:
+    type: object
+    minProperties: 1
+    propertyNames: {$ref: '#/$defs/hash'}
+    additionalProperties: {$ref: '#/$defs/text'}
   quantities:
     type: object
     propertyNames: {pattern: '^quantity_[0-9a-f]{16}$'}
@@ -75,28 +120,42 @@ properties:
         request: {$ref: '#/$defs/request'}
         status: {const: available}
         selection_policy: {type: object}
+        selected_method: {enum: [reference, calculation]}
         selected_record_refs: {$ref: '#/$defs/ids'}
         sources:
           type: object
           additionalProperties:
             type: object
             required: [source, declared_terms]
-            properties: {source: {type: object}, declared_terms: {type: object}}
+            properties:
+              source: {type: object}
+              declared_terms: {type: object}
+              quantities: {type: object, additionalProperties: {type: object}}
         value: {type: number}
         unit: {$ref: '#/$defs/text'}
+        components:
+          type: object
+          required: [enthalpy, gibbs]
+          propertyNames: {enum: [enthalpy, gibbs]}
+          additionalProperties: {type: string, pattern: '^quantity_[0-9a-f]{16}$'}
+        thermal_basis: {$ref: '#/$defs/thermal_basis'}
         identified_target: {$ref: '#/$defs/text'}
         smiles: {$ref: '#/$defs/text'}
+        electronic_state: {$ref: '#/$defs/text'}
+        multiplicity: {type: integer, minimum: 1}
+        j: {type: number, minimum: 0, multipleOf: 0.5}
         curve:
           type: object
-          required: [id, form, unit, independent_variable, observable, channel_scope]
+          required: [id, form, unit, independent_variable, observable, channel_scope, parameters, parameter_units]
           properties:
             id: {$ref: '#/$defs/text'}
             form: {enum: [constant, table]}
             unit: {$ref: '#/$defs/text'}
-            independent_variable: {$ref: '#/$defs/text'}
+            independent_variable: {enum: [electron_energy, ion_energy, collision_energy]}
             observable: {$ref: '#/$defs/text'}
             channel_scope: {$ref: '#/$defs/text'}
-            axis_unit: {$ref: '#/$defs/text'}
+            axis_unit: {enum: [eV, J]}
+            parameter_units: {type: object, additionalProperties: {$ref: '#/$defs/text'}}
             parameters: {type: object, properties: {value: {type: number, minimum: 0}}}
             asset:
               type: object
@@ -109,27 +168,125 @@ properties:
             properties: {parameters: {required: [value]}}
         model:
           type: object
-          required: [low, high, t_min, t_mid, t_max]
+          additionalProperties: false
+          required: [low, high, t_min, t_mid, t_max, phase, standard_pressure_Pa]
           properties:
             low: {$ref: '#/$defs/nasa7'}
             high: {$ref: '#/$defs/nasa7'}
             t_min: {type: number}
             t_mid: {type: number}
             t_max: {type: number}
+            phase: {const: gas}
+            standard_pressure_Pa: {type: number, exclusiveMinimum: 0}
       allOf:
+        - if: {properties: {request: {properties: {quantity: {const: standard_thermochemistry_pair}}}}}
+          then:
+            required: [components, thermal_basis, conditions]
+            not: {anyOf: [{required: [value]}, {required: [unit]}]}
+            properties:
+              selected_record_refs: {minItems: 1}
+              conditions:
+                type: object
+                required: [temperature_K, standard_pressure_Pa]
+                propertyNames: {enum: [temperature_K, standard_pressure_Pa]}
+                additionalProperties: {type: number, exclusiveMinimum: 0}
+          else: {not: {anyOf: [{required: [thermal_basis]}, {required: [components]}]}}
         - if: {properties: {request: {properties: {quantity: {const: cross_section}}}}}
           then: {required: [curve]}
         - if: {properties: {request: {properties: {quantity: {const: thermochemical_model}}}}}
           then: {required: [model]}
+          else: {not: {required: [model]}}
         - if: {properties: {request: {properties: {quantity: {const: structure_identity}}}}}
           then: {required: [smiles, identified_target]}
-        - if: {properties: {request: {properties: {quantity: {not: {enum: [cross_section, thermochemical_model, structure_identity]}}}}}}
+        - if: {properties: {request: {properties: {quantity: {const: electronic_state_assignment}}}}}
+          then:
+            required: [electronic_state]
+            properties:
+              sources:
+                minProperties: 1
+                additionalProperties:
+                  required: [target, record_id, status, tier, review_scope, quantities]
+                  properties:
+                    target: {$ref: '#/$defs/text'}
+                    quantities:
+                      type: object
+                      required: [electronic_state_assignment]
+                      properties:
+                        electronic_state_assignment:
+                          type: object
+                          required: [term]
+                          properties:
+                            term: {$ref: '#/$defs/text'}
+                            j: {type: string}
+                            parity: {type: string}
+          else: {not: {required: [j]}}
+        - if: {properties: {request: {properties: {quantity: {not: {enum: [cross_section, thermochemical_model, standard_thermochemistry_pair, structure_identity, electronic_state_assignment]}}}}}}
           then: {required: [value, unit]}
 $defs:
   text: {type: string, minLength: 1}
   hash: {type: string, pattern: '^[0-9a-f]{64}$'}
   ids: {type: array, uniqueItems: true, items: {$ref: '#/$defs/text'}}
   nasa7: {type: array, minItems: 7, maxItems: 7, items: {type: number}}
+  thermal_basis:
+    type: object
+    required: [model, reference, states]
+    properties:
+      model: {enum: [NASA7, gas_ideal_rrho]}
+      states:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          required: [target, coefficient]
+          properties:
+            target: {$ref: '#/$defs/text'}
+            coefficient: {type: number, not: {const: 0}}
+    if: {properties: {model: {const: NASA7}}}
+    then:
+      required: [energy_reference]
+      propertyNames: {enum: [model, reference, energy_reference, states]}
+      properties:
+        reference: {const: species_NASA7_integration_constants}
+        energy_reference:
+          type: object
+          additionalProperties: false
+          required: [element_basis, formation_temperature_K]
+          properties:
+            element_basis: {const: elements_standard_states}
+            formation_temperature_K: {type: number, minimum: 0}
+            electron_convention: {enum: [electron, ion]}
+        states:
+          items:
+            required: [record_refs]
+            propertyNames: {enum: [target, coefficient, record_refs]}
+            properties:
+              record_refs: {type: array, minItems: 1, uniqueItems: true, items: {type: string, pattern: '^record-ref:[0-9a-f]{64}$'}}
+    else:
+      required: [report_sha256_by_role, endpoint_report_sha256, calculation_stage, stationary_model, electronic_model]
+      propertyNames: {enum: [model, reference, states, report_sha256_by_role, endpoint_report_sha256, calculation_stage, stationary_model, electronic_model, state_aliases]}
+      properties:
+        reference: {const: common_electronic_endpoints_with_zero_point_energy}
+        report_sha256_by_role:
+          type: object
+          required: [enthalpy, gibbs]
+          propertyNames: {enum: [enthalpy, gibbs]}
+          additionalProperties: {$ref: '#/$defs/hash'}
+        endpoint_report_sha256: {$ref: '#/$defs/hash'}
+        calculation_stage: {enum: [baseline, refined]}
+        stationary_model: {type: object}
+        electronic_model: {type: object}
+        state_aliases:
+          type: object
+          minProperties: 1
+          propertyNames: {$ref: '#/$defs/text'}
+          additionalProperties: {$ref: '#/$defs/text'}
+        states:
+          items:
+            required: [symmetry_number, electronic_degeneracy]
+            propertyNames: {enum: [target, coefficient, symmetry_number, electronic_degeneracy]}
+            properties:
+              symmetry_number: {type: integer, minimum: 1}
+              electronic_degeneracy: {type: integer, minimum: 1}
   request:
     type: object
     required: [target, quantity]
@@ -139,7 +296,37 @@ $defs:
     additionalProperties:
       type: object
       required: [proposition, verdict, scope]
-      properties: {verdict: {enum: [pass, fail, unknown, not_applicable]}}
+      properties:
+        verdict: {$ref: '#/$defs/verdict'}
+        selected_method: {enum: [reference, calculation, null]}
+        method_verdicts:
+          type: object
+          minProperties: 1
+          propertyNames: {enum: [reference, calculation]}
+          additionalProperties: {$ref: '#/$defs/verdict'}
+        method_comparisons:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [inputs, verdict, selected]
+            properties:
+              verdict: {$ref: '#/$defs/verdict'}
+              selected: {type: boolean}
+              inputs:
+                type: array
+                minItems: 1
+                items:
+                  type: object
+                  required: [request, method]
+                  properties:
+                    request: {$ref: '#/$defs/request'}
+                    method: {enum: [reference, calculation]}
+      dependentRequired:
+        method_verdicts: [selected_method]
+        selected_method: [method_verdicts]
+      not: {required: [method_verdicts, method_comparisons]}
+  verdict: {enum: [pass, fail, unknown, not_applicable]}
   terms:
     type: array
     minItems: 1
@@ -155,7 +342,7 @@ $defs:
       properties:
         id: {$ref: '#/$defs/text'}
         equation: {$ref: '#/$defs/text'}
-        family: {$ref: '#/$defs/text'}
+        family: {enum: [electron, ion, neutral, surface]}
         process: {$ref: '#/$defs/text'}
         reactants: {$ref: '#/$defs/terms'}
         products: {$ref: '#/$defs/terms'}

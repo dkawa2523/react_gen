@@ -25,9 +25,7 @@ def _requested_thermal_results(candidates, catalog, conditions):
         for quantity in THERMAL_QUANTITIES:
             resolve_quantity(
                 DataRequest(target, quantity),
-                candidates=candidates,
                 evaluation=result,
-                catalog=catalog,
                 conditions=conditions,
             ).document()
     return result

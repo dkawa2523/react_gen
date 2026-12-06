@@ -3,7 +3,6 @@
 import pytest
 
 from reactgen.chemistry import parse_state_id
-from reactgen.evidence import snapshot_reaction
 from reactgen.records import (
     NumericDataset,
     Property,
@@ -14,6 +13,7 @@ from reactgen.records import (
     normalized_property,
     normalized_state_record,
     normalized_thermo,
+    parse_reaction_record,
     review_scope,
 )
 
@@ -68,7 +68,7 @@ def test_falsey_malformed_scopes_are_rejected_by_external_adapters(raw) -> None:
         lambda: normalized_thermo(FIT | {"review_scope": raw}),
         lambda: normalized_state_record({"species": state.id, "review_scope": raw}, state),
         lambda: normalized_dataset({"id": "number", "review_scope": raw}),
-        lambda: snapshot_reaction(
+        lambda: parse_reaction_record(
             {"reaction": "Ar + Ar -> Ar + Ar", "type": "elastic", "review_scope": raw}
         ),
     )

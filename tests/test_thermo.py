@@ -72,9 +72,7 @@ def _thermal_results(reaction, species, temperature_K):
     for quantity in ("delta_g_eV", "equilibrium_constant_number_density"):
         resolve_quantity(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=result,
-            catalog=catalog,
             conditions=conditions,
         ).document()
     return calculation_payloads(result, reaction.id)

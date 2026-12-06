@@ -148,7 +148,6 @@ def expand(
     processes: tuple[str, ...] | None = None,
     identify_graph_state: Callable[[StateCandidate], StateCandidate | None] | None = None,
     state_aliases: Mapping[str, StateCandidate] | None = None,
-    priority_pairs: tuple[tuple[str, str], ...] = (),
 ) -> CandidateSet:
     """Expand supplied particles with only the selected reaction families and processes.
 
@@ -207,7 +206,6 @@ def expand(
         processes,
         identify_graph_state,
         state_aliases or {},
-        priority_pairs,
     ).run(supplied)
     for (original, _), (bound, _) in zip(
         declared, (*bound_sources, *bound_nominations), strict=True
@@ -239,7 +237,6 @@ class _Generator:
         processes: tuple[str, ...] | None,
         identify_graph_state: Callable[[StateCandidate], StateCandidate | None] | None,
         state_aliases: Mapping[str, StateCandidate],
-        priority_pairs: tuple[tuple[str, str], ...],
     ) -> None:
         self.limits = limits
         self._families = None if families is None else frozenset(families)
@@ -255,15 +252,13 @@ class _Generator:
             if (self._families is None or family in self._families)
             and self._allows_any(family, names)
         }
-        self._max_atoms = limits.max_atoms or 2
         self.result = CandidateSet(completion={"mechanical": True, "attested": True})
         self._input_gaps = gaps
         self.feed: set[str] = set()
         self._state_keys: dict[StateKey, str] = {}
         self._inventory: dict[tuple, set[str]] = {}
         self._new_states: set[str] = set()
-        self._priority_pairs = {tuple(sorted(pair)) for pair in priority_pairs}
-        self._tasks: list[tuple[int, int, int, Iterator[_Proposal | None], dict]] = []
+        self._tasks: list[tuple[int, int, Iterator[_Proposal | None], dict]] = []
         self._active: dict | None = None
         self._first_state_limit: dict | None = None
         self._task_order = 0
@@ -319,7 +314,6 @@ class _Generator:
                 reaction_scope_processes(
                     reaction.process,
                     heavy_level_classification(reaction, states),
-                    reaction.transformation,
                     family=reaction.family,
                 )
             )
@@ -400,13 +394,9 @@ class _Generator:
         return tuple(sorted(state.composition.items())), state.charge
 
     def run(self, supplied: tuple[StateCandidate, ...]) -> CandidateSet:
-        needed = len({state.key for state in supplied})
-        if needed > self.limits.max_species:
-            raise ValueError(
-                f"max_species cannot retain the input particles; use at least {needed}"
-            )
-        if any(sum(state.composition.values()) > self._max_atoms for state in supplied):
-            raise ValueError("max_atoms cannot retain an input particle; increase max_atoms")
+        self._max_atoms = self.limits.atom_limit_for_supply(
+            supplied, len({state.key for state in supplied})
+        )
         for state in supplied:
             self._add_state(state, 0)
         self.feed = {state.id for state in self.result.states.values() if "feed" in state.classes}
@@ -551,11 +541,7 @@ class _Generator:
 
     def _enqueue(self, depth: int, iterator: Iterator[_Proposal | None], descriptor: dict) -> None:
         self._task_order += 1
-        # A physical point names the pair whose bounded search the user is
-        # investigating. Prefer that pair within a breadth-first layer without
-        # pruning its producers, other pairs or the chosen reaction grammar.
-        priority = int(tuple(sorted(descriptor["participants"])) not in self._priority_pairs)
-        heappush(self._tasks, (depth, priority, self._task_order, iterator, descriptor))
+        heappush(self._tasks, (depth, self._task_order, iterator, descriptor))
 
     def _run_worklist(self) -> None:
         # A deeper declared path must not register a state before a shallower
@@ -565,7 +551,7 @@ class _Generator:
                 self._include_declared()
                 self._schedule_new()
                 continue
-            depth, _, _, iterator, descriptor = heappop(self._tasks)
+            depth, _, iterator, descriptor = heappop(self._tasks)
             self._active = {**descriptor, "progress": "active"}
             try:
                 proposal = next(iterator)
@@ -659,11 +645,11 @@ class _Generator:
         depth_limited = reason.startswith("max_depth=")
         pending = [
             {
-                **entry[4],
+                **entry[3],
                 "progress": "depth_limited" if depth_limited else "pending",
                 "reason": reason,
             }
-            for entry in sorted(self._tasks, key=lambda entry: entry[:3])
+            for entry in sorted(self._tasks, key=lambda entry: entry[:2])
         ]
         if self._active is not None:
             pending.append(

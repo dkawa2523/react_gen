@@ -102,8 +102,7 @@ def test_definition_inputs_and_views_are_owned_and_order_independent():
     view[0].composition["Ar"] = 3
     assert all(state.composition == {"Ar": 1} for state in catalog.state_definitions)
     assert catalog.fingerprint == original
-    assert replace(catalog).fingerprint == original
-    assert replace(catalog, state_definitions=()).fingerprint != original
+    assert EvidenceCatalog().fingerprint != original
     with pytest.raises(FrozenInstanceError):
         catalog.state_definitions = ()
 
@@ -126,7 +125,9 @@ def test_reference_properties_cannot_nominate_related_states_of_a_definition(qua
     result = analyze(atomic_case(), catalog)
     assert result.candidates.states == baseline.candidates.states
     assert result.candidates.reactions == baseline.candidates.reactions
-    explicit = replace(catalog, state_records=(replace(record, candidate_scope="nominate"),))
+    explicit = EvidenceCatalog(
+        state_definitions=(nominal,), state_records=(replace(record, candidate_scope="nominate"),)
+    )
     assert related.id in {state.id for state in explicit.declared_states(nomination_only=True)}
 
 
@@ -162,7 +163,11 @@ def test_reference_identity_cannot_expand_a_definition_to_a_supplied_isotope(rev
     assert result.candidates.states == baseline.candidates.states
     assert result.candidates.reactions == baseline.candidates.reactions
     explicit = analyze(
-        case, replace(catalog, state_records=(replace(record, candidate_scope="nominate"),))
+        case,
+        EvidenceCatalog(
+            state_definitions=(nominal,),
+            state_records=(replace(record, candidate_scope="nominate"),),
+        ),
     )
     assert any(
         state.id not in baseline.candidates.states
@@ -183,16 +188,16 @@ def test_multiple_registries_share_definitions_without_losing_their_declarations
         roots.append(root)
     catalog = EvidenceCatalog.load_paths(tuple(roots))
     reverse = EvidenceCatalog.load_paths(tuple(reversed(roots)))
-    ids = [state.id for state in catalog.state_definitions]
-    assert ids.count("e") == 1
-    level = next(state for state in catalog.state_definitions if state.id == "Ar@model_level")
+    (level,) = catalog.state_definitions
+    assert level.id == "Ar@model_level"
     assert level.classes == frozenset({"metastable", "radiative"})
     assert reverse.state_definitions == catalog.state_definitions
     assert reverse.fingerprint == catalog.fingerprint
     export.write(tmp_path / "saved", analyze(atomic_case(), catalog))
     restored = export.read(tmp_path / "saved", verify_views=True)
     saved = restored["metadata"]["model_state_definitions"]
-    assert [state["id"] for state in saved].count("e") == 1
+    assert [state["id"] for state in saved] == ["Ar@model_level"]
+    assert "e" in restored["metadata"]["supply_state_ids"]
 
 
 def test_a_definition_cannot_change_the_physical_identity_encoded_in_its_id():

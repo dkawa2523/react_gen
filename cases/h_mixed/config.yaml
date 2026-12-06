@@ -1,0 +1,15 @@
+case: {gases: [H], supplies: [e]}
+exploration:
+  processes: [electron:ionization, ion:elastic, neutral:elastic]
+  limits: {max_depth: 3, max_atoms: 1}
+assessments:
+  append:
+    - layer: collision
+      single: {electron_energy_eV: 40}
+data:
+  initial: [../../registry]
+delivery:
+  quantities:
+    per_reaction:
+      - {family: electron, process: ionization, quantity: cross_section}
+output: {directory: work/h_mixed_result}

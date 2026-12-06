@@ -1,6 +1,5 @@
 """Public evidence access cannot invalidate a catalog's physical-target indexes."""
 
-from dataclasses import replace
 from hashlib import sha256
 
 from reactgen.chemistry import candidate_state
@@ -63,13 +62,6 @@ def test_new_catalog_is_the_explicit_evidence_update() -> None:
     changed = EvidenceCatalog((*original.state_records, StateRecord("second", target)))
     assert len(original.state(target).records) == 1
     assert len(changed.state(target).records) == 2
-    unchanged = replace(original)
-    removed = replace(original, state_records=())
-    assert unchanged.state(target).match == "exact"
-    assert removed.state(target).match == "none"
-    assert original.state(target).match == "exact"
-    assert unchanged.fingerprint == original.fingerprint
-    assert removed.fingerprint != original.fingerprint
     assert changed.fingerprint != original.fingerprint
 
 
@@ -91,6 +83,7 @@ def test_file_observations_do_not_replace_scientific_input_identity(tmp_path) ->
     content = b"id: Ar\ncomposition: {Ar: 1}\nphase: gas\n"
     argon.write_bytes(content)
     original = EvidenceCatalog.load_paths((tmp_path,))
+    assert original.state_records == ()
     assert [item.document() for item in original.input_files] == [
         {"path": str(argon), "sha256": sha256(content).hexdigest()}
     ]

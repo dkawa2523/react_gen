@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import csv
 import json
-import re
 from copy import deepcopy
 from dataclasses import asdict, replace
 from io import StringIO
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
-from PIL import Image
 from quantity_helpers import saved_quantities
 
-from reactgen import export, needs, outcomes, quantities, yamlio
+from reactgen import export, needs, outcomes, yamlio
 from reactgen.case import (
     DEFAULT_SCREENING_LAYERS,
     Case,
@@ -47,7 +46,7 @@ def saved(conditions: Conditions | None = None, *, kinetics: bool = False) -> di
         ("Ar",),
         conditions or Conditions(),
         limits=Limits(max_atoms=1, max_depth=1),
-        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "kinetics"))
+        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "rate_coefficient"))
         if kinetics
         else Screening(),
     )
@@ -63,14 +62,30 @@ def test_normal_reaction_list_shows_physical_judgments_without_unrequested_kinet
     columns = csv.DictReader(StringIO(views["reactions.csv"])).fieldnames
     assert columns is not None
     assert {"state_verdict", "thermochemistry_verdict", "energy_verdict"} <= set(columns)
-    assert "kinetics_verdict" not in columns
-    assert "reaction_evidence_verdict" not in columns
-    assert "judgments/kinetics.csv" not in views
-    assert "judgments/reaction_evidence.csv" not in views
+    assert "rate_coefficient_verdict" not in columns
+    assert "reaction_evidence_verdict" in columns
+    assert "judgments/rate_coefficient.csv" not in views
+    assert "judgments/reaction_evidence.csv" in views
     assert all(
-        item["judgment"] not in {"kinetics", "reaction_evidence"}
+        item["judgment"] not in {"rate_coefficient", "collision", "cross_section"}
         for item in needs.build(document, detail=True)["details"]
     )
+
+
+def test_candidate_csv_export_rejects_leftover_stage_before_replacing_any_tables(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "tables"
+    current = saved()
+    result = tmp_path / "result.yaml"
+    command = ["view", str(result), "--kind", "csv", "--out", str(output)]
+    result.write_text(yamlio.dump(saved(kinetics=True)), encoding="utf-8")
+    assert main(command) == 0
+    original = (output / "reactions.csv").read_bytes()
+    result.write_text(yamlio.dump(current), encoding="utf-8")
+    assert main(command) == 2
+    assert "judgments/rate_coefficient.csv" in export.stale_views(current, output)
+    assert (output / "reactions.csv").read_bytes() == original
 
 
 def test_saved_queries_accept_readable_complete_ids_without_merging_other_states(
@@ -99,7 +114,7 @@ def test_saved_queries_accept_readable_complete_ids_without_merging_other_states
         yamlio.load(capsys.readouterr().out)["selection_scope"]["target_pathway"]["state"]
         == state.id
     )
-    for kind in ("network", "pathway"):
+    for kind in ("report", "state-network"):
         assert (
             main(["view", str(directory), "--kind", kind, "--seed", written, "--target", written])
             == 0
@@ -115,29 +130,35 @@ def test_cli_assesses_requested_equations_without_supplying_or_expanding_their_s
 ) -> None:
     input_path = tmp_path / "case.yaml"
     input_path.write_text(
-        "gases: [Ar]\nsupplies: [e]\nlimits: {max_atoms: 1, max_depth: 1}\n"
-        "screening: {layers: [state, thermochemistry, energy, reaction_evidence]}\n"
-        "reactions:\n"
-        "- {equation: 'e + Ar -> Ar+ + 2 e', process: ionization}\n"
-        "- {equation: 'e + Ar+ -> Ar^2+ + 2 e', process: ionization}\n"
-        "- {equation: 'e + Ne^2+ -> Ne^3+ + 2 e', process: ionization}\n"
-        "- {equation: 'e + Ar -> Ar+ + e', process: ionization}\n",
+        "case:\n  gases: [Ar]\n  supplies: [e]\n  explicit_reactions:\n"
+        "    - {equation: 'e + Ar -> Ar+ + 2 e', process: ionization}\n"
+        "    - {equation: 'e + Ar+ -> Ar^2+ + 2 e', process: ionization}\n"
+        "    - {equation: 'e + Ne^2+ -> Ne^3+ + 2 e', process: ionization}\n"
+        "    - {equation: 'e + Ar -> Ar+ + e', process: ionization}\n"
+        "exploration: {limits: {max_atoms: 1, max_depth: 1}}\n"
+        "assessments: [{layer: state}, {layer: thermochemistry}, {layer: energy}, "
+        "{layer: reaction_evidence}]\n",
         encoding="utf-8",
     )
     directory = tmp_path / "result"
     assert main(["analyze", "--input", str(input_path), "--out", str(directory)]) == 1
     assert "Requested reactions: 4" in capsys.readouterr().out
     document = export.read(directory, verify_views=True)
-    case = Case.load(input_path)
+    from reactgen_workflow.config import load_analysis_inputs
+
+    case, _ = load_analysis_inputs(input_path)
     reactions = {item["id"]: item for item in document["reactions"]}
     requested_ids = {item.candidate.id for item in case.reactions}
     baseline = analyze(replace(case, reactions=()), EvidenceCatalog())
     baseline_ids = set(baseline.candidates.reactions)
     assert set(reactions) == requested_ids | baseline_ids
     assert document["pathways"]["seeds"] == ["Ar@ground", "e"]
-    reached = document["pathways"]["conditioned"]["state_layers"]
-    assert "Ar^2+@ground" in reached
-    assert "Ne^3+@ground" not in reached
+    pathway = document["pathways"]["candidate"]
+    first = RequestedReaction("e + Ar -> Ar+ + 2 e", "ionization").candidate.id
+    assert requested_ids.intersection(pathway["reaction_layers"]) == {first}
+    assert pathway["reaction_layers"][first] == pathway["state_layers"]["Ar+@ground"] == 1
+    assert all(reactions[rid]["depth"] == 0 for rid in requested_ids - {first})
+    assert {"Ar^2+@ground", "Ne^2+@ground", "Ne^3+@ground"}.isdisjoint(pathway["state_layers"])
     admitted = [reactions[identifier] for identifier in requested_ids - baseline_ids]
     assert all(item["origin"] == "requested" for item in admitted)
     assert all(
@@ -232,7 +253,7 @@ def test_source_information_models_and_scalar_inputs_are_different_work() -> Non
     tables = export.csv_views(document)
     row = next(
         row
-        for row in csv.DictReader(StringIO(tables["judgments/kinetics.csv"]))
+        for row in csv.DictReader(StringIO(tables["judgments/rate_coefficient.csv"]))
         if row["id"] == reaction["id"]
     )
     steps = row["next_steps"].split(" | ")
@@ -265,6 +286,7 @@ def test_work_summary_respects_collision_pair_applicability() -> None:
                 Conditions(collision_energy_eV=3, collision_energy_frame="com", target_state="Ar"),
                 limits=Limits(max_atoms=1, max_depth=1),
                 supplies=("e",),
+                screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "collision")),
             ),
             EvidenceCatalog.load_paths(()),
         )
@@ -272,7 +294,7 @@ def test_work_summary_respects_collision_pair_applicability() -> None:
     outside = next(
         row
         for row in document["reactions"]
-        if row["assessments"]["energy"]["verdict"] == "not_applicable"
+        if row["assessments"]["collision"]["verdict"] == "not_applicable"
         and "collision_energy_margin_eV" in saved_quantities(document, row["id"])
     )
     details = needs.build(document, detail=True)["details"]
@@ -368,6 +390,7 @@ def test_csv_extracts_one_saved_judgment_without_replacing_full_views(
         "ground argon at zero relative energy",
         ("Ar",),
         conditions=Conditions(collision_energy_eV=0, collision_energy_frame="com"),
+        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "collision")),
         limits=Limits(max_atoms=1, max_depth=1),
         supplies=("e",),
     )
@@ -376,20 +399,21 @@ def test_csv_extracts_one_saved_judgment_without_replacing_full_views(
     expected = {
         reaction["id"]: reaction
         for reaction in document["reactions"]
-        if reaction["assessments"]["energy"]["verdict"] == "fail"
+        if reaction["assessments"]["collision"]["verdict"] == "fail"
     }
     assert any(reaction["process"] == "ionization" for reaction in expected.values())
     assert any(
-        reaction["assessments"]["energy"]["verdict"] == "pass" for reaction in document["reactions"]
+        reaction["assessments"]["collision"]["verdict"] == "pass"
+        for reaction in document["reactions"]
     )
     arguments = ["view", str(tmp_path), "--kind", "csv", "--out", str(tmp_path)]
-    assert main([*arguments, "--judgment", "energy", "--verdict", "fail"]) == 0
-    with (tmp_path / "energy.filtered.csv").open(encoding="utf-8", newline="") as stream:
+    assert main([*arguments, "--judgment", "collision", "--verdict", "fail"]) == 0
+    with (tmp_path / "collision.filtered.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert {row["id"] for row in rows} == expected.keys()
     for row in rows:
         reaction = expected[row["id"]]
-        claim = reaction["assessments"]["energy"]
+        claim = reaction["assessments"]["collision"]
         assert row["verdict"] == "fail"
         assert (row["family"], row["process"]) == (reaction["family"], reaction["process"])
         assert (row["proposition"], row["scope"], row["reason"]) == (
@@ -426,6 +450,11 @@ def test_csv_extracts_one_saved_judgment_without_replacing_full_views(
     assert "available judgments:" in capsys.readouterr().err
 
 
+def _selection_metadata(path: Path) -> dict:
+    svg = ElementTree.parse(path).getroot()  # noqa: S314 - generated SVG
+    return json.loads(svg.find("{http://www.w3.org/2000/svg}metadata").text)
+
+
 def test_reaction_selection_is_shared_by_the_table_and_pathway(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -435,7 +464,8 @@ def test_reaction_selection_is_shared_by_the_table_and_pathway(
         "Argon stepwise ionization",
         ("Ar",),
         supplies=("e",),
-        limits=Limits(max_atoms=1, max_depth=1, expand_unresolved_states=False),
+        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "collision")),
+        limits=Limits(max_atoms=1, max_depth=3, expand_unresolved_states=False),
         conditions=Conditions(
             collision_pairs=(
                 CollisionPair("e", "Ar", 12, "com"),
@@ -450,7 +480,7 @@ def test_reaction_selection_is_shared_by_the_table_and_pathway(
     target = "Ar+@ground"
     downstream = ionization.candidate.id
     query = ["view", str(tmp_path)]
-    pathway = [*query, "--kind", "pathway", "--target", target]
+    pathway = [*query, "--kind", "state-network", "--target", target]
     family = ["--family", "electron"]
     conservation = ["--require", "element_charge_conservation=pass"]
     energy = ["--require", "collision_energy_necessary_condition=pass"]
@@ -458,8 +488,7 @@ def test_reaction_selection_is_shared_by_the_table_and_pathway(
 
     assert main([*pathway, *constraints]) == 0
     full_path = Path(capsys.readouterr().out.strip())
-    with Image.open(full_path) as image:
-        full = json.loads(image.info["reactgen.pathway_query"])
+    full = _selection_metadata(full_path)
     assert set(full["reaction_ids"]) == {excitation.candidate.id, downstream}
     assert main([*pathway, *energy, *family, *conservation]) == 0
     assert Path(capsys.readouterr().out.strip()) == full_path
@@ -472,38 +501,19 @@ def test_reaction_selection_is_shared_by_the_table_and_pathway(
     selected_ids = {row["id"] for row in rows}
     assert downstream in selected_ids
     assert excitation.candidate.id not in selected_ids
-    assert main([*query, "--kind", "network", "--target", target, *subset]) == 0
-    html = Path(capsys.readouterr().out.strip()).read_text(encoding="utf-8")
-    embedded = re.search(r'<script id="network-data" type="application/json">(.*?)</script>', html)
-    assert embedded is not None
-    payload = json.loads(embedded.group(1))
-    assert {item["id"] for item in payload["reactions"]} == selected_ids
-    assert target not in payload["pathways"]["conditioned"]["state_layers"]
-
+    assert main([*query, "--kind", "report", "--target", target, *subset]) == 0
+    report = Path(capsys.readouterr().out.strip()).parent
+    asset = (report / "assets/data.js").read_text(encoding="utf-8")
+    initial = json.loads(asset.removeprefix("globalThis.figureModel=").strip().removesuffix(";"))[
+        "initial"
+    ]
+    assert set(initial["ids"]) == selected_ids
+    assert not (report / "state-network.svg").exists()
     assert main([*pathway, *subset]) == 0
-    filtered_path = Path(capsys.readouterr().out.strip())
-    assert filtered_path != full_path
-    with Image.open(filtered_path) as image:
-        filtered = json.loads(image.info["reactgen.pathway_query"])
-    assert filtered["selection"] == payload["reaction_selection"]
-    assert filtered["reaction_ids"] == []
-    assert filtered["blocked_direct_producers"][downstream]["unreachable_reactants"] == ["Ar@1s5"]
-    assert (
-        main(
-            [
-                *query,
-                "--kind",
-                "pathway",
-                "--target",
-                "Ar@1s5",
-                *subset,
-                "--via",
-                excitation.candidate.id,
-            ]
-        )
-        == 2
-    )
-    assert "does not match the reaction selection" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert not captured.out.strip()
+    publication = json.loads((report / "assets/publication.json").read_bytes())
+    assert publication["omissions"]["state-network"] in captured.err
     assert export.read(tmp_path, verify_views=True) == document
 
 
@@ -525,18 +535,13 @@ def test_reaction_selection_can_require_thermal_values_without_a_thermal_verdict
         item for item in analysis.candidates.reactions.values() if item.origin == "requested"
     )
     for quantity in ("delta_h_eV", "delta_g_eV"):
-        quantities.resolve(
-            DataRequest(candidate.id, quantity),
-            candidates=analysis.candidates,
-            evaluation=analysis.evaluation,
-            catalog=catalog,
-            conditions=case.conditions,
-        ).document()
+        analysis.query(DataRequest(candidate.id, quantity)).document()
     document = export.write(tmp_path, analysis)
     (reaction,) = [item for item in document["reactions"] if item["origin"] == "requested"]
     channel_id = reaction["id"]
-    assert reaction["assessments"]["thermochemistry"]["verdict"] == "not_applicable"
-    assert "kinetics" not in reaction["assessments"]
+    assert reaction["assessments"]["thermochemistry"]["verdict"] == "pass"
+    assert reaction["assessments"]["energy_relation"]["verdict"] == "not_applicable"
+    assert "rate_coefficient" not in reaction["assessments"]
     assert "rate_coefficient" not in saved_quantities(document, channel_id)
     assert (
         main(
@@ -544,10 +549,10 @@ def test_reaction_selection_can_require_thermal_values_without_a_thermal_verdict
                 "view",
                 str(tmp_path),
                 "--kind",
-                "pathway",
+                "state-network",
                 "--target",
                 "HO@ground",
-                "--via",
+                "--terminal-reaction",
                 channel_id,
                 "--require",
                 "reaction_energy_relation=not_applicable",
@@ -559,8 +564,7 @@ def test_reaction_selection_can_require_thermal_values_without_a_thermal_verdict
         )
         == 0
     )
-    with Image.open(Path(capsys.readouterr().out.strip())) as image:
-        trace = json.loads(image.info["reactgen.pathway_query"])
+    trace = _selection_metadata(Path(capsys.readouterr().out.strip()))
     assert trace["reaction_ids"] == [channel_id]
 
 
@@ -619,13 +623,7 @@ def test_needs_keeps_gibbs_review_work_when_standard_enthalpy_is_available(tmp_p
     )
     analysis = analyze(case, catalog)
     for quantity in ("delta_h_standard_eV", "delta_g_eV"):
-        quantities.resolve(
-            DataRequest(request.candidate.id, quantity),
-            candidates=analysis.candidates,
-            evaluation=analysis.evaluation,
-            catalog=catalog,
-            conditions=case.conditions,
-        ).document()
+        analysis.query(DataRequest(request.candidate.id, quantity)).document()
     saved = export.write(tmp_path, analysis)
     channel = next(row for row in saved["reactions"] if row["id"] == request.candidate.id)
     report = needs.build(saved, detail=True, reactions=[channel])
@@ -668,7 +666,7 @@ def test_needs_excludes_inapplicable_quantities_but_keeps_dataset_findings(
         ("Ar",),
         supplies=("e",),
         limits=Limits(max_atoms=1, max_depth=1),
-        screening=Screening(layers=("thermochemistry", "kinetics")),
+        screening=Screening(layers=("thermochemistry", "rate_coefficient")),
         reactions=(request,),
     )
     export.write(tmp_path, analyze(case, EvidenceCatalog(reaction_records=(source,))))

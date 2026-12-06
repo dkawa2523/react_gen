@@ -1,0 +1,59 @@
+# Arと電子から反応を生成し、Arの電離エネルギーと中性弾性散乱の標準反応量を受け取る。
+case:
+  gases: [Ar]
+  supplies: [e]
+  thermochemical_reference: {temperature_K: 298.15, standard_pressure_Pa: 100000}
+
+exploration:
+  # この例は3過程に絞る。processes行を省くと、他の対応過程も探索する。
+  processes: [electron:ionization, ion:elastic, neutral:elastic]
+  # 深さは反応をたどる段数。生成物1粒子の原子数上限 max_atoms はAr＋電子なら既定で2。
+  # Ar₂の会合を調べるには、上の過程の範囲も広げる。
+  limits: {max_depth: 3}
+
+data:
+  initial: [../../registry]
+  # まず内部資料を照合し、不足する原子・原子イオンの電子項だけNIST ASDで調べる。
+  operations:
+    - {id: atomic_terms, operation: acquire, source: asd, for: [state]}
+
+# Psi4端点計算で共有する設定。energy段のcalculation指定で、対象量にこの設定を使う。
+calculations:
+  endpoints:
+    inputs: {model: {method: hf, basis: aug-cc-pvdz}}
+    resources: {threads: 1, memory: 1 GiB, timeout_s: 180}
+
+# リストの順で同じ候補を評価する。元素数・電荷の保存と式の整合は常時検査する。
+assessments:
+  - layer: state            # 内部資料で状態を照合。電子項の不足時は上のatomic_termsで補完。
+  - layer: thermochemistry  # 冒頭の温度・標準圧で資料と状態を評価。追加の熱計算は指定していない。
+  - layer: energy
+    methods:
+      - quantity: ionization_energy_eV
+        target: Ar
+        related_state: Ar+
+        # 資料値と今回の計算値を両方記録し、電離エネルギーの判定には資料値を使う。
+        reference: {local: true}
+        calculation: {operation: endpoints}
+        judge_by: reference
+  - layer: reaction_evidence
+  # 以下の3段は任意。40 eVは静止Arへの電子入射の比較にだけ使う。
+  - layer: collision
+    single: {projectile_state: e, target_state: Ar, electron_energy_eV: 40, target_at_rest: true}
+  - layer: cross_section
+  - layer: rate_coefficient
+
+# 中性弾性散乱では前後の状態が同じため、指定温度・標準圧でΔH°とΔG°はそれぞれ0。
+# 断面積・速度係数は利用可否を表示する。納品時の必須量はここで選ぶ。
+delivery:
+  quantities:
+    per_reaction:
+      - {process: neutral:elastic, quantity: delta_h_standard_eV}
+      - {process: neutral:elastic, quantity: delta_g_eV}
+    targets:
+      argon_ionization: {target: Ar, related_state: Ar+, quantity: ionization_energy_eV}
+
+# 区分ごとの候補数・判定・採否は families/summary.csv に保存される。
+output:
+  directory: ../../work/ar_assessment_flow
+  # views: [{kind: report}]  # HTMLも作る場合（Node.jsが必要）

@@ -79,13 +79,11 @@ def _thermal_evaluation(channel, candidates, states, conditions, *, quantities=(
     for quantity in quantities:
         resolve_quantity(
             DataRequest(channel.id, quantity),
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
         ).document()
     return (
-        evaluation.reaction_assessments[channel.id]["thermochemistry"],
+        evaluation.reaction_assessments[channel.id]["energy_relation"],
         calculation_payloads(evaluation, channel.id),
     )
 
@@ -93,13 +91,7 @@ def _thermal_evaluation(channel, candidates, states, conditions, *, quantities=(
 def _analyze_formation(case, catalog, target, *, quantities=("delta_h_eV",)):
     analysis = analyze(case, catalog)
     for quantity in quantities:
-        resolve_quantity(
-            DataRequest(target, quantity),
-            candidates=analysis.candidates,
-            evaluation=analysis.evaluation,
-            catalog=catalog,
-            conditions=Conditions.from_document(analysis.input["conditions"]),
-        ).document()
+        analysis.query(DataRequest(target, quantity)).document()
     return analysis
 
 
@@ -169,9 +161,7 @@ def test_zero_kelvin_gas_difference_can_retain_an_unstated_pressure(tmp_path):
         supplies=("e",),
         reactions=(requested,),
         limits=Limits(max_depth=1, max_atoms=2),
-        conditions=Conditions(
-            gas_temperature_K=298.15, collision_energy_eV=2, collision_energy_frame="com"
-        ),
+        conditions=Conditions(gas_temperature_K=298.15),
     )
     export.write(
         tmp_path,
@@ -198,9 +188,15 @@ def test_zero_kelvin_gas_difference_can_retain_an_unstated_pressure(tmp_path):
         calculation_record_reference(atom),
         calculation_record_reference(molecule),
     }
+    for item in formation["inputs"]:
+        assert item["source_request"] == {
+            "target": item["target"],
+            "quantity": "enthalpy_formation_eV",
+            "reference": {"temperature_K": 0, "basis": "standard_elements"},
+        }
     assert calculations["state_energy_difference_eV"]["value"] == pytest.approx(1.6)
     assert row["assessments"]["energy"]["verdict"] == "unknown"
-    assert calculations["collision_energy_margin_eV"]["status"] != "available"
+    assert "collision_energy_margin_eV" not in calculations
     assert calculations["delta_h_standard_eV"]["status"] == "unavailable"
     assert calculations["delta_g_eV"]["status"] == "unavailable"
     assert calculations["equilibrium_constant_number_density"]["status"] == "unavailable"

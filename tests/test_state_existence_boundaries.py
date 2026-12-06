@@ -13,7 +13,6 @@ from quantity_helpers import calculation_payloads
 from reactgen import SNAPSHOT_VERSION, adopt, export, ingest, yamlio
 from reactgen.assessment import (
     _energy_property_bounds,
-    _preferred_state,
     assess_state_thermochemistry,
     evaluate,
 )
@@ -121,9 +120,7 @@ def thermal_evaluation(records: tuple[StateRecord, ...]):
     for quantity in ("delta_h_eV", "delta_g_eV", "equilibrium_constant_number_density"):
         resolve_quantity(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=result,
-            catalog=catalog,
             conditions=conditions,
         ).document()
     return result
@@ -226,10 +223,6 @@ def test_invalid_parent_still_excludes_its_entire_quantity_declaration(status: s
     assert evidence.match == "exact"
     assert assess_state_thermochemistry(state, evidence).verdict == "unknown"
     assert _energy_property_bounds(evidence, "ionization_energy_eV")[0] is None
-    selected = _preferred_state(state.id, {state.id: evidence})
-    assert selected is not None
-    assert not selected.properties
-    assert selected.thermo is None
     # A separate valid record may provide the quantity; it cannot revive invalid.
     combined = EvidenceCatalog(state_records=(positive, negative, invalid, quantities)).state(state)
     assert assess_state_thermochemistry(state, combined).verdict == "pass"
@@ -244,7 +237,6 @@ def test_true_identity_ambiguity_still_blocks_quantity_use() -> None:
     assert judgment.verdict == "unknown"
     assert assess_state_thermochemistry(state, unresolved).verdict == "unknown"
     assert _energy_property_bounds(unresolved, "ionization_energy_eV")[0] is None
-    assert _preferred_state(state.id, {state.id: unresolved}) is None
 
 
 @pytest.mark.parametrize("changes", [{"phase": "solid"}, {"structure": "another structure"}])

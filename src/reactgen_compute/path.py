@@ -88,9 +88,7 @@ class BarrierInput:
             raise ValueError("reaction needs distinct mapped reactants and products")
         if {f.state for f in (*reactants, *products)} != set(states):
             raise ValueError("states must contain exactly the states used in the reaction")
-        points = document.get("irc_points", 60)
-        if type(points) is not int or points < 2:
-            raise ValueError("irc_points must be an integer of at least 2 (per direction)")
+        points = _irc_points(document.get("irc_points", 60))
         sides = {
             "reactants": [(f.state, f.indices) for f in reactants],
             "products": [(f.state, f.indices) for f in products],
@@ -126,17 +124,19 @@ def _fragment(value: object, states: dict[str, StateInput], saddle: Geometry) ->
         raise ValueError(f"reaction references an undeclared state {written!r}")
     state = parsed.id
     geometry = states[state].geometry
-    if (
-        not isinstance(atoms, list)
-        or len(atoms) != len(geometry.atoms)
-        or any(type(i) is not int or not 1 <= i <= len(saddle.atoms) for i in atoms)
-    ):
+    indices = _fragment_indices(atoms, state)
+    if len(indices) != len(geometry.atoms) or max(indices) >= len(saddle.atoms):
         raise ValueError(f"reaction fragment {state!r} needs one 1-based index per atom")
-    indices = tuple(i - 1 for i in atoms)
     mapped = tuple((saddle.atoms[i], saddle.mass_numbers[i]) for i in indices)
     if mapped != tuple(zip(geometry.atoms, geometry.mass_numbers, strict=True)):
         raise ValueError(f"mapped fragment {state!r} disagrees with saddle elements and isotopes")
     return Fragment(state, indices)
+
+
+def _fragment_indices(atoms: object, name: str) -> tuple[int, ...]:
+    if not isinstance(atoms, list) or not atoms or any(type(i) is not int or i < 1 for i in atoms):
+        raise ValueError(f"reaction fragment {name!r} needs one 1-based index per atom")
+    return tuple(i - 1 for i in atoms)
 
 
 def _trace(
@@ -291,6 +291,11 @@ def _calculate(job: BarrierInput, backend: Psi4, raw: Path, result: dict[str, An
         result["stationary_points"]["endpoints"][name] = asdict(reference[name]) | {
             "log": f"raw/{log.name}",
             "electronic_state": state.electronic_state,
+            **(
+                {"electronic_state_records": state.electronic_state_records}
+                if state.electronic_state_records
+                else {}
+            ),
             "charge": state.geometry.charge,
             "multiplicity": state.geometry.multiplicity,
         }
@@ -464,7 +469,9 @@ def outcomes(
     )
 
 
-def _barrier_job(target: str, inputs: dict, candidates: Mapping[str, ReactionCandidate]) -> dict:
+def barrier_subject(
+    target: str, candidates: Mapping[str, ReactionCandidate]
+) -> tuple[ReactionCandidate, dict]:
     reaction = candidates.get(target)
     if reaction is None:
         raise prepare.RequestUnavailable(
@@ -474,11 +481,16 @@ def _barrier_job(target: str, inputs: dict, candidates: Mapping[str, ReactionCan
         raise prepare.RequestUnavailable(
             "the mapped saddle model has no third-body or surface exchange"
         )
-    sides = _barrier_sides(reaction)
+    sides = barrier_sides(reaction)
     if not _distinct_material_sides(sides["reactants"], sides["products"]):
         raise prepare.RequestUnavailable(
             "an equation-level barrier requires distinct material sides"
         )
+    return reaction, sides
+
+
+def _barrier_job(target: str, inputs: dict, candidates: Mapping[str, ReactionCandidate]) -> dict:
+    reaction, sides = barrier_subject(target, candidates)
     settings = _path_settings(inputs.get("paths"), target)
     mapped = _map_fragments(settings["atom_mapping"], sides)
     prepare.require_model(inputs)
@@ -498,7 +510,7 @@ def _barrier_job(target: str, inputs: dict, candidates: Mapping[str, ReactionCan
     return job
 
 
-def _barrier_sides(reaction: ReactionCandidate) -> dict:
+def barrier_sides(reaction: ReactionCandidate) -> dict:
     sides = {}
     for name, terms in (("reactants", reaction.reactants), ("products", reaction.products)):
         states = []
@@ -519,6 +531,12 @@ def _barrier_sides(reaction: ReactionCandidate) -> dict:
     return sides
 
 
+def _irc_points(value: object) -> int:
+    if type(value) is not int or value < 2:
+        raise ValueError("irc_points must be an integer of at least 2 (per direction)")
+    return value
+
+
 def _path_settings(paths: object, target: str) -> dict:
     if paths is None:
         raise prepare.RequestUnavailable(
@@ -531,7 +549,6 @@ def _path_settings(paths: object, target: str) -> dict:
         raise prepare.RequestUnavailable(
             "specify a saddle and atom_mapping for this reaction", "needs_input"
         )
-    settings = yamlio.mapping(settings, "mapped path", {"saddle", "atom_mapping", "irc_points"})
     if missing := {"saddle", "atom_mapping"} - settings.keys():
         raise prepare.RequestUnavailable("specify " + ", ".join(sorted(missing)), "needs_input")
     saddle = settings["saddle"]
@@ -561,7 +578,7 @@ def _map_fragments(value: object, sides: dict) -> dict:
     return mapped
 
 
-def _barrier_request(request: DataRequest) -> None:
+def validate_barrier_request(request: DataRequest) -> None:
     if (
         request.related_state is not None
         or request.definition not in {None, "separated_reactants"}
@@ -573,25 +590,49 @@ def _barrier_request(request: DataRequest) -> None:
         )
 
 
+def validate_inputs(inputs: dict) -> None:
+    yamlio.mapping(inputs, "barrier inputs", {"model", "states", "paths"})
+    prepare.validate_molecular_inputs(inputs)
+    paths = inputs.get("paths", {})
+    if not isinstance(paths, dict):
+        raise ValueError("paths must map reaction targets to their saddle and atom mapping")
+    for target, path in paths.items():
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("paths must identify reaction targets")
+        fields = yamlio.mapping(path, target, {"saddle", "atom_mapping", "irc_points"})
+        if "irc_points" in fields:
+            _irc_points(fields["irc_points"])
+        if "saddle" in fields:
+            Geometry.declared_fields(fields["saddle"], charge=None, name="saddle")
+        if "atom_mapping" in fields:
+            mapping = yamlio.mapping(
+                fields["atom_mapping"], "atom_mapping", {"reactants", "products"}
+            )
+            for name, fragments in mapping.items():
+                if not isinstance(fragments, list) or not fragments:
+                    raise ValueError(f"atom_mapping.{name} must list fragment atom numbers")
+                for atoms in fragments:
+                    _fragment_indices(atoms, name)
+
+
 def prepare_jobs(
     requests: tuple[DataRequest, ...],
     inputs: dict,
     resources: dict | None,
     candidates: Mapping[str, ReactionCandidate],
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    declared = yamlio.mapping(inputs, "barrier inputs", {"model", "states", "paths"})
     groups: dict[str, list[DataRequest]] = {}
     blocked, jobs = [], []
     for request in requests:
         try:
-            _barrier_request(request)
+            validate_barrier_request(request)
         except prepare.RequestUnavailable as error:
             blocked.append(prepare.unavailable(request, "barrier", str(error), error.status))
         else:
             groups.setdefault(request.target, []).append(request)
     for target, group in groups.items():
         try:
-            scientific = _barrier_job(target, declared, candidates)
+            scientific = _barrier_job(target, inputs, candidates)
         except prepare.RequestUnavailable as error:
             blocked.extend(
                 prepare.unavailable(request, "barrier", str(error), error.status)

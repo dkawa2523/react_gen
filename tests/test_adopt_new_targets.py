@@ -6,8 +6,9 @@ import pytest
 
 from reactgen import adopt, yamlio
 from reactgen.chemistry import parse_state_id
-from reactgen.evidence import EvidenceCatalog, reaction_record_candidate, snapshot_reaction
+from reactgen.evidence import EvidenceCatalog, reaction_record_candidate
 from reactgen.records import (
+    parse_reaction_record,
     reaction_record_payload,
     scientific_datasets_equivalent,
     scientific_reaction_content,
@@ -73,7 +74,7 @@ def test_new_channel_keeps_declared_stoichiometry_and_source_scope(tmp_path, equ
         "source": {"provider": "fixture"},
         "source_declaration": {"equation_in_source": equation},
     }
-    record = snapshot_reaction(declaration, datasets=())
+    record = parse_reaction_record(declaration, datasets=())
     candidate = reaction_record_candidate(record)
     overlay = write(
         tmp_path / "overlay.yaml",

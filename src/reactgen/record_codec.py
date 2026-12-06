@@ -27,6 +27,7 @@ from reactgen.records import (
     SourceRef,
     StandardReactionConditions,
     StateRecord,
+    ThermalStateProperty,
     Thermo,
     Uncertainty,
     Validity,
@@ -199,6 +200,15 @@ def _property(document: dict) -> Property:
         if document["formation_reference"] is not None
         else None,
     }
+    if "point_conditions" in document:
+        return _source_record(
+            ThermalStateProperty,
+            document,
+            **values,
+            point_conditions=StandardReactionConditions(
+                **_attributes(StandardReactionConditions, document["point_conditions"])
+            ),
+        )
     if "reaction_conditions" in document:
         reference = document["reaction_conditions"]
         return _source_record(

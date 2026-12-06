@@ -40,3 +40,26 @@ def operation_result(
             for slot, request in slots.items()
         ),
     )
+
+
+def state_support(directory, *states):
+    """Provide only the independent state evidence needed for a delivery fixture."""
+    from acquire.snapshot import write
+
+    return write(
+        directory,
+        "state_property",
+        {"provider": "fixture state observations"},
+        [
+            {
+                "species": species,
+                "phase": "gas",
+                "existence": "confirmed",
+                "existence_source": "independent state identification in fixture",
+                "status": "reviewed",
+                "tier": "reviewed",
+                "review_scope": ["state_existence"],
+            }
+            for species in states
+        ],
+    )

@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Reaction figures</title>
+    <link rel="stylesheet" href="assets/style.css" />
+    <script defer src="assets/data.js"></script>
+    <script defer src="assets/paths.js"></script>
+    <script defer src="assets/network.js"></script>
+    <script defer src="assets/science.js"></script>
+    <script defer src="assets/renderer.js"></script>
+    <script defer src="assets/viewer.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1 id="title">Reaction figures</h1>
+      <nav aria-label="図種">
+        <a href="#pathways">経路・エネルギー</a><a href="#levels">束縛準位</a
+        ><a href="#outcomes">判定分布</a>
+      </nav>
+    </header>
+    <main>
+      <section id="query" aria-label="図の抽出条件">
+        <div class="filters">
+          <label
+            >集合・判定
+            <select id="scope"></select
+          ></label>
+          <label id="verdict-label"
+            >結果
+            <select id="verdict">
+              <option value="pass">成立</option>
+              <option value="fail">不成立</option>
+              <option value="unknown">未確定</option>
+              <option value="not_applicable">適用外</option>
+              <option value="missing">記録なし</option>
+            </select></label
+          >
+          <label
+            >衝突
+            <select id="family">
+              <option value="">全区分</option>
+            </select></label
+          >
+          <label
+            >過程
+            <select id="process">
+              <option value="">すべて</option>
+            </select></label
+          >
+          <label
+            >深さ
+            <select id="depth">
+              <option value="">すべて</option>
+            </select></label
+          >
+          <label>検索 <input type="search" id="search" placeholder="状態・反応・過程・ID" /></label>
+        </div>
+        <div class="filters route">
+          <strong>経路</strong
+          ><label
+            >起点
+            <select id="start"></select></label
+          ><label
+            >経由
+            <select id="via"></select></label
+          ><label
+            >終点
+            <select id="target"></select
+          ></label>
+          <label id="terminal-label"
+            >終端反応
+            <select id="terminal"></select
+          ></label>
+          <button id="reset">初期表示</button>
+        </div>
+      </section>
+      <div id="status" role="status" aria-live="polite"></div>
+      <div id="pathways">
+        <div class="paging">
+          <label
+            >図葉
+            <select id="page"></select
+          ></label>
+          <button id="previous" aria-label="前の図葉">前</button
+          ><button id="next" aria-label="次の図葉">次</button>
+        </div>
+        <div class="plots">
+          <section>
+            <div class="heading">
+              <label
+                >ネットワーク
+                <select id="mode" aria-label="ネットワークの表記">
+                  <option value="state-network">状態間</option>
+                  <option value="reaction-network">状態・反応</option>
+                </select></label
+              >
+              <label
+                >線色
+                <select id="color">
+                  <option value="family">衝突区分</option>
+                  <option value="process">過程</option>
+                </select></label
+              >
+              <span class="save"><a id="net-svg">SVG</a><button id="net-png">PNG</button></span>
+            </div>
+            <div class="canvas" id="net"></div>
+            <div id="net-notes"></div>
+          </section>
+          <section>
+            <div class="heading">
+              <h2>端点エネルギー</h2>
+              <span class="save"><a id="energy-svg">SVG</a><button id="energy-png">PNG</button></span>
+            </div>
+            <div class="canvas" id="energy"></div>
+            <div id="energy-notes"></div>
+          </section>
+        </div>
+      </div>
+      <section id="levels" hidden>
+        <div class="heading">
+          <h2>束縛準位</h2>
+          <span class="save"><a id="levels-plot-svg">SVG</a><button id="levels-plot-png">PNG</button></span>
+        </div>
+        <div class="canvas reference" id="levels-plot"></div>
+        <div id="levels-plot-notes"></div>
+      </section>
+      <section id="outcomes" hidden>
+        <div class="heading">
+          <h2>判定分布</h2>
+          <label
+            >母集団
+            <select id="population">
+              <option value="all">全候補</option>
+              <option value="selection">現在の選択</option>
+            </select></label
+          ><span class="save"
+            ><a id="outcomes-plot-svg">SVG</a><button id="outcomes-plot-png">PNG</button></span
+          >
+        </div>
+        <div class="canvas reference" id="outcomes-plot"></div>
+        <div id="outcomes-plot-notes"></div>
+      </section>
+      <details open id="records">
+        <summary id="record-count">表示中の反応</summary>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>反応式</th>
+                <th>過程</th>
+                <th>探索深さ</th>
+                <th id="verdict-column">判定</th>
+                <th>採否</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="record-detail" id="detail"></div>
+      </details>
+      <details class="notes">
+        <summary>探索の範囲と条件</summary>
+        <p id="exploration"></p>
+        <pre id="conditions"></pre>
+      </details>
+    </main>
+  </body>
+</html>

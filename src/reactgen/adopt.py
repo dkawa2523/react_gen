@@ -24,7 +24,7 @@ from reactgen.evidence import (
     snapshot_records,
     state_declarations_equivalent,
 )
-from reactgen.model import ReactionCandidate, StateCandidate, Term
+from reactgen.model import ELECTRON, ReactionCandidate, StateCandidate, Term
 from reactgen.output import single_writer
 from reactgen.records import (
     NumericDataset,
@@ -127,15 +127,15 @@ def _adopt(source: Path, root: Path, dry_run: bool, expected_sha256: str | None)
         requested_reactions = set(document.get("reaction_records") or {})
     datasets = _adoption_datasets(catalog)
     asset_copy = ScientificAssetCopy(path.parent, root)
-    registry = Registry.load(root)
+    registry = Registry.load(root, allow_empty=True)
     destinations = _reaction_destinations(registry)
     documents: dict[Path, dict] = {}
-    _new_targets(catalog, registry, destinations, documents)
+    targets = _new_targets(catalog, registry, destinations, documents)
     _validate_dataset_targets(datasets, registry, destinations)
     assets: dict[Path, bytes | ScientificAssetFile] = {}
     placed_records: list[dict] = []
     _prepare_species(
-        requested_states, catalog, registry, report, documents, asset_copy, placed_records
+        requested_states, catalog, registry, targets, report, documents, asset_copy, placed_records
     )
     _prepare_reaction_records(
         catalog.reaction_records,
@@ -177,25 +177,27 @@ def _new_targets(
     registry: Registry,
     destinations: dict[str, tuple[ReactionCandidate, Path, int]],
     documents: dict[Path, dict],
-) -> None:
+) -> dict[str, StateCandidate]:
     """Create storage containers without adding a scientific assertion or nomination.
 
     The independent records retain their original qualification and candidate
     scope. A newly created container is reference-only; storing evidence does
     not create a second, implicitly nominated state or channel declaration.
     """
+    targets = {
+        name: registry_state_candidate(registry.species[name])
+        for name in registry.species_locations
+    }
     for state_record in catalog.state_records:
-        targets = {
-            name: registry_state_candidate(species) for name, species in registry.species.items()
-        }
         if not _species_matches(state_record, targets):
-            _new_state(state_record.candidate, registry, documents)
+            _new_state(state_record.candidate, targets, registry, documents)
     for reaction_record in catalog.reaction_records:
         candidate = reaction_record_candidate(reaction_record)
         if candidate.id in destinations:
             continue
         names = {
-            state.id: _new_state(state, registry, documents) for state in reaction_record.states
+            state.id: _new_state(state, targets, registry, documents)
+            for state in reaction_record.states
         }
         path = registry.root / "reactions" / "adopted" / f"{candidate.id}.yaml"
         if path.exists():
@@ -239,6 +241,8 @@ def _new_targets(
         registry.channel_locations[candidate.id] = path, 0, candidate
         destinations[candidate.id] = candidate, path, 0
 
+    return targets
+
 
 def _storage_pair(
     candidate: ReactionCandidate, reactants: list[Term], registry: Registry
@@ -256,18 +260,23 @@ def _storage_pair(
     return projectile, target
 
 
-def _new_state(state: StateCandidate, registry: Registry, documents: dict[Path, dict]) -> str:
-    for name, species in registry.species.items():
-        if physical_state_key(registry_state_candidate(species)) == physical_state_key(state):
+def _new_state(
+    state: StateCandidate,
+    targets: dict[str, StateCandidate],
+    registry: Registry,
+    documents: dict[Path, dict],
+) -> str:
+    for name, target in targets.items():
+        if _same_state(target, state):
             return name
-    if not state.composition:
+    if not state.composition and state.id != ELECTRON:
         raise ValueError(f"cannot create a material state container: {state.id}")
     path = (
         registry.root
         / "species"
         / f"adopted-{hashlib.sha256(state.id.encode()).hexdigest()[:20]}.yaml"
     )
-    if path.exists() or state.id in registry.species:
+    if path.exists() or state.id in targets:
         raise AdoptionConflict(f"new state container conflicts with an existing target: {state.id}")
     level = state.state
     document = {
@@ -308,6 +317,7 @@ def _new_state(state: StateCandidate, registry: Registry, documents: dict[Path, 
     documents[path] = document
     registry.species[state.id] = species
     registry.species_locations[state.id] = path
+    targets[state.id] = state
     return state.id
 
 
@@ -335,6 +345,7 @@ def _prepare_species(
     requested: set[str],
     catalog: EvidenceCatalog,
     registry: Registry,
+    state_targets: dict[str, StateCandidate],
     report: Adoption,
     documents: dict[Path, dict],
     asset_copy: ScientificAssetCopy,
@@ -346,11 +357,10 @@ def _prepare_species(
     records are appended to the scientific record array rather than choosing
     a permanent representative value or overwriting an existence assertion.
     """
-    state_targets = {
-        species.id: registry_state_candidate(species) for species in registry.species.values()
-    }
     offered_targets = {record.id for record in catalog.state_records}
     report.unplaced.extend(sorted(requested - offered_targets))
+    if not offered_targets:
+        return
     all_existing = [
         state_record_payload(record)
         for species in registry.species.values()
@@ -393,11 +403,18 @@ def _prepare_species(
         documents[path] = document
 
 
+def _same_state(first: StateCandidate, second: StateCandidate) -> bool:
+    return (
+        first.composition == second.composition
+        and first.charge == second.charge
+        and first.phase == second.phase
+        and physical_state_key(first) == physical_state_key(second)
+    )
+
+
 def _species_matches(incoming: StateRecord, targets: dict[str, StateCandidate]) -> list[str]:
     matches = [
-        name
-        for name, candidate in targets.items()
-        if physical_state_key(candidate) == physical_state_key(incoming.candidate)
+        name for name, candidate in targets.items() if _same_state(candidate, incoming.candidate)
     ]
     if matches or (incoming.candidate_scope != "reference_only" and not incoming.asserts_structure):
         return matches

@@ -10,7 +10,7 @@ from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence, snapshot_state
-from reactgen.numeric import assess_dataset, data_use
+from reactgen.numeric import data_use
 from reactgen.pipeline import analyze
 from reactgen.qualification import property_offers
 from reactgen.records import (
@@ -21,6 +21,7 @@ from reactgen.records import (
     channel_energy_offer,
     normalized_dataset,
 )
+from reactgen.result_validation import validate_result
 from reactgen.scientific_assets import ScientificAsset
 
 
@@ -212,7 +213,7 @@ def test_state_view_checks_raw_originals_before_offering_a_reviewed_calculated_v
     assert raw.calculation_asset_error is None
 
 
-def test_reaction_view_checks_raw_originals_for_aggregate_and_direct_dataset_use():
+def test_reaction_view_rejects_damaged_calculation_and_uses_the_measurement():
     reaction, parent = _numeric_parent()
     raw = replace(
         parent,
@@ -222,10 +223,10 @@ def test_reaction_view_checks_raw_originals_for_aggregate_and_direct_dataset_use
     )
     view = ReactionEvidence((raw,))
     conditions = Conditions(gas_temperature_K=300)
-    direct = assess_dataset(raw.datasets[0], reaction, view, conditions)
-    assert direct.status == "invalid"
-    assert "retained calculation original" in direct.reason
     aggregate = data_use(reaction, view, conditions)
+    calculated = next(item for item in aggregate.datasets if item.dataset_id == "calculated")
+    assert calculated.status == "invalid"
+    assert "retained calculation original" in calculated.reason
     assert (aggregate.dataset_id, aggregate.value) == ("measured", 2e-15)
     assert calculation_record_reference(view.records[0]) == calculation_record_reference(raw)
     assert raw.calculation_asset_error is None
@@ -272,4 +273,4 @@ def test_saved_numerical_use_cannot_restore_a_value_from_unavailable_originals(t
     )
     outcomes.add_labels(changed)
     with pytest.raises(ValueError, match="calculation originals"):
-        export.validate(changed)
+        validate_result(changed)

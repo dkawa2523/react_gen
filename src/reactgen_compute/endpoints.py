@@ -18,7 +18,12 @@ from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, normalize_request
 from reactgen.energy import charge_pair_requires_name
 from reactgen.model import ELECTRON
-from reactgen.records import FormationReference, normalized_property, property_has_point_qualifier
+from reactgen.records import (
+    FormationReference,
+    Property,
+    normalized_property,
+    property_has_point_qualifier,
+)
 from reactgen.stationary_models import SPIN_SQUARED_TOLERANCE, zero_point_eV
 from reactgen.thermo import complete_formation_reference, net_stoichiometry
 from reactgen.units import energy_eV
@@ -177,6 +182,12 @@ def _formation_quantity(document: dict, inputs: dict[str, StateInput]) -> Quanti
     return Quantity(FORMATION, coefficients, target, atomic_formation=atomic)
 
 
+def atomic_reference_property(document: dict) -> Property:
+    return normalized_property(
+        {key: value for key, value in document.items() if key != "state"}, quantity=FORMATION
+    )
+
+
 def _atomic_reference(
     document: object, inputs: dict[str, StateInput]
 ) -> tuple[str, float, FormationReference]:
@@ -191,9 +202,7 @@ def _atomic_reference(
         or len(inputs[target].geometry.atoms) != 1
     ):
         raise ValueError(f"{target}: an atomic reference must match a neutral atom with a geometry")
-    prop = normalized_property(
-        {key: value for key, value in document.items() if key != "state"}, quantity=FORMATION
-    )
+    prop = atomic_reference_property(document)
     value = None if prop.value is None else energy_eV(prop.value, prop.unit)
     ref = prop.formation_reference
     if (
@@ -223,6 +232,11 @@ def _calculate_state(
         "multiplicity": item.geometry.multiplicity,
         "mass_numbers": item.geometry.mass_numbers,
         "electronic_state": item.electronic_state,
+        **(
+            {"electronic_state_records": item.electronic_state_records}
+            if item.electronic_state_records
+            else {}
+        ),
         "spin_squared_tolerance": SPIN_SQUARED_TOLERANCE,
     }
     if item.geometry_source is not None:
@@ -467,6 +481,13 @@ def _source_endpoint(state: dict, baseline: bool) -> dict:
     return endpoint | state["baseline"] if baseline else endpoint
 
 
+def optimization_coordinates(document: dict) -> str | None:
+    coordinates = document.get("optimization_coordinates")
+    if "optimization_coordinates" in document and coordinates not in ("redundant", "cartesian"):
+        raise ValueError("optimization_coordinates must be redundant or cartesian")
+    return coordinates
+
+
 def job_inputs(
     document: object,
 ) -> tuple[Model, Model | None, dict[str, StateInput], list[Quantity], str | None]:
@@ -489,9 +510,7 @@ def job_inputs(
         if "electronic_model" in document
         else None
     )
-    coordinates = document.get("optimization_coordinates")
-    if "optimization_coordinates" in document and coordinates not in ("redundant", "cartesian"):
-        raise ValueError("optimization_coordinates must be redundant or cartesian")
+    coordinates = optimization_coordinates(document)
     inputs = load_states(document["states"])
     requested = document["quantities"]
     if not isinstance(requested, list) or (not requested and not document.get("archive_states")):

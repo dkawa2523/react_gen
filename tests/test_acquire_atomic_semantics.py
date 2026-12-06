@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from acquire import asd, snapshot
+from acquire import asd, operation, snapshot
 from acquire.cli import main
 from reactgen import yamlio
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
@@ -30,6 +30,41 @@ def response_text(monkeypatch, text):
         "get",
         lambda url, **_kwargs: asd.http.Response(url, text.encode("utf-8"), ()),
     )
+
+
+def test_asd_charge_specific_ground_term_requires_review_and_retains_original(
+    monkeypatch, tmp_path
+):
+    text = "\n".join(
+        (
+            HEADER + "\tLevel ID",
+            "2s2.2p4\t3P\t2\t\t0\t\t\tL1\t009002.000001",
+            "2s2.2p4\t3P\t1\t\t0.042\t\t\tL2\t009002.000002",
+            "F III (2s2.2p3 4S*)\tLimit\t---\t\t34.97\t\t\tL3\t009002.Lim001",
+        )
+    )
+    response_text(monkeypatch, text)
+    request = DataRequest("F+@ground", "electronic_state_assignment")
+    jobs, blocked = operation.prepare_jobs("asd", (request,), {})
+    assert len(jobs) == 1
+    assert not blocked
+    result = operation.execute_job(jobs[0], tmp_path)
+    assert result.attempts[0].status == "produced"
+    path = result.artifacts["snapshot"]
+    doc = yamlio.load(path.read_bytes())
+    row = next(r for r in doc["records"] if r.get("term"))
+    assert row["source_declaration"]["spectrum"] == "F+"
+    assert row["source_declaration"]["ground"]["level_id"] == "009002.000001"
+    assert row["source_declaration"]["response_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    case = Case("F term", ("F",), screening=Screening(families=(), layers=()))
+    raw = analyze(case, EvidenceCatalog.load_paths((path,)))
+    assert raw.query(request).status == "review_required"
+    assert raw.query(DataRequest("F", request.quantity)).status != "available"
+    row["status"] = "reviewed"
+    path.write_text(yamlio.dump(doc), encoding="utf-8")
+    adopted = analyze(case, EvidenceCatalog.load_paths((path,))).query(request).document()
+    assert (adopted["electronic_state"], adopted["multiplicity"], adopted["j"]) == ("3P", 3, 2)
+    assert adopted["selected_record_refs"]
 
 
 def acquired(monkeypatch, row, *, extra=()):
@@ -174,7 +209,7 @@ def test_asd_equal_energy_levels_are_not_lower_transitions_in_any_input_order():
     ground = asd.Level("closed", "1S", Fraction(0), 0)
     odd = asd.Level("odd", "3P*", Fraction(2), 1)
     even = asd.Level("even", "1P", Fraction(1), 1)
-    direct = asd.Level("direct", "1P*", Fraction(1), 2)
+    direct = asd.Level("direct", "¹Po", Fraction(1), 2)
     for levels in permutations((ground, odd, even, direct)):
         assert asd.no_lower_e1_candidates(list(levels)) == [even, odd]
         found = asd._summaries("Ar", list(levels), "", "")
@@ -196,20 +231,14 @@ def test_asd_ground_e1_minimum_does_not_follow_input_order():
     )
 
 
-def test_asd_snapshot_and_cli_claim_candidates_without_lifetime_or_strength(
-    monkeypatch, tmp_path, capsys
+def test_asd_snapshot_reports_selection_rule_quantities_without_claiming_existence(
+    monkeypatch, tmp_path
 ):
     text = "\n".join((HEADER, GROUND, "open\t3P*\t1\t\t1.25\t\t\tL2"))
     response_text(monkeypatch, text)
     assert main(["asd", "Ar", "--out", str(tmp_path)]) == 0
-    output = capsys.readouterr().out
-    assert "ground E1 candidate" in output
-    assert "no transition strength or lifetime" in output
-    assert "metastable" not in output
-    assert "resonant" not in output
-    found = asd.fetch(["Ar"])[0]
-    records = asd.records([found], "NIST")
-    assert {record["property"] for record in records} == {
+    records = yamlio.load((tmp_path / "snapshot.yaml").read_bytes())["records"]
+    assert {record["property"] for record in records if "property" in record} == {
         "ground_e1_candidate_energy_eV",
         "lowest_excitation_energy_eV",
     }
@@ -268,7 +297,7 @@ def test_asd_resolved_ion_level_is_used_after_explicit_quantity_review(monkeypat
     assert asd.resolved_records(asd.fetch(["C+"])[0], "NIST ASD", 30) == []
 
 
-def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeypatch, tmp_path):
+def _mapped_argon_response(monkeypatch):
     level_id = "018001.000002"
     text = "\n".join(
         (
@@ -280,6 +309,85 @@ def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeyp
         )
     )
     response_text(monkeypatch, text)
+    return text, level_id
+
+
+def test_state_only_keeps_explicit_assignments_referential_and_isolates_missing_rows(
+    monkeypatch, tmp_path
+):
+    _, level_id = _mapped_argon_response(monkeypatch)
+    target = "Ar@1s5"
+    from reactgen.cli import main as rgen
+    from reactgen.export import read
+    from reactgen.presentation import registered_records
+
+    inputs = {"assign": [[target, level_id], ["Ar@1s4", "018001.999999"]]}
+    config = tmp_path / "run.yaml"
+    config.write_text(
+        yamlio.dump(
+            {
+                "case": {"gases": ["Ar"]},
+                "exploration": {"families": []},
+                "assessments": [{"layer": "state"}],
+                "data": {
+                    "operations": [
+                        {
+                            "id": "levels",
+                            "for": ["state"],
+                            "operation": "acquire",
+                            "source": "asd",
+                            "inputs": inputs,
+                        }
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    directory = tmp_path / "run"
+    assert rgen(["run", "--config", str(config), "--out", str(directory)]) == 0
+    saved = read(directory)
+    assert [state["id"] for state in saved["states"]] == ["Ar@ground"]
+    assert {
+        (result["target"], result["quantity"], result["status"])
+        for result in saved["quantity_results"].values()
+    } == {
+        (target, "electronic_state_assignment", "review_required"),
+        ("Ar@1s4", "electronic_state_assignment", "unavailable"),
+    }
+    report = registered_records(saved, target, "electronic_state_assignment", detail=True)
+    assert report["records"][0]["term"] == "2[3/2]*"
+    assert report["records"][0]["j"] == "2"
+    assert (
+        rgen(
+            [
+                "records",
+                str(directory),
+                "--target",
+                target,
+                "--quantity",
+                "electronic_state_assignment",
+                "--format",
+                "text",
+            ]
+        )
+        == 0
+    )
+    supplement = yamlio.load((directory / "evidence-supplement.yaml").read_bytes())
+    (term_only,) = supplement["records"]
+    assert term_only["review_scope"] == ["electronic_state_assignment"]
+    assert "property" not in term_only
+    assert term_only["source_declaration"]["level"]["level_id"] == level_id
+    manifest = yamlio.load((directory / "run.yaml").read_bytes())
+    assert {
+        (attempt["request"]["target"], attempt["status"])
+        for provider in manifest["providers"]
+        for attempt in provider["attempts"]
+    } == {(target, "produced"), ("Ar@1s4", "not_found")}
+
+
+def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeypatch, tmp_path):
+    text, level_id = _mapped_argon_response(monkeypatch)
     target = "Ar@1s5"
     command = ["asd", "Ar", "--assign", target, level_id, "--out", str(tmp_path)]
     assert main(command) == 0
@@ -321,6 +429,10 @@ def test_asd_assigns_official_level_to_existing_state_without_nominating(monkeyp
     row["status"] = "reviewed"
     source.write_text(yamlio.dump(raw), encoding="utf-8")
     reviewed = analyze(case, EvidenceCatalog.load_paths((source,)))
+    assigned = reviewed.query(DataRequest(target, "electronic_state_assignment")).document()
+    assert assigned["electronic_state"] == "2[3/2]°"
+    assert assigned["j"] == 2
+    assert "multiplicity" not in assigned
     assert reviewed.query(
         DataRequest(request.candidate.id, "state_energy_difference_eV")
     ).document()["value"] == pytest.approx(11.54835442)

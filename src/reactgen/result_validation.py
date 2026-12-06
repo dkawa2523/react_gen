@@ -33,6 +33,7 @@ from reactgen.evidence import (
     ReactionEvidence,
     StateEvidence,
     _state_matches,
+    bound_reaction_dataset_records,
     molecular_equation,
     reaction_declaration_projects_to,
     state_aliases_from_bindings,
@@ -48,7 +49,6 @@ from reactgen.model import (
     Term,
     event_description_processes,
     reaction_id,
-    reaction_scope_processes,
     validate_stoichiometric_terms,
 )
 from reactgen.numeric import (
@@ -58,6 +58,7 @@ from reactgen.numeric import (
     _selection_candidates,
     dataset_applicability,
     dataset_declaration_assessment,
+    dataset_disagreements,
     energy_transfer_direct_rank,
     energy_transfer_nominal_disagreement,
     energy_transfer_source_choice,
@@ -78,14 +79,17 @@ from reactgen.process import (
     retained_event_equivalence,
     unresolved_event_groups,
 )
-from reactgen.propositions import reaction_judgments, reaction_proposition
+from reactgen.propositions import (
+    STANDARD_THERMAL_QUANTITIES,
+    reaction_proposition,
+    saved_reaction_judgments,
+    standard_thermal_quantities,
+)
 from reactgen.qualification import calculation_source_axes, calculation_source_inputs
 from reactgen.quantities import (
-    CALCULATED_QUANTITIES,
     reaction_record_request,
     resolve,
     state_data_request,
-    validate_request,
 )
 from reactgen.reaction_quantities import (
     ReactionContext,
@@ -93,6 +97,12 @@ from reactgen.reaction_quantities import (
     ground_role_context,
     internal_transfer_value,
     resolved_internal_transfer_event,
+)
+from reactgen.reaction_selection import (
+    BASIC_REACTION_VERDICTS,
+    saved_scope_processes,
+    selected_reactions,
+    unresolved_model_premises,
 )
 from reactgen.record_codec import saved_scientific_record
 from reactgen.record_index import (
@@ -121,13 +131,20 @@ from reactgen.records import (
 )
 from reactgen.registry import molecular_identity_state, read_molecular_identity
 from reactgen.result_data import (
+    assessment_document,
     finite_values,
     summary,
     validate_assessments,
     validate_quantity_results,
     validate_requirement,
 )
-from reactgen.selection import REACTION_RECORD_QUANTITIES, STATE_QUANTITIES, DataSelection
+from reactgen.selection import (
+    CALCULATED_QUANTITIES,
+    REACTION_RECORD_QUANTITIES,
+    STATE_QUANTITIES,
+    DataSelection,
+    validate_request,
+)
 from reactgen.state_support import assess_state_consistency
 from reactgen.structure import (
     StructureReference,
@@ -195,22 +212,26 @@ def _validate_screening_results(payload: dict, case: Case) -> None:
             claims.discard("electron_binding")
         if claims != expected_states:
             raise ValueError(f"state assessments contradict input.screening: {state['id']}")
-    enabled = reaction_judgments(layers)
-    mandatory = enabled - {"energy_comparison"}
+    _validate_reaction_assessment_scope(payload, case)
+
+
+def _validate_reaction_assessment_scope(payload: dict, case: Case) -> None:
+    enabled = saved_reaction_judgments(payload)
     for reaction in payload["reactions"]:
+        scoped = enabled - STANDARD_THERMAL_QUANTITIES.keys()
+        if "thermochemistry" in enabled:
+            scoped.update(
+                standard_thermal_quantities(case.conditions, case.data_selection, reaction["id"])
+            )
+        mandatory = scoped - {"collision_comparison", "penning_collision"}
         claims = set(reaction["assessments"])
-        if not mandatory <= claims <= enabled:
+        penning = "collision" in enabled and reaction["process"] == "penning_ionization"
+        if not mandatory <= claims <= scoped or ("penning_collision" in claims) != penning:
             raise ValueError(f"reaction assessments contradict input.screening: {reaction['id']}")
         for group, claim in reaction["assessments"].items():
             if claim["proposition"] != reaction_proposition(group, reaction["process"]):
                 raise ValueError(f"reaction proposition contradicts its judgment: {group}")
-        classification = reaction.get("transformation", {}).get("process_classification")
-        processes = reaction_scope_processes(
-            reaction["process"],
-            classification,
-            reaction.get("transformation"),
-            family=reaction["family"],
-        )
+        processes = saved_scope_processes(reaction)
         if not any(case.screening.includes(reaction["family"], process) for process in processes):
             raise ValueError(f"saved reaction is outside input.screening: {reaction['id']}")
 
@@ -272,8 +293,6 @@ def _validate_pathways(payload: dict) -> None:
     """Check the derived graph against its saved inputs and judgments."""
 
     saved = payload["pathways"]
-    if saved["conditions"] != payload["input"]["conditions"]:
-        raise ValueError("pathway conditions contradict the saved analysis input")
     if saved["seeds"] != payload["metadata"]["supply_state_ids"]:
         raise ValueError("pathway supply contradicts the saved analysis input")
     validate_saved_pathway_graph(payload["states"], payload["reactions"], saved)
@@ -284,12 +303,28 @@ def _validate_delivery_graph(payload: dict) -> None:
     if delivery is None:
         return
     identifiers = set(delivery["reaction_ids"])
+    selection = delivery["selection"]
+    if selection.get("level_resolution") != delivery["representation"]["requested"]:
+        raise ValueError("saved delivery selection contradicts its population representation")
+    scope = {key: selection[key] for key in ("family", "process") if key in selection}
+    structural = {row["id"] for row in selected_reactions(payload, **scope)}
+    if structural != {row["target"] for row in delivery["coverage"]}:
+        raise ValueError("saved delivery selection contradicts its reaction scope")
+    if structural and not BASIC_REACTION_VERDICTS.items() <= selection.get("verdicts", {}).items():
+        raise ValueError("saved reaction delivery omits its basic physical selection")
+    matching = selected_reactions(
+        payload, candidate_ids=structural, verdicts=selection.get("verdicts")
+    )
+    if not identifiers.issubset(row["id"] for row in matching):
+        raise ValueError("delivered reaction contradicts the saved verdict selection")
+    states = {row["id"]: row for row in payload["states"]}
+    if any(unresolved_model_premises(row, states) for row in matching if row["id"] in identifiers):
+        raise ValueError("delivered reaction has unresolved physical model premises")
     graph = analyze_pathways(
         payload["states"],
         [row for row in payload["reactions"] if row["id"] in identifiers],
-        conditions=payload["input"]["conditions"],
     )
-    if set(graph["conditioned"]["reaction_layers"]) != identifiers:
+    if set(graph["candidate"]["reaction_layers"]) != identifiers:
         raise ValueError("delivery contains reactions unreachable within its saved reaction set")
 
 
@@ -382,10 +417,11 @@ def _validate_quantity_sources(payload: dict) -> None:
         if set(result["record_refs"]) - known:
             raise ValueError("quantity result refers to an absent scientific record")
         _validate_quantity_policy(result, selection)
-        if result["quantity"] in STATE_QUANTITIES - {"structure_identity"} and result["status"] in {
-            "available",
-            "conflict",
-        }:
+        if (
+            result["quantity"] in STATE_QUANTITIES - {"structure_identity"}
+            and "judge_by" not in result["selection_policy"]
+            and result["status"] in {"available", "conflict"}
+        ):
             _validate_state_quantity_result(
                 result,
                 state_sources,
@@ -523,9 +559,29 @@ def _validate_calculated_quantity_results(
     requested = [
         result
         for result in payload["quantity_results"].values()
-        if result["quantity"] in CALCULATED_QUANTITIES
+        if result["quantity"] in CALCULATED_QUANTITIES or "judge_by" in result["selection_policy"]
     ]
-    if not requested:
+    energy_rows = [row for row in payload["reactions"] if "energy" in row["assessments"]]
+    routed = any(
+        policy.judge_by
+        for policy in (
+            *selection.quantities.values(),
+            *(policy for values in selection.targets.values() for policy in values.values()),
+            *(policy for _, policy in selection.requests),
+        )
+    )
+    relations = [
+        (row, name)
+        for row in payload["reactions"]
+        for name in ("energy_relation", "penning_collision")
+        if name in row["assessments"]
+        and (
+            routed
+            or {"method_verdicts", "method_comparisons", "selected_method"}
+            & row["assessments"][name].keys()
+        )
+    ]
+    if not (requested or energy_rows or relations):
         return
     conditions = Conditions.from_document(payload["input"]["conditions"])
     evaluation, context = _saved_calculation_evaluation(
@@ -534,9 +590,7 @@ def _validate_calculated_quantity_results(
     for result in requested:
         expected = resolve(
             DataRequest(**result["request"]),
-            candidates=context.candidates,
             evaluation=evaluation,
-            catalog=context.catalog,
             conditions=conditions,
         ).document()
         for name in (
@@ -549,6 +603,9 @@ def _validate_calculated_quantity_results(
             "alternatives",
             "dependency_requests",
             "selected_record_refs",
+            "selected_method",
+            "method_results",
+            "thermal_basis",
         ):
             if result.get(name) != expected.get(name):
                 raise ValueError(
@@ -556,6 +613,50 @@ def _validate_calculated_quantity_results(
                 )
         if _calculated_quantity_work(result) != _calculated_quantity_work(expected):
             raise ValueError("calculated quantity work contradicts its archived scientific inputs")
+    for row, name in relations:
+        _validate_relation_method_verdict(row, name, evaluation, context, conditions)
+    # The complete-request replay above already evaluates and caches these endpoints,
+    # including eligible alternatives, group membership and exit-model prerequisites.
+    for row in energy_rows:
+        target = row["id"]
+        request = DataRequest(
+            target, "state_energy_difference_eV", definition=TOTAL_INTERNAL_STATE_DIFFERENCE
+        )
+        if request.key not in payload["quantity_results"]:
+            raise ValueError(
+                f"intrinsic energy constraint lacks its saved endpoint request: {target}"
+            )
+        intrinsic = context.endpoints(context.candidates.reactions[target]).intrinsic
+        claim = {
+            key: value
+            for key, value in row["assessments"]["energy"].items()
+            if key not in {"label", "blocking_causes"}
+        }
+        if claim != assessment_document(intrinsic):
+            raise ValueError(
+                f"intrinsic energy constraint or assessment disagrees with its sources: {target}"
+            )
+
+
+def _validate_relation_method_verdict(
+    row: dict, name: str, evaluation: Evaluation, context: ReactionContext, conditions: Conditions
+) -> None:
+    reaction = context.candidates.reactions[row["id"]]
+    collision = name == "penning_collision"
+    expected_claim = evaluation.energy_relation(
+        reaction,
+        collision=context.incident_condition(reaction, conditions) if collision else None,
+    )
+    saved = row["assessments"][name]
+    expected_receipt = assessment_document(expected_claim)
+    method_fields = {"method_verdicts", "method_comparisons", "selected_method"}
+    if not method_fields & (saved.keys() | expected_receipt.keys()):
+        return
+    for field in (*method_fields, "verdict"):
+        if (field in saved) != (field in expected_receipt) or saved.get(
+            field
+        ) != expected_receipt.get(field):
+            raise ValueError(f"{name} method verdict contradicts its archived sources: {row['id']}")
 
 
 def _saved_calculation_evaluation(
@@ -986,6 +1087,11 @@ def _validate_quantity_policy(result: dict, selection: DataSelection) -> None:
     policy = selection.for_request(DataRequest(**result["request"]))
     if result.get("selection_policy", {}) != (policy.document() if policy else {}):
         raise ValueError("quantity contradicts its saved source policy")
+    if any(
+        (key in result) != bool(policy and policy.judge_by)
+        for key in ("method_results", "selected_method")
+    ):
+        raise ValueError("quantity method result contradicts its saved source policy")
 
 
 def _validate_reaction_record_result(
@@ -1109,7 +1215,7 @@ def _validate_quantity_datasets(
     if "datasets" not in use:
         _validate_native_quantity_result(result, reaction, conditions, reports, source_bindings)
         return
-    offered = _quantity_dataset_offers(result, reaction)
+    offered = _quantity_dataset_offers(result, reaction, source_bindings)
     _validate_numerical_evaluations(use, offered, reaction, conditions, reports, source_bindings)
     assessed = {item["dataset_id"]: item for item in use["datasets"]}
     if len(assessed) != len(use["datasets"]):
@@ -1146,12 +1252,14 @@ def _validate_quantity_datasets(
     _validate_saved_inline_scalar(use, offered, reaction, result["request"].get("conditions", {}))
 
 
-def _quantity_dataset_offers(result: dict, reaction: dict) -> dict[str, list[dict]]:
+def _quantity_dataset_offers(
+    result: dict, reaction: dict, source_bindings: dict
+) -> dict[str, list[dict]]:
     """Keep the same quantity and definition scope as the complete native request."""
     definition = result["request"].get("definition")
     return {
         identifier: scoped
-        for identifier, records in reaction_dataset_records(reaction).items()
+        for identifier, records in bound_reaction_dataset_records(reaction, source_bindings).items()
         if (
             scoped := [
                 record
@@ -1174,7 +1282,7 @@ def _validate_native_quantity_result(
     _validate_native_quantity(native)
     if result["status"] != "available":
         return
-    offered = _quantity_dataset_offers(result, reaction)
+    offered = _quantity_dataset_offers(result, reaction, source_bindings)
     records = offered.get(result["dataset_id"], [])
     if not records or any(
         not scientific_datasets_equivalent(record, records[0]) for record in records
@@ -1272,12 +1380,25 @@ def _validate_state_quantity_result(
     )
     if expected["status"] != result["status"]:
         raise ValueError("state quantity is not qualified with its saved status and source offers")
-    for name in ("value", "unit", "conditions", "model", "numerical_use"):
+    for name in (
+        "value",
+        "unit",
+        "conditions",
+        "model",
+        "numerical_use",
+        "electronic_state",
+        "multiplicity",
+        "j",
+    ):
         if result.get(name) != expected.get(name):
             raise ValueError(f"quantity {name} contradicts its qualified scientific source offers")
     if result.get("requirements", []) != expected.get("requirements", []):
         raise ValueError("state quantity work contradicts its qualified scientific source offers")
-    selected = set(expected.get("record_refs", ())) if expected["status"] == "available" else set()
+    selected = (
+        set(expected.get("selected_record_refs", expected.get("record_refs", ())))
+        if expected["status"] == "available"
+        else set()
+    )
     if set(result["selected_record_refs"]) != selected:
         raise ValueError("state quantity selected sources contradict its qualified source offers")
     if "records" in expected:
@@ -1390,6 +1511,12 @@ def _validate_calculation_source_qualification(
     request: DataRequest,
 ) -> None:
     for term in result.get("inputs", ()):
+        if query := term.get("source_request"):
+            request_fields = ("target", "quantity", "related_state", "definition")
+            if "record_ref" not in term or any(
+                query.get(name) != term.get(name) for name in request_fields
+            ):
+                raise ValueError("source request contradicts its consumed scientific input")
         if "record_ref" not in term:
             continue
         saved = source_record(records, term)
@@ -1643,10 +1770,14 @@ def _validate_evaluated_coefficient_choice(
         )
         accepted.append((dataset, native))
     selected, _ = _selection_candidates(accepted, datasets, selection, candidate, conditions)
-    valid = [item for _, item in selected if item.status == "valid" and item.value is not None]
+    valid = [
+        (dataset, item)
+        for dataset, item in selected
+        if item.status == "valid" and item.value is not None
+    ]
     if not valid:
         raise ValueError("available coefficient has no eligible scalar source point")
-    expected = _choose_data(selected, (), candidate)
+    expected = _choose_data(selected, (), candidate, dataset_disagreements(valid, candidate, {}))
     if expected.status != "coefficient" or (
         result["dataset_id"],
         result["value"],

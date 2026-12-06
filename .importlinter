@@ -57,7 +57,7 @@ forbidden_modules =
 ignore_imports =
     # urllib.parse is used only for local canonical-ID text encoding.
     reactgen.chemistry -> urllib
-    # Only the explicit run command crosses the offline boundary.
+    # The CLI reads shared configuration. Only the explicit run command invokes providers.
     reactgen.cli -> reactgen_workflow.config
     reactgen.cli -> reactgen_workflow.runner
 

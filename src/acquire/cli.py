@@ -1,10 +1,10 @@
-"""Convert acquired data into snapshots `rgen ingest` can read.
+"""Import source data into snapshots for analysis or review.
 
     python -m acquire.cli chemkin thermo.dat --out work/thermo
     python -m acquire.cli pubchem result.yaml --out external_data/identity
 
-The output of either is fed to `rgen ingest --result result`, which matches it
-onto canonical candidates and queues whatever is ambiguous.
+Use snapshots in data.initial for analysis. To match them against saved
+candidates, run rgen ingest SNAPSHOT --result RESULT --out REVIEW.
 """
 
 from __future__ import annotations
@@ -15,9 +15,7 @@ from pathlib import Path
 
 import yaml
 
-from acquire import operation
-from acquire.sources import DEFAULT_CATALOG, source_catalog
-from reactgen import yamlio
+from acquire.sources import DEFAULT_CATALOG, lookup_sources, source_catalog
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -44,6 +42,13 @@ def main(argv: list[str] | None = None) -> int:
         "sources", help="show local source capabilities and access routes"
     )
     sources.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
+    sources.add_argument(
+        "--for",
+        dest="lookup",
+        nargs=2,
+        metavar=("STATE", "QUANTITY"),
+        help="list run adapters for this state and quantity using default lookup inputs",
+    )
 
     table = commands.add_parser("atoms", help="read atomic IE and EA from `mendeleev`")
     table.add_argument("species", nargs="+", help="element symbols")
@@ -99,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument(
         "species",
         type=Path,
-        help="an analysis result's result.yaml, or any list with composition and charge",
+        help="YAML list of target IDs or declarations with id, or a current result.yaml",
     )
     fit.add_argument("--file", type=Path, required=True, help="local NASA YAML original")
     fit.add_argument(
@@ -117,35 +122,38 @@ def main(argv: list[str] | None = None) -> int:
     fit.add_argument("--out", type=Path, required=True)
 
     identity = commands.add_parser("pubchem", help="fetch species identity from PubChem")
-    identity.add_argument("species", type=Path, help="YAML list of species names, or a file of ids")
+    identity.add_argument("species", type=Path, help="YAML species list or a current result.yaml")
     identity.add_argument("--out", type=Path, required=True)
 
     args = parser.parse_args(argv)
     try:
         if args.command == "sources":
-            print(
-                yaml.safe_dump(
-                    source_catalog(args.catalog), sort_keys=False, allow_unicode=True
-                ).rstrip()
-            )
+            catalog = source_catalog(args.catalog)
+            if args.lookup:
+                catalog = lookup_sources(catalog, *args.lookup)
+            print(yaml.safe_dump(catalog, sort_keys=False, allow_unicode=True).rstrip())
             return 0
         if args.command == "fetch":
-            result = operation.run(
-                "fetch", {"source_id": args.source, "catalog": args.catalog}, args.out
-            )
-        else:
-            inputs = {
-                name: value
-                for name, value in vars(args).items()
-                if name not in {"command", "out"} and value is not None
-            }
-            result = operation.run(args.command, inputs, args.out)
-        report = yamlio.load(result.artifacts["attempts"].read_text(encoding="utf-8"))
-        for message in report.get("messages", ()):
-            print(f"  {message}")
+            from acquire.download import fetch_file
+
+            receipt = fetch_file(args.source, args.catalog, args.out)
+            print(args.out / "acquisition.yaml")
+            if "file" in receipt:
+                print(args.out / receipt["file"])
+                return 0
+            print(f"{receipt['status']}: {receipt['reason']}", file=sys.stderr)
+            return 1
+        from acquire import operation
+
+        inputs = {
+            name: value
+            for name, value in vars(args).items()
+            if name not in {"command", "out"} and value is not None
+        }
+        result = operation.run(args.command, inputs, args.out)
         for attempt in result.attempts:
             print(
-                f"  {attempt.status}: {attempt.target} / {attempt.quantity}"
+                f"  {attempt.status}: {attempt.request.target} / {attempt.request.quantity}"
                 + (f": {attempt.reason}" if attempt.reason else "")
             )
         for name, path in result.artifacts.items():

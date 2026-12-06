@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from fractions import Fraction
 from itertools import product
 from math import fsum
@@ -74,7 +74,7 @@ class EnergyInput:
     numerical_use: str = "reviewed"
 
     def term(self, coefficient: float) -> dict:
-        result = {
+        result: dict = {
             "record_id": self.record_id,
             "record_ref": self.record_ref,
             "target": self.target,
@@ -90,6 +90,24 @@ class EnergyInput:
         }
         if self.related_state is not None:
             result["related_state"] = self.related_state
+        if self.quantity != "delta_e_eV":
+            request: dict = {"target": self.target, "quantity": self.quantity}
+            if self.related_state is not None:
+                request["related_state"] = self.related_state
+            if self.definition:
+                request["definition"] = self.definition
+            if self.reference is not None and self.quantity != "mass_amu":
+                reference = {k: v for k, v in asdict(self.reference).items() if v is not None}
+                if self.quantity in {"proton_affinity_eV", "gas_basicity_eV"}:
+                    keys = (
+                        {"temperature_K"}
+                        if self.quantity == "proton_affinity_eV"
+                        else {"temperature_K", "standard_pressure_Pa"}
+                    )
+                    reference = {k: v for k, v in reference.items() if k in keys}
+                if reference:
+                    request["reference"] = reference
+            result["source_request"] = request
         if self.series is not None:
             result["calculation_report_sha256"], result["calculation_stage"] = self.series
         if self.numerical_use != "reviewed":

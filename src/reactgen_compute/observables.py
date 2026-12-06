@@ -22,6 +22,7 @@ def write_result(
     calculation: dict,
     input_copy: tuple[str, bytes] | None = None,
     target: RequestedReaction | None = None,
+    state_properties: Mapping[str, dict] | None = None,
     original_files: list[dict[str, str]] | None = None,
     copies: Mapping[str, bytes | ScientificAssetFile] | None = None,
 ) -> Path:
@@ -45,16 +46,18 @@ def write_result(
     if "input" in report:
         declaration["input"] = report["input"]
     common: dict = {"method": "calculated", "tier": "imported", "status": "imported"}
+    record_base = common | {
+        "source_declaration": declaration,
+        "calculation_assets": calculation_files(
+            declaration["report"], declaration.get("input"), original_files
+        ),
+    }
     records = [
-        common
+        record_base
         | _target_fields(equation, target)
         | {
             "reaction": equation,
             "channel_scope": "energy_relation",
-            "source_declaration": declaration,
-            "calculation_assets": calculation_files(
-                declaration["report"], declaration.get("input"), original_files
-            ),
             "review_scope": list(values),
             "energy_properties": {
                 key: common | {"unit": "eV", "review_scope": [key]} | quantity
@@ -63,6 +66,18 @@ def write_result(
         }
         for equation, values in quantities
     ]
+    for state, values in sorted((state_properties or {}).items()):
+        records.append(
+            record_base
+            | {
+                "species": state,
+                "phase": "gas",
+                "review_scope": list(values),
+                "properties": {
+                    key: common | {"review_scope": [key]} | value for key, value in values.items()
+                },
+            }
+        )
     content = dict(copies or {})
     if input_copy is not None:
         content[input_copy[0]] = input_copy[1]

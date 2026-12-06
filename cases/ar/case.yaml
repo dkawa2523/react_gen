@@ -1,11 +1,28 @@
-name: ar
-gases: [Ar]
-supplies: [e]
-conditions:
-  collision_energy_eV: 17
-  collision_energy_frame: com
-  projectile_state: e
-  target_state: Ar
-limits:
-  max_atoms: 1
-  max_depth: 1
+case:
+  name: ar
+  gases: [Ar]
+  supplies: [e]
+exploration:
+  limits:
+    max_atoms: 1
+    max_depth: 3
+assessments:
+  append:
+    - layer: collision
+      pairs:
+        - projectile_state: e
+          target_state: Ar
+          collision_energy_eV: 17
+          collision_energy_frame: com
+        - projectile_state: e
+          target_state: Ar(1s5)
+          collision_energy_eV: 5
+          collision_energy_frame: com
+        - projectile_state: Ar+
+          target_state: Ar
+          collision_energy_eV: 1
+          collision_energy_frame: com
+        - projectile_state: Ar
+          target_state: Ar
+          collision_energy_eV: 0.04
+          collision_energy_frame: com

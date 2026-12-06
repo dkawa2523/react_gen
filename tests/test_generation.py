@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,12 +16,10 @@ from reactgen.chemistry import (
     electron_state,
     parse_state_id,
 )
-from reactgen.cli import main
 from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
 from reactgen.evidence import EvidenceCatalog, snapshot_state
 from reactgen.export import document, read, write
 from reactgen.model import CandidateSet, ReactionCandidate, Term
-from reactgen.pathway import checked_pathway_query
 from reactgen.pipeline import analyze
 from reactgen.reaction_selection import selected_reactions
 from reactgen.records import FormationReference, Property, ReactionRecord, StateRecord
@@ -317,7 +314,7 @@ def test_unsupplied_electron_does_not_use_neutral_exploration_capacity():
     assert [row["id"] for row in saved["states"]] == ["Ar@ground"]
     (branch,) = saved["reactions"]
     assert branch["family"] == "neutral"
-    assert saved["pathways"]["conditioned"]["reaction_layers"] == {branch["id"]: 1}
+    assert saved["pathways"]["candidate"]["reaction_layers"] == {branch["id"]: 1}
 
 
 @pytest.mark.parametrize("max_depth", [1, 2])
@@ -361,8 +358,8 @@ def test_default_atom_envelope_holds_initial_binary_growth_and_is_explicit():
     argon = Case("generation", ("Ar",))
     assert argon.limits.max_atoms == 2
     generated = expand_case(argon)
-    assert generated.complete
-    assert generated.unexpanded == []
+    assert argon.limits.max_depth == 3
+    assert all(item["depth"] > argon.limits.max_depth for item in generated.unexpanded)
     assert any(state.composition == {"Ar": 2} for state in generated.states.values())
     with pytest.raises(ValueError, match="max_atoms"):
         expand_case(Case("generation", ("SiH4",), limits=replace(SMALL, max_atoms=4)))
@@ -489,7 +486,9 @@ def test_exact_nuclide_ionization_uses_the_available_state_energy():
         supplies=("e",),
         structures={"Ar": "[36Ar]"},
         conditions=Conditions(collision_energy_eV=20, collision_energy_frame="com"),
-        screening=Screening(processes=("electron:ionization",), layers=("state", "energy")),
+        screening=Screening(
+            processes=("electron:ionization",), layers=("state", "energy", "collision")
+        ),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     saved = document(analyze(case, catalog))
@@ -497,6 +496,7 @@ def test_exact_nuclide_ionization_uses_the_available_state_energy():
     exact = exits[ion.id]
     assert exact["assessments"]["conservation"]["verdict"] == "pass"
     assert exact["assessments"]["energy"]["verdict"] == "pass"
+    assert exact["assessments"]["collision"]["verdict"] == "pass"
     quantities = saved_quantities(saved, exact["id"])
     assert quantities["state_energy_difference_eV"]["value"] == pytest.approx(15.8)
     assert quantities["collision_energy_margin_eV"]["value"] == pytest.approx(4.2)
@@ -688,17 +688,8 @@ def test_neutral_ground_quenching_is_scoped_without_duplicating_a_declared_branc
     ] == ["known transition"]
     payload = write(tmp_path, referenced)
     assert read(tmp_path, verify_views=True) == payload
-    assert known.id in {row["id"] for row in selected_reactions(payload, process="quenching")}
-    network = tmp_path / "view"
-    assert main(["view", str(tmp_path), "--kind", "network", "--out", str(network)]) == 0
-    html = (network / "network.html").read_text(encoding="utf-8")
-    data = json.loads(
-        html.split('id="network-data" type="application/json">', 1)[1].split("</script>", 1)[0]
-    )
-    row = next(reaction for reaction in data["reactions"] if reaction["id"] == known.id)
-    assert row["process_label"] == "quenching"
-    assert row["process"] == "quenching"
-    assert row["process_scope"] == ["level_transfer", "quenching"]
+    for process in ("quenching", "level_transfer"):
+        assert known.id in {row["id"] for row in selected_reactions(payload, process=process)}
 
 
 def test_vibrational_relaxation_scope_requires_a_vibrational_state_and_unique_collider():
@@ -1230,7 +1221,12 @@ def test_missing_structure_dependency_retains_inventory_work_and_exact_cause(mon
 
     monkeypatch.setattr("reactgen.structure._chem", unavailable)
     generated = expand_case(
-        Case("generation", ("Ar",), limits=Limits(max_atoms=1), structures={"Ar@ground": "[Ar]"})
+        Case(
+            "generation",
+            ("Ar",),
+            limits=Limits(max_atoms=1, max_depth=12),
+            structures={"Ar@ground": "[Ar]"},
+        )
     )
     assert generated.generation_gaps
     assert any(r.process == "ionization" for r in generated.reactions.values())
@@ -1267,9 +1263,7 @@ def test_unverified_smiles_is_saved_but_cannot_supply_a_checked_pathway(monkeypa
     feed = next(state for state in saved["states"] if state.get("structure") == "smiles:O")
     assert feed["assessments"]["consistency"]["verdict"] == "unknown"
     assert feed["id"] in saved["pathways"]["seeds"]
-    pathways = checked_pathway_query(saved["states"], saved["reactions"], saved["pathways"])
-    checked = pathways["checked"]
-    assert feed["id"] in checked["excluded_seeds"]
+    assert feed["id"] in saved["pathways"]["candidate"]["state_layers"]
     explicit = next(row for row in saved["states"] if row["id"] == explicit_state)
     assert explicit["assessments"]["consistency"]["verdict"] == "unknown"
     assert any(
@@ -1475,7 +1469,7 @@ def test_labelled_atom_exchange_keeps_maps_and_produces_a_saved_target(
     products = [by_id[term["species"]] for term in exchange["products"]]
     assert {state["structure"] for state in products} == {f"smiles:{product}", "smiles:[2H]"}
     target = next(state["id"] for state in products if state["structure"] == f"smiles:{product}")
-    assert exchange["id"] in saved["pathways"]["conditioned"]["producer_ids"][target]
+    assert exchange["id"] in saved["pathways"]["candidate"]["producer_ids"][target]
     assessments = exchange["assessments"]
     assert assessments["conservation"]["verdict"] == "pass"
     assert assessments["consistency"]["verdict"] == "pass"

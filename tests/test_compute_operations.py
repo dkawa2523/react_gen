@@ -36,7 +36,7 @@ def test_invalid_endpoint_geometry_is_reported_from_the_worker(tmp_path):
     job = _job()
     job["states"]["F"].pop("multiplicity")
     out = tmp_path / "invalid-geometry"
-    with pytest.raises(ValueError, match="explicit positive multiplicity"):
+    with pytest.raises(ValueError, match="multiplicity"):
         operations.run("endpoints", job, out, {"timeout_s": 10})
     assert json.loads((out / "execution.json").read_bytes())["status"] == "invalid_input"
     assert yamlio.load((out / "job.yaml").read_bytes()) == job
@@ -78,14 +78,14 @@ def test_operation_reports_partial_quantities_and_retains_unreviewed_records(
     result = operations.run("endpoints", job, tmp_path / "out", {"threads": 2, "memory": "2 GiB"})
     assert yamlio.load(result.artifacts["input"].read_bytes()) == job
     assert options == [{"threads": 2, "memory": "2 GiB"}]
-    statuses = {item.quantity: item.status for item in result.attempts}
+    statuses = {item.request.quantity: item.status for item in result.attempts}
     assert statuses == {
         "ionization_energy_eV": "produced",
         "electron_affinity_eV": "produced" if failed_charge is None else "failed",
         "state_energy_difference_eV": "produced",
     }
     assert result.status == ("completed" if failed_charge is None else "failed")
-    assert {item.target for item in result.attempts} == {"F@ground", reaction.candidate.id}
+    assert {item.request.target for item in result.attempts} == {"F@ground", reaction.candidate.id}
     report = json.loads(result.artifacts["report"].read_bytes())
     assert report["quantities"][-1]["quantity"] == "delta_e_eV"
     catalog = EvidenceCatalog.load_paths((result.artifacts["snapshot"],))
@@ -119,14 +119,18 @@ def test_thermal_model_limit_is_reported_for_each_standard_quantity(
     if stabilization is not None:
         job["stabilization"] = stabilization
     result = operations.run("thermal", job, tmp_path / "thermal")
-    assert {item.quantity for item in result.attempts} == {
+    reaction = RequestedReaction(job["equation"], job["process"], stabilization).candidate.id
+    assert {
+        item.request.quantity for item in result.attempts if item.request.target == reaction
+    } == {
         "delta_h_standard_eV",
         "delta_g_eV",
     }
     assert {item.status for item in result.attempts} == {"not_supported"}
-    assert {item.target for item in result.attempts} == {
-        RequestedReaction(job["equation"], job["process"], stabilization).candidate.id
-    }
+    for state in ("H@ground", "H2@ground"):
+        assert {
+            item.request.quantity for item in result.attempts if item.request.target == state
+        } == set(thermal.RRHO_STATE_POINTS)
     assert set(result.artifacts) == {"input"}
 
 

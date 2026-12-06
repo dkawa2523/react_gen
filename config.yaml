@@ -1,13 +1,12 @@
-case: cases/ar/case.yaml
-evidence: [registry]
-requirements:
-  states: [mass_amu]
-  reactions: [state_energy_difference_eV]
-providers: []
+case:
+  gases: [Ar]
+  supplies: [e]
+exploration:
+  limits: {max_depth: 3, max_atoms: 1}
+data:
+  initial: [registry]
+delivery:
+  level_resolution: resolved
 output:
   directory: workflow_result
-  selection:
-    verdicts: {element_charge_conservation: pass, equation_consistency: pass}
-    level_resolution: resolved
-  views:
-    - {kind: network}
+  views: [{kind: report}]

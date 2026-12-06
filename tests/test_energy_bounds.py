@@ -5,8 +5,7 @@ from dataclasses import replace
 import pytest
 from quantity_helpers import consistency_claim
 
-from reactgen.assessment import _preferred_state, assess_thermochemistry
-from reactgen.case import Conditions
+from reactgen.assessment import _energy_property_bounds, assess_energy_relation
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import (
@@ -17,6 +16,7 @@ from reactgen.model import (
 )
 from reactgen.process import checked_balance, conservation_assessment, equation_assessment
 from reactgen.records import Property, ReactionRecord, StateRecord, Uncertainty
+from reactgen.screening import CollisionCondition
 from reactgen.state_support import assess_state_support
 from reactgen.units import AVOGADRO, EV_PER_K, JOULE_PER_EV, quantity_value
 
@@ -87,12 +87,11 @@ def _ionization(
     )
     reaction_balance = checked_balance(reaction, relation_candidates.states)
     _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
-    return assess_thermochemistry(
+    return assess_energy_relation(
         reaction,
-        relation_candidates,
+        relation_candidates.states,
         states,
         ReactionEvidence(records),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -262,7 +261,7 @@ def test_unit_conversion_roundoff_does_not_create_a_hard_exclusion() -> None:
 
 
 @pytest.mark.parametrize(("existence", "verdict"), [("unknown", "unknown"), ("confirmed", "pass")])
-def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_support(
+def test_energy_selection_preserves_raw_declarations_and_does_not_change_state_support(
     existence: str, verdict: str
 ) -> None:
     state = candidate_state({"Ar": 1}, 0, "electronic", label="level", scope="level")
@@ -293,12 +292,7 @@ def test_energy_aggregate_preserves_raw_declarations_and_does_not_change_state_s
     for records in ((imported, reviewed), (reviewed, imported)):
         evidence = EvidenceCatalog(state_records=records).state(state)
         assert evidence.match == "exact"
-        selected = _preferred_state(state.id, {state.id: evidence})
-        assert selected is not None
-        assert (
-            selected.properties["excitation_energy_eV"]
-            == reviewed.properties["excitation_energy_eV"]
-        )
+        assert _energy_property_bounds(evidence, "excitation_energy_eV")[0] == (21.0, 21.0)
         assert imported.properties["excitation_energy_eV"].value == 20.0
         assert len(evidence.records) == len(records)
         assert all(original in evidence.records for original in records)
@@ -376,12 +370,11 @@ def test_penning_uses_energy_property_qualification_instead_of_state_qualificati
     )
     reaction_balance = checked_balance(reaction, relation_candidates.states)
     _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
-    result, values = assess_thermochemistry(
+    result, values = assess_energy_relation(
         reaction,
-        relation_candidates,
+        relation_candidates.states,
         states,
         ReactionEvidence(),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -425,12 +418,11 @@ def _affinity_inference(*properties: Property) -> tuple[Assessment, Assessment]:
         assess_state_support(
             anion, candidates.states, {**evidence, anion.id: StateEvidence("none", ())}
         )["electron_binding"],
-        assess_thermochemistry(
+        assess_energy_relation(
             reaction,
-            candidates,
+            candidates.states,
             evidence,
             ReactionEvidence(),
-            Conditions(),
             conservation=conservation_assessment(reaction, reaction_balance),
             process=matched_process,
         )[0],
@@ -554,12 +546,12 @@ def _penning_ranges(
         assert consistency_claim(reaction, candidates).verdict == expected
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    return assess_thermochemistry(
+    return assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         evidence,
         ReactionEvidence(),
-        Conditions(collision_energy_eV=collision, collision_energy_frame="com"),
+        collision=CollisionCondition(relative_eV=collision),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -805,12 +797,11 @@ def test_parent_affinity_does_not_exclude_attachment_into_an_excited_anion() -> 
     assert consistency_claim(reaction, candidates).verdict == "pass"
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    verdict, _ = assess_thermochemistry(
+    verdict, _ = assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         evidence,
         ReactionEvidence(),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )

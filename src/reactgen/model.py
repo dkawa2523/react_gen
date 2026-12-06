@@ -73,6 +73,22 @@ def canonical_process(process: str) -> str:
     return _channel_name(process)
 
 
+def split_process_selector(value: str) -> tuple[str | None, str]:
+    """Read a process name, optionally qualified by its collision family."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("a process selector must be nonempty text")
+    qualifier, separator, name = value.partition(":")
+    if not separator:
+        return None, canonical_process(value)
+    family = canonical_family(qualifier)
+    if family not in COLLISION_FAMILIES:
+        # A source may name its process using its own namespace.
+        return None, canonical_process(value)
+    if not name.strip():
+        raise ValueError(f"expected family:process, got {value!r}")
+    return family, canonical_process(name)
+
+
 def _channel_name(value: str) -> str:
     return value.strip().lower().replace("-", "_").replace(" ", "_")
 
@@ -535,14 +551,21 @@ class ReactionCandidate:
 
     @property
     def equation(self) -> str:
-        left = [str(term) for term in self.reactants]
-        right = [str(term) for term in self.products]
-        if self.third_body:
-            left.append(THIRD_BODY)
-            right.append(THIRD_BODY)
-        if self.surface:
-            left.append(f"[{self.surface}]")
-        return f"{' + '.join(left)} -> {' + '.join(right)}"
+        return reaction_equation(self.reactants, self.products, self.third_body, self.surface)
+
+
+def reaction_equation(
+    reactants: Iterable[Term], products: Iterable[Term], third_body: str | None, surface: str | None
+) -> str:
+    """Render the retained physical sides, including material and environmental participants."""
+    left = [str(term) for term in reactants]
+    right = [str(term) for term in products]
+    if third_body:
+        left.append(THIRD_BODY)
+        right.append(THIRD_BODY)
+    if surface:
+        left.append(f"[{surface}]")
+    return f"{' + '.join(left)} -> {' + '.join(right)}"
 
 
 def reaction_id(key: ReactionKey) -> str:
@@ -574,9 +597,8 @@ def event_description_processes(process: str) -> frozenset[str]:
 def reaction_scope_processes(
     process: str,
     level_classification: str | None,
-    transformation: dict | None = None,
     *,
-    family: str | None = None,
+    family: str,
 ) -> frozenset[str]:
     """Keep the process labels supported by the branch's retained witnesses."""
     if process == "ion_pair_formation" and family in {"ion", "neutral"}:
@@ -674,16 +696,18 @@ class Requirement:
             raise ValueError("requirement.related_state must identify a state")
 
 
-def coefficient_availability_verdict(status: str, dataset_statuses: Iterable[str]) -> str:
+def quantity_availability_verdict(status: str, dataset_statuses: Iterable[str]) -> str:
     """Availability in supplied records, without judging channel occurrence.
 
     Rejected/inapplicable records can rule out their use. Conflicting records
     remain unresolved; they do not establish a coefficient's unavailability.
     """
-    if status in {"coefficient", "available"}:
+    if status in {"coefficient", "available", "computed", "valid"}:
         return "pass"
     if status == "not_applicable":
         return "not_applicable"
+    if status in {"invalid", "out_of_range"}:
+        return "fail"
     offered = tuple(dataset_statuses)
     if offered and all(item in {"invalid", "out_of_range"} for item in offered):
         return "fail"
@@ -707,6 +731,27 @@ class ScientificRecordReference:
 
 
 @dataclass(frozen=True)
+class EnergyConstraint:
+    """Signed threshold envelope for E_COM >= 0 and its relation to each endpoint."""
+
+    operator: str
+    endpoint_lower_eV: float
+    endpoint_upper_eV: float
+
+    def __post_init__(self) -> None:
+        bounds = (self.endpoint_lower_eV, self.endpoint_upper_eV)
+        if (
+            self.operator not in {"=", ">", ">="}
+            or any(
+                isinstance(x, bool) or not isinstance(x, int | float) or not isfinite(x)
+                for x in bounds
+            )
+            or self.endpoint_lower_eV > self.endpoint_upper_eV
+        ):
+            raise ValueError("invalid intrinsic energy constraint")
+
+
+@dataclass(frozen=True)
 class Assessment:
     verdict: str  # pass | fail | unknown | not_applicable
     basis: tuple[str, ...] = ()
@@ -717,11 +762,17 @@ class Assessment:
     # References to saved state assessments, not duplicate conclusions.
     dependencies: tuple[tuple[str, str], ...] = ()
     record_inputs: tuple[ScientificRecordReference, ...] = ()
+    energy_constraint: EnergyConstraint | None = None
+    method_comparisons: tuple[Mapping, ...] = ()
+    method_verdicts: Mapping[str, str] = field(default_factory=dict)
+    selected_method: str | None = None
 
     def __post_init__(self) -> None:
         # References identify a basis, not the number of independent records.
         # The complete declarations remain in evidence; public basis is unique.
         object.__setattr__(self, "basis", tuple(dict.fromkeys(self.basis)))
+        object.__setattr__(self, "method_comparisons", owned_value(self.method_comparisons))
+        object.__setattr__(self, "method_verdicts", owned_value(self.method_verdicts))
         if not isinstance(self.scope, str):
             raise ValueError("assessment.scope must be a string")
         if any(not isinstance(item, Requirement) for item in self.requirements):

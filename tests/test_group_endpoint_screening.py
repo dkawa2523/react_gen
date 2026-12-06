@@ -16,7 +16,6 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER
 from reactgen.pipeline import analyze
-from reactgen.quantities import resolve
 from reactgen.records import normalized_state_record
 
 _GROUP = "O@3P;scope=group"
@@ -80,7 +79,7 @@ def test_additional_partial_membership_keeps_the_saved_interval(tmp_path):
     saved = export.write(tmp_path, result)
     assert export.read(tmp_path, verify_views=True) == saved
     row = next(row for row in saved["reactions"] if row["id"] == identifier)
-    assert row["assessments"]["energy"]["verdict"] == "pass"
+    assert row["assessments"]["collision"]["verdict"] == "pass"
     group = next(row for row in saved["states"] if row["id"] == _GROUP)
     assert set(group["members"]) == {"O@ground", "O@3P1", "O@3P0"}
     assert any(record["record_id"] == added.record_id for record in group["evidence"]["records"])
@@ -93,13 +92,7 @@ def test_requested_group_interval_keeps_related_component_sources_with_stages_of
     result = analyze(case, catalog)
     identifier = case.reactions[0].candidate.id
     for quantity in (GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER, "collision_energy_margin_eV"):
-        resolve(
-            DataRequest(identifier, quantity),
-            candidates=result.candidates,
-            evaluation=result.evaluation,
-            catalog=catalog,
-            conditions=case.conditions,
-        ).document()
+        result.query(DataRequest(identifier, quantity)).document()
     document = export.write(tmp_path, result)
     assert export.read(tmp_path, verify_views=True) == document
     row = next(row for row in document["reactions"] if row["id"] == identifier)
@@ -125,7 +118,7 @@ def _excitation(energy: float, projectile: str = "e") -> Case:
             "supplies": [projectile, _GROUP],
             "screening": {
                 "processes": [f"{family}:level_transfer", f"{family}:elastic"],
-                "layers": ["state", "energy"],
+                "layers": ["state", "energy", "collision"],
             },
             "conditions": {
                 "collision_pairs": [
@@ -154,7 +147,7 @@ def test_complete_group_changes_only_the_bounded_proposition(tmp_path, capsys):
         case = _excitation(energy)
         result = analyze(case, catalog)
         identifier = case.reactions[0].candidate.id
-        assert result.evaluation.reaction_assessments[identifier]["energy"].verdict == verdict
+        assert result.evaluation.reaction_assessments[identifier]["collision"].verdict == verdict
         quantities = calculation_payloads(result.evaluation, identifier)
         assert quantities[GROUP_ENERGY_LOWER].value == pytest.approx(1.93922, abs=0.00001)
         assert quantities[GROUP_ENERGY_UPPER].value == pytest.approx(1.96736, abs=0.00001)
@@ -166,8 +159,8 @@ def test_complete_group_changes_only_the_bounded_proposition(tmp_path, capsys):
         directory = tmp_path / str(energy)
         saved = export.write(directory, result)
         assert export.read(directory, verify_views=True) == saved
-        reachable = saved["pathways"]["conditioned"]["reaction_layers"]
-        assert (identifier in reachable) == (verdict != "fail")
+        reachable = saved["pathways"]["candidate"]["reaction_layers"]
+        assert identifier in reachable
     assert (
         main(
             [
@@ -203,7 +196,7 @@ def test_complete_group_changes_only_the_bounded_proposition(tmp_path, capsys):
         )
     )
     result = analyze(case, partial)
-    assert result.evaluation.reaction_assessments[identifier]["energy"].verdict == "unknown"
+    assert result.evaluation.reaction_assessments[identifier]["collision"].verdict == "unknown"
     assert GROUP_ENERGY_LOWER not in calculation_payloads(result.evaluation, identifier)
 
 
@@ -232,7 +225,7 @@ def test_group_range_keeps_nearby_estimates_on_opposite_sides_of_the_boundary(re
     case = _excitation(1.9673642)
     result = analyze(case, catalog)
     identifier = case.reactions[0].candidate.id
-    assessment = result.evaluation.reaction_assessments[identifier]["energy"]
+    assessment = result.evaluation.reaction_assessments[identifier]["collision"]
     assert assessment.verdict == "unknown"
     assert {need.responsibility for need in assessment.requirements} == {"source_selection"}
     calculations = calculation_payloads(result.evaluation, identifier)
@@ -245,13 +238,13 @@ def test_group_range_keeps_nearby_estimates_on_opposite_sides_of_the_boundary(re
     assert ground_points == set(values)
 
 
-def test_dnt_projects_the_selected_group_bounds_and_saved_reason(tmp_path):
+def test_dnt_projects_the_selected_group_bounds_and_saved_reason(tmp_path, capsys):
     case = _excitation(1.95, "Ar+")
     catalog = EvidenceCatalog(state_records=EvidenceCatalog.load_paths((_REGISTRY,)).state_records)
     saved = export.write(tmp_path, analyze(case, catalog))
     identifier = case.reactions[0].candidate.id
     channel = next(row for row in saved["reactions"] if row["id"] == identifier)
-    claim = channel["assessments"]["energy"]
+    claim = channel["assessments"]["collision"]
     assert claim["verdict"] == "unknown"
 
     assert main(["view", str(tmp_path), "--kind", "dnt"]) == 0
@@ -265,13 +258,14 @@ def test_dnt_projects_the_selected_group_bounds_and_saved_reason(tmp_path):
         "--require-available",
         GROUP_ENERGY_LOWER,
     ]
-    for kind in ("csv", "dnt"):
-        assert main(["view", str(tmp_path), "--kind", kind, *filters]) == 0
+    assert main(["view", str(tmp_path), "--kind", "csv", *filters]) == 0
+    capsys.readouterr()
+    assert main(["view", str(tmp_path), "--kind", "dnt", *filters]) == 0
+    dnt = Path(capsys.readouterr().out.split(" (", 1)[0]).parent
     unfiltered = yamlio.load((tmp_path / "dnt" / "dnt_inputs.yaml").read_text(encoding="utf-8"))
     selection = tmp_path / "selection"
-    dnt = selection / "dnt"
     filtered = yamlio.load((dnt / "dnt_inputs.yaml").read_text(encoding="utf-8"))
-    with (selection / "reactions.filtered.csv").open(encoding="utf-8", newline="") as stream:
+    with (selection / "reactions.filtered.ion.csv").open(encoding="utf-8", newline="") as stream:
         expected = {row["id"] for row in DictReader(stream)}
     projected = {row["reaction_id"]: row for pair in filtered["pairs"] for row in pair["channels"]}
     assert set(projected) == expected
@@ -281,12 +275,12 @@ def test_dnt_projects_the_selected_group_bounds_and_saved_reason(tmp_path):
         "collision_energy_necessary_condition=unknown" in filtered["analysis"]["reaction_selection"]
     )
     row = projected[identifier]
-    assert row["judgment_reasons"]["energy"] == claim["message"]
+    assert row["judgment_reasons"]["collision"] == claim["message"]
     assert row["endpoint_difference"]["value"] is None
     with (dnt / "dnt_channels.csv").open(encoding="utf-8-sig", newline="") as stream:
         rows = {item["reaction_id"]: item for item in DictReader(stream)}
     assert set(rows) == expected
-    assert rows[identifier]["energy_reason"] == claim["message"]
+    assert rows[identifier]["collision_reason"] == claim["message"]
     for key in (GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER):
         bound = saved_quantities(saved, channel["id"])[key]
         assert row["endpoint_difference"][key] == bound

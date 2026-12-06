@@ -11,6 +11,14 @@ from reactgen.registry import registry_state_candidate
 from reactgen.state_support import assess_state_support
 
 
+def test_supply_state_has_one_internal_state_declaration():
+    for name in ("Ar(1s5)", "Ar@1s5"):
+        assert Case.from_document({"gases": ["He"], "supplies": [name]}).supplies == ("Ar@1s5",)
+    for invalid in ("Ar(1s5)@ground", "Ar*@ground", "Ar@"):
+        with pytest.raises(ValueError, match="supplies"):
+            Case.from_document({"gases": ["He"], "supplies": [invalid]})
+
+
 @pytest.mark.parametrize(
     ("formula", "composition"),
     [("RbCl", {"Rb": 1, "Cl": 1}), ("La2O3", {"La": 2, "O": 3}), ("UF6", {"U": 1, "F": 6})],
@@ -38,7 +46,6 @@ def test_new_element_reaction_uses_declared_data_without_assuming_other_properti
     from reactgen import export
     from reactgen.data_requests import DataRequest
     from reactgen.pipeline import analyze
-    from reactgen.quantities import resolve
     from reactgen.records import Property
 
     case = Case.from_document(
@@ -72,14 +79,7 @@ def test_new_element_reaction_uses_declared_data_without_assuming_other_properti
         )
     )
     result = analyze(case, catalog)
-    mass = resolve(
-        DataRequest("Rb", "mass_amu"),
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=case.conditions,
-        selection=case.data_selection,
-    ).document()
+    mass = result.query(DataRequest("Rb", "mass_amu"), selection=case.data_selection).document()
     assert mass["status"] == "unavailable"
     saved = export.write(tmp_path, result)
     reaction = next(row for row in saved["reactions"] if row["process"] == "ionization")

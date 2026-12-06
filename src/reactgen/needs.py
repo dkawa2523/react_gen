@@ -15,21 +15,23 @@ from reactgen.data_requests import (
     DataRequest,
     baseline_quantity_index,
     normalize_request,
+    required_operation_satisfied,
     source_quantity,
 )
 from reactgen.outcomes import coverage
 from reactgen.presentation import reaction_equation, state_name
-from reactgen.reaction_selection import scoped_reactions
+from reactgen.propositions import JUDGMENT_QUANTITIES
+from reactgen.reaction_selection import requested_reaction_scope, scoped_reactions
 
 RESPONSIBILITIES = {
     "user_inputs": "Supply the listed accepted physical input fields.",
     "source_information": (
-        "Obtain or calculate the applicable scientific quantity or declaration; "
-        "physical input does not fill it."
+        "Obtain or calculate the applicable scientific quantity or declaration. "
+        "For a state quantity, inspect lookup adapters with acquire sources --for STATE QUANTITY."
     ),
     "source_review": "Review or repair the source record; selection does not approve it.",
     "identity": "Identify the stated physical target; a formula alone does not supply it.",
-    "source_selection": "Choose among the applicable sources using data_selection.",
+    "source_selection": "Choose among the applicable sources using data.selection.",
     "external_models": (
         "The named physical relation or model is unsupported; scalar input is insufficient."
     ),
@@ -54,7 +56,7 @@ def build(
     data_missing_only: bool = False,
     reactions: list[dict] | None = None,
     scope: str | None = None,
-    preparation: list[dict] | None = None,
+    run: dict | None = None,
 ) -> dict:
     """Summarize existing findings without reassessing evidence or opening assets."""
 
@@ -126,7 +128,7 @@ def build(
         }[quantity_scope],
     }
     if delivery := document.get("delivery"):
-        output["delivery"] = _delivery_summary(delivery, selected, detail)
+        output["delivery"] = _delivery_summary(document, selected, detail)
         if detail:
             output["required_quantities"] = [
                 deepcopy(quantities[key])
@@ -144,15 +146,14 @@ def build(
         for task in completion_tasks.values()
         if task["responsibility"] in {"source_information", "investigation"}
     ]
-    if preparation is not None:
-        preparation_keys = (
-            set(document["quantity_results"]) if quantity_scope == "requested" else keys
-        )
-        output["run"] = {"preparation": _preparation(preparation, preparation_keys)}
+    operation_keys = set(document["quantity_results"]) if quantity_scope == "requested" else keys
+    if run is not None:
+        output["run"] = _run_diagnostics(run, operation_keys, labels, quantity_scope != "selected")
     return output
 
 
-def _delivery_summary(delivery: dict, reactions: list[dict], detail: bool) -> dict:
+def _delivery_summary(document: dict, reactions: list[dict], detail: bool) -> dict:
+    delivery = document["delivery"]
     identifiers = {row["id"] for row in reactions}
     rows = [row for row in delivery["coverage"] if row["target"] in identifiers]
     summary = {
@@ -163,6 +164,8 @@ def _delivery_summary(delivery: dict, reactions: list[dict], detail: bool) -> di
         "scope_issues": [issue for issue in delivery["excluded"] if "target" not in issue],
         "scoped_dispositions": dict(sorted(Counter(row["disposition"] for row in rows).items())),
     }
+    if requested := requested_reaction_scope(document):
+        summary["reaction_scope"] = requested
     if detail:
         summary["pending"] = [row for row in rows if row["disposition"] == "pending"]
         summary["excluded"] = [
@@ -190,6 +193,73 @@ def _preparation(preparation: list[dict], keys: set[str]) -> list[dict]:
         if attempts:
             pending.append(deepcopy(row) | {"attempts": attempts})
     return pending
+
+
+def _run_diagnostics(run: dict, keys: set[str], labels: dict, include_unmatched: bool) -> dict:
+    """Report current execution receipts independently from the delivered reaction set."""
+    pending = _preparation(run.get("preparation", []), keys)
+    blocked = {
+        (row["id"], DataRequest(**attempt["request"]).key)
+        for row in pending
+        for attempt in row["attempts"]
+    }
+    methods = run.get("assessment_methods", ())
+    rules = {
+        (rule[name], key): rule
+        for rule in methods
+        for name in ("calculation_provider", "reference_provider")
+        if rule.get(name)
+        for key in rule["request_keys"]
+    }
+    issues = [
+        {k: rule[k] for k in ("layer", "quantity", "target", "related_state") if k in rule}
+        | {"status": "unmatched", "reason": rule["reason"]}
+        for rule in methods
+        if include_unmatched and rule.get("reason") == "no_matching_stage_quantity"
+    ]
+    latest = {}
+    for row in run.get("providers", ()):
+        attempts = {DataRequest(**entry["request"]).key: entry for entry in row["attempts"]}
+        for provider, owned in row["provider_requests"].items():
+            for key in owned:
+                attempt = attempts[key]
+                binding = run["coverage"].get(provider, {}).get(key, {})
+                if (
+                    key in keys
+                    and binding.get("required")
+                    and (provider, key) not in blocked
+                    and binding["job"] == row["job"]["id"]
+                    and binding["output"] == attempt["output"]
+                ):
+                    latest[provider, key] = (row, attempt, DataRequest(**attempt["request"]))
+    for (provider, key), (row, attempt, request) in latest.items():
+        rule = rules.get((provider, key), {})
+        route = None
+        if rule:
+            route = "reference" if provider == rule.get("reference_provider") else "calculation"
+        if not required_operation_satisfied(attempt["status"], route, rule.get("judge_by")):
+            issues.append(
+                {
+                    "provider": provider,
+                    "operation": row["operation"],
+                    **({"layer": rule["layer"], "route": route} if rule else {}),
+                    "request": request.document(),
+                    "target_label": labels.get(request.target, request.target),
+                    "status": attempt["status"],
+                    "reason": attempt["reason"],
+                }
+            )
+    return {
+        "status": run["status"],
+        **({"error": run["error"]} if run.get("error") else {}),
+        "preparation": pending,
+        "operation_issues": issues,
+        **(
+            {"operation_activity": deepcopy(run.get("operation_activity", []))}
+            if include_unmatched
+            else {}
+        ),
+    }
 
 
 def _quantity_scope(
@@ -330,18 +400,14 @@ def _assessment_items(candidate: dict, target: dict, quantities: dict[str, dict]
                 {"subject": "state", "id": state, "judgment": layer}
                 for state, layer in dependencies
             ]
-        if (
-            target["subject"] == "reaction"
-            and name == "kinetics"
-            and judgment.get("proposition") == "rate_coefficient_availability"
-            and "rate_coefficient" in quantities
-        ):
-            request = quantities["rate_coefficient"]["request"]
+        source_quantity = JUDGMENT_QUANTITIES.get(name)
+        if target["subject"] == "reaction" and source_quantity in quantities:
+            request = quantities[source_quantity]["request"]
             base["derived_from"] = [
                 {
                     "subject": "quantity",
                     "id": DataRequest(**request).key,
-                    "judgment": "rate_coefficient",
+                    "judgment": source_quantity,
                 }
             ]
         fallback = "failed_proposition" if judgment["verdict"] == "fail" else "investigation"

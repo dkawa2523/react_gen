@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 from copy import deepcopy
 from io import StringIO
 from pathlib import Path
@@ -17,18 +16,12 @@ from reactgen.chemistry import candidate_state
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 from reactgen.records import StateRecord
+from reactgen.result_validation import validate_result
 
 
 def saved() -> dict:
     case = Case("analysis", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
     return export.document(analyze(case, EvidenceCatalog.load_paths(())))
-
-
-def rehash(document: dict) -> None:
-    document["helper_views"] = {
-        name: hashlib.sha256(content.encode()).hexdigest()
-        for name, content in export.csv_views(document).items()
-    }
 
 
 def test_binding_and_existence_have_distinct_owners_and_applicable_populations(
@@ -78,7 +71,7 @@ def test_individual_scope_requirements_and_dependencies_roundtrip(tmp_path: Path
             )
             source = (
                 saved_quantities(document, reaction["id"])["rate_coefficient"]
-                if name == "kinetics"
+                if name == "rate_coefficient"
                 else judgment
             )
             steps = row["next_steps"].split(" | ") if row["next_steps"] else []
@@ -89,13 +82,16 @@ def test_individual_scope_requirements_and_dependencies_roundtrip(tmp_path: Path
                 )
     path = tmp_path / "result.yaml"
     path.write_text(yamlio.dump(document), encoding="utf-8")
-    export.rebuild_views(document, tmp_path)
+    export.write_candidate_tables(tmp_path, document)
     assert export.read(path, verify_views=True) == document
 
 
 @pytest.mark.parametrize("field", ["scope", "requirements", "dependencies"])
-def test_current_hashes_cover_the_saved_meaning(field: str) -> None:
+def test_verified_csv_reflects_saved_scope_requirements_and_dependencies(
+    tmp_path: Path, field: str
+) -> None:
     document = saved()
+    export.write_candidate_tables(tmp_path, document)
     judgment = document["reactions"][0]["assessments"]["thermochemistry"]
     changes = {
         "scope": "a different declared model",
@@ -110,17 +106,19 @@ def test_current_hashes_cover_the_saved_meaning(field: str) -> None:
         "dependencies": [["Ar@ground", "state"]],
     }
     judgment[field] = changes[field]
-    with pytest.raises(ValueError, match="helper view hashes|outcome label"):
-        export.validate(document)
+    (tmp_path / "result.yaml").write_text(yamlio.dump(document), encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="stale or missing CSV|outcome label|projection duplicates"
+    ):
+        export.read(tmp_path, verify_views=True)
 
 
 def test_dependencies_and_user_input_names_are_validated_without_reassessment() -> None:
     document = saved()
     judgment = document["reactions"][0]["assessments"]["state"]
     judgment["dependencies"] = [["unrecorded@ground", "state"]]
-    rehash(document)
     with pytest.raises(ValueError, match="dependency is absent"):
-        export.validate(document)
+        validate_result(document)
     judgment["dependencies"] = []
     judgment["requirements"] = [
         {
@@ -130,9 +128,8 @@ def test_dependencies_and_user_input_names_are_validated_without_reassessment() 
             "reason": "not a case input",
         }
     ]
-    rehash(document)
     with pytest.raises(ValueError, match="not an accepted input"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_shared_prerequisite_is_one_work_item_with_each_saved_dependent() -> None:

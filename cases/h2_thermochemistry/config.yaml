@@ -1,19 +1,22 @@
 case:
   gases: [H2]
-  reactions:
+  thermochemical_reference:
+    temperature_K: 500
+    standard_pressure_Pa: 100000
+  explicit_reactions:
     - equation: H2 -> 2 H
       process: dissociation
-  conditions:
-    gas_temperature_K: 500
-    thermochemistry_standard_pressure_Pa: 100000
-  screening:
-    families: [neutral]
-    processes: [dissociation]
-    layers: []
-  limits: {max_atoms: 2, max_depth: 1}
-evidence: [../../registry]
-requirements:
-  states: [thermochemical_model]
-  reactions: [delta_h_standard_eV]
+exploration:
+  families: [neutral]
+  processes: [dissociation]
+  limits:
+    max_atoms: 2
+    max_depth: 1
+data:
+  initial: [../../registry]
+delivery:
+  quantities:
+    per_state: [thermochemical_model]
+    per_reaction: [delta_h_standard_eV]
 output:
   directory: work/h2_thermochemistry_result

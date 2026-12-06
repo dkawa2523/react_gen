@@ -13,7 +13,7 @@ from reactgen import adopt, export, ingest, structure, yamlio
 from reactgen.case import Case, Limits, Screening
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataRequest
-from reactgen.evidence import EvidenceCatalog, scientific_states_equivalent, snapshot_reaction
+from reactgen.evidence import EvidenceCatalog, scientific_states_equivalent
 from reactgen.pipeline import analyze
 from reactgen.record_codec import scientific_record_payload
 from reactgen.records import (
@@ -23,12 +23,14 @@ from reactgen.records import (
     calculation_record_reference,
     normalized_dataset,
     normalized_state_record,
+    parse_reaction_record,
     scientific_record_key,
     scientific_state_content,
     state_record_content,
     state_record_payload,
 )
 from reactgen.registry import Registry
+from reactgen.result_validation import validate_result
 
 SOURCE = {"provider": "laboratory", "collection": "levels", "release": "v1"}
 
@@ -376,7 +378,7 @@ def test_null_top_native_id_falls_back_to_source_and_blank_id_remains_invalid(ki
         else:
 
             def identifier(record):
-                normalized = snapshot_reaction(record, SOURCE, datasets=())
+                normalized = parse_reaction_record(record, SOURCE, datasets=())
                 assert normalized is not None
                 return normalized.id
 
@@ -726,7 +728,7 @@ def test_saved_scientific_state_id_uses_preserved_physical_correspondence(
     saved["scientific_records"] = {
         f"archived-{index}": raw for index, raw in enumerate(saved["scientific_records"].values())
     }
-    export.validate(saved)
+    validate_result(saved)
     reassigned = replace(
         records[1], record_id=records[0].record_id, provenance=records[0].provenance
     )
@@ -743,12 +745,12 @@ def test_saved_scientific_state_id_uses_preserved_physical_correspondence(
         raise structure.StructureUnavailable("graph engine is unavailable for archive IO")
 
     monkeypatch.setattr(structure, "_chem", unavailable)
-    export.validate(saved)
+    validate_result(saved)
     if same_physical:
-        export.validate(changed)
+        validate_result(changed)
     else:
         with pytest.raises(ValueError, match="record ID.*different physical targets"):
-            export.validate(changed)
+            validate_result(changed)
 
 
 def test_saved_unused_scientific_id_conflict_does_not_interpret_unrelated_graphs(monkeypatch):
@@ -778,4 +780,4 @@ def test_saved_unused_scientific_id_conflict_does_not_interpret_unrelated_graphs
         for index, record in enumerate(records)
     }
     assert len(saved["scientific_records"]) == 2
-    export.validate(saved)
+    validate_result(saved)

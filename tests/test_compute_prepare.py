@@ -117,9 +117,10 @@ def test_prepare_separates_missing_physical_inputs_from_contradictory_inputs():
     assert "multiplicity" in pending.reason
     inputs = _inputs()
     inputs["states"]["H+"]["charge"] = 0
-    prepared = _prepared_job((request,), inputs)
     with pytest.raises(ValueError, match="contradicts"):
-        states.load_states(prepared["states"])
+        prepare_jobs("endpoints", (request,), inputs)
+    with pytest.raises(ValueError, match="contradicts"):
+        states.load_states(inputs["states"])
 
 
 @pytest.mark.parametrize(

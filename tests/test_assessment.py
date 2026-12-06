@@ -9,10 +9,10 @@ import pytest
 from quantity_helpers import consistency_claim, expand_case, quantity_payload
 
 from reactgen.assessment import (
+    assess_energy_relation,
     assess_reaction_evidence,
-    assess_thermochemistry,
+    coefficient_assessment,
     evaluate,
-    kinetics_assessment,
 )
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state
@@ -36,6 +36,7 @@ from reactgen.records import (
     Uncertainty,
     normalized_dataset,
 )
+from reactgen.screening import CollisionCondition
 from reactgen.state_support import assess_state_support
 from reactgen.units import EV_PER_K, JOULE_PER_EV
 
@@ -472,7 +473,7 @@ def _use(*datasets: NumericDataset, conditions: Conditions | None = None):
         ReactionEvidence(overlay_datasets=datasets),
         conditions if conditions is not None else Conditions(gas_temperature_K=300),
     )
-    return kinetics_assessment(use), use
+    return coefficient_assessment(use), use
 
 
 def _state_evidence(state, **changes: object) -> StateEvidence:
@@ -685,12 +686,12 @@ def test_penning_deficit_is_not_an_unconditional_prohibition(tier: str, scope: s
     }
     reaction_balance = checked_balance(reaction, generated.states)
     _, matched_process = equation_assessment(reaction, generated.states, reaction_balance)
-    result, _ = assess_thermochemistry(
+    result, _ = assess_energy_relation(
         reaction,
-        generated,
+        generated.states,
         states,
         ReactionEvidence(),
-        Conditions(),
+        collision=CollisionCondition(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -776,7 +777,7 @@ def test_sticking_is_a_bounded_probability_requiring_flux_conversion() -> None:
     use = data_use(
         reaction, ReactionEvidence(overlay_datasets=(data,)), Conditions(gas_temperature_K=300)
     )
-    result = kinetics_assessment(use)
+    result = coefficient_assessment(use)
     assert result.verdict == "fail"
     assert use.status == "unavailable"
     use = data_use(
@@ -784,7 +785,7 @@ def test_sticking_is_a_bounded_probability_requiring_flux_conversion() -> None:
         ReactionEvidence(overlay_datasets=(replace(data, parameters={"value": 0.5}),)),
         Conditions(gas_temperature_K=300),
     )
-    result = kinetics_assessment(use)
+    result = coefficient_assessment(use)
     assert result.verdict == "unknown"
     assert use.value == 0.5
     assert use.unit == "1"

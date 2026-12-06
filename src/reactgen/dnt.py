@@ -33,7 +33,9 @@ _JUDGMENTS = (
     "identity",
     "electron_binding",
     "energy",
-    "energy_comparison",
+    "energy_relation",
+    "collision",
+    "collision_comparison",
     "reaction_evidence",
 )
 _REASON_JUDGMENTS = (
@@ -41,7 +43,9 @@ _REASON_JUDGMENTS = (
     "identity",
     "electron_binding",
     "energy",
-    "energy_comparison",
+    "energy_relation",
+    "collision",
+    "collision_comparison",
     "reaction_evidence",
 )
 _ENDPOINT_BOUNDS = (GROUP_ENERGY_LOWER, GROUP_ENERGY_UPPER)
@@ -62,7 +66,9 @@ _CHANNEL_COLUMNS = (
     "electron_binding_verdict",
     "energy_verdict",
     "energy_label",
-    "energy_comparison_verdict",
+    "energy_relation_verdict",
+    "collision_verdict",
+    "collision_comparison_verdict",
     "reaction_evidence_verdict",
     "reaction_evidence_label",
     "state_energy_difference_eV",
@@ -95,7 +101,7 @@ def dnt_inputs(
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     used_states: set[str] = set()
     offered = []
-    scope = view_scope(document, scope)
+    scope = view_scope(scope, has_delivery="delivery" in document)
     for reaction in scoped_reactions(document, scope, reactions):
         pair = _ion_neutral_pair(reaction, states, refuted)
         if pair is None:

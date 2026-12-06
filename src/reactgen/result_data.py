@@ -22,15 +22,18 @@ from reactgen.data_requests import DataRequest, baseline_quantity_index
 from reactgen.energy import charge_pair_source_quantities
 from reactgen.evidence import ReactionEvidence
 from reactgen.model import (
+    Assessment,
     QuantityCalculation,
     Requirement,
     StateCandidate,
+    canonical_process,
     canonical_state_label,
-    coefficient_availability_verdict,
     participant_support_verdict,
+    quantity_availability_verdict,
     state_excitation,
     state_lifetime_class,
 )
+from reactgen.propositions import JUDGMENT_QUANTITIES
 from reactgen.record_codec import scientific_record_payload
 from reactgen.records import (
     ReactionRecord,
@@ -38,6 +41,7 @@ from reactgen.records import (
     calculation_record_reference,
     selectable_state_record_id,
 )
+from reactgen.selection import REACTION_QUANTITIES
 
 if TYPE_CHECKING:
     from reactgen.pipeline import AnalysisResult
@@ -120,56 +124,53 @@ def analysis_view(result: AnalysisResult) -> dict:
     if result.delivery:
         output["delivery"] = _plain(result.delivery)
     context = result.evaluation.reaction_context
-    if context is not None:
-        if definitions := context.catalog.state_definitions:
-            output["metadata"]["model_state_definitions"] = _plain(definitions)
-        source_refs = (
-            {
-                calculation_record_reference(record)
-                for evidence in result.evaluation.reaction_evidence.values()
-                for record in (
-                    *evidence.records,
-                    *evidence.related_records,
-                    *evidence.observable_records,
-                )
-            }
-            | {
-                calculation_record_reference(record)
-                for record in result.evaluation.calculation_sources.values()
-            }
-            | {
-                calculation_record_reference(record)
-                for evidence in result.evaluation.state_evidence.values()
-                for record in (*evidence.records, *evidence.related_records)
-            }
-            | {
-                calculation_record_reference(record)
-                for records in result.evaluation.referenced_state_records.values()
-                for record in records
-            }
-        )
-        requested_states = {
-            state.id: state
-            for quantity in result.quantity_results.values()
-            for target in (quantity.request.target, quantity.request.related_state)
-            if target is not None and (state := parse_state_id(target)) is not None
-        }
-        output["metadata"]["molecular_source_bindings"] = {
-            ref: _plain(bindings)
-            for ref, bindings in context.bindings_for_targets(requested_states).items()
-            if ref in source_refs
-        }
-        output["metadata"]["charge_pair_correspondences"] = _plain(
-            context.pairs_for_targets(
-                requested_states,
-                source_quantities=charge_pair_source_quantities(
-                    output["quantity_results"].values()
-                ),
+    if definitions := context.catalog.state_definitions:
+        output["metadata"]["model_state_definitions"] = _plain(definitions)
+    source_refs = (
+        {
+            calculation_record_reference(record)
+            for evidence in result.evaluation.reaction_evidence.values()
+            for record in (
+                *evidence.records,
+                *evidence.related_records,
+                *evidence.observable_records,
             )
+        }
+        | {
+            calculation_record_reference(record)
+            for record in result.evaluation.calculation_sources.values()
+        }
+        | {
+            calculation_record_reference(record)
+            for evidence in result.evaluation.state_evidence.values()
+            for record in (*evidence.records, *evidence.related_records)
+        }
+        | {
+            calculation_record_reference(record)
+            for records in result.evaluation.referenced_state_records.values()
+            for record in records
+        }
+    )
+    requested_states = {
+        state.id: state
+        for quantity in result.quantity_results.values()
+        for target in (quantity.request.target, quantity.request.related_state)
+        if target is not None and (state := parse_state_id(target)) is not None
+    }
+    output["metadata"]["molecular_source_bindings"] = {
+        ref: _plain(bindings)
+        for ref, bindings in context.bindings_for_targets(requested_states).items()
+        if ref in source_refs
+    }
+    output["metadata"]["charge_pair_correspondences"] = _plain(
+        context.pairs_for_targets(
+            requested_states,
+            source_quantities=charge_pair_source_quantities(output["quantity_results"].values()),
         )
-        reference_ids = context.full.states.keys() - result.candidates.states.keys()
-        if reference_ids:
-            output["metadata"]["calculation_reference_state_ids"] = sorted(reference_ids)
+    )
+    reference_ids = context.full.states.keys() - result.candidates.states.keys()
+    if reference_ids:
+        output["metadata"]["calculation_reference_state_ids"] = sorted(reference_ids)
     outcomes.add_labels(output)
     finite_values(output)
     validate_assessments(output)
@@ -206,10 +207,21 @@ def finite_values(value: Any) -> None:
 
 
 def _assessment_payload(assessments: dict) -> dict:
-    payload = _plain(assessments)
-    for assessment in payload.values():
-        if not assessment["record_inputs"]:
-            del assessment["record_inputs"]
+    return {key: assessment_document(claim) for key, claim in assessments.items()}
+
+
+def assessment_document(claim: Assessment) -> dict:
+    """Serialize the scientific assessment before attaching display labels."""
+    payload = _plain(claim)
+    if payload["energy_constraint"] is None:
+        del payload["energy_constraint"]
+    if not payload["record_inputs"]:
+        del payload["record_inputs"]
+    if not payload["method_comparisons"]:
+        del payload["method_comparisons"]
+    if not payload["method_verdicts"]:
+        del payload["method_verdicts"]
+        del payload["selected_method"]
     return payload
 
 
@@ -375,6 +387,15 @@ def validate_assessments(payload: dict) -> None:
     states = {item["id"]: item for item in payload["states"]}
     for item in (*payload["states"], *payload["reactions"]):
         for name, assessment in item["assessments"].items():
+            if (
+                name not in {"energy_relation", "penning_collision"}
+                and {"method_verdicts", "method_comparisons", "selected_method"} & assessment.keys()
+            ):
+                raise ValueError(f"assessment has no method comparison: {item['id']}.{name}")
+            if "energy_constraint" in assessment and name != "energy":
+                raise ValueError(
+                    f"energy constraint outside intrinsic energy judgment: {item['id']}.{name}"
+                )
             if any(not assessment.get(field, "").strip() for field in ("proposition", "scope")):
                 raise ValueError(f"assessment meaning is missing: {item['id']}.{name}")
             for state_id, key in assessment.get("dependencies", []):
@@ -387,27 +408,25 @@ def validate_assessments(payload: dict) -> None:
         payload["quantity_results"], payload["input"]["conditions"]
     )
     for reaction in payload["reactions"]:
-        _validate_coefficient_projection(
-            reaction, quantities.get(reaction["id"], {}).get("rate_coefficient")
-        )
+        _validate_quantity_projections(reaction, quantities.get(reaction["id"], {}))
         _validate_participant_projection(reaction, states)
 
 
-def _validate_coefficient_projection(reaction: dict, use: dict | None) -> None:
-    if use is None:
-        return
-    kinetics = reaction["assessments"].get("kinetics")
-    if kinetics is None:
-        return
-    if kinetics["proposition"] != "rate_coefficient_availability":
-        return
-    expected = coefficient_availability_verdict(
-        use["status"], (item["status"] for item in use["datasets"])
-    )
-    if kinetics["verdict"] != expected or kinetics["message"] != use["reason"]:
-        raise ValueError(f"coefficient proposition contradicts saved quantity: {reaction['id']}")
-    if kinetics.get("requirements"):
-        raise ValueError(f"coefficient projection duplicates numerical work: {reaction['id']}")
+def _validate_quantity_projections(reaction: dict, quantities: dict) -> None:
+    for group, quantity in JUDGMENT_QUANTITIES.items():
+        claim = reaction["assessments"].get(group)
+        if claim is None:
+            continue
+        result = quantities.get(quantity)
+        if result is None:
+            raise ValueError(f"{group} proposition lacks its saved quantity: {reaction['id']}")
+        expected = quantity_availability_verdict(
+            result["status"], (item["status"] for item in result.get("datasets", ()))
+        )
+        if claim["verdict"] != expected or claim["message"] != result.get("reason", ""):
+            raise ValueError(f"{group} proposition contradicts saved quantity: {reaction['id']}")
+        if claim.get("requirements"):
+            raise ValueError(f"{group} projection duplicates numerical work: {reaction['id']}")
 
 
 def _validate_participant_projection(reaction: dict, states: dict) -> None:
@@ -531,12 +550,37 @@ def delivery_completion(
     unresolved = representation["status"] == "unresolved"
     reasons = {row.get("reason") for row in excluded}
     return {
-        "requirements": all(outcomes[key]["status"] == "available" for key in required_keys),
+        "requirements": "unresolved_quantity_target" not in reasons
+        and all(outcomes[key]["status"] == "available" for key in required_keys),
         "selection": not selection_pending and not unresolved,
         "delivery": not any(row["disposition"] == "pending" for row in coverage)
         and not unresolved
-        and "no_reactions_in_requested_scope" not in reasons,
+        and reasons.isdisjoint(
+            {
+                "no_reactions_in_requested_scope",
+                "no_reactions_matching_quantity_scope",
+                "unresolved_quantity_target",
+            }
+        ),
     }
+
+
+def validate_unmatched_quantity_scopes(issues: list[dict], eligible: list[dict]) -> None:
+    """Check an empty quantity scope against the eligible branches available to this reader."""
+    if not issues:
+        return
+    from reactgen.reaction_selection import matches_reaction_scope
+
+    selectors = {(row["quantity"], row.get("family"), row.get("process")) for row in issues}
+    if len(selectors) != len(issues):
+        raise ValueError("duplicate unmatched quantity scope")
+    for quantity, family, process in selectors:
+        if quantity not in REACTION_QUANTITIES:
+            raise ValueError("unknown reaction quantity in unmatched quantity scope")
+        if process is not None and (not process.strip() or canonical_process(process) != process):
+            raise ValueError("unmatched quantity scope must use the canonical process name")
+        if any(matches_reaction_scope(row, family, process) for row in eligible):
+            raise ValueError("unmatched quantity scope overlaps eligible reactions")
 
 
 def _validate_delivery(payload: dict, delivery: dict, coverage: dict[str, dict]) -> None:
@@ -549,6 +593,7 @@ def _validate_delivery(payload: dict, delivery: dict, coverage: dict[str, dict])
     excluded = {row["target"]: row for row in delivery["excluded"] if "target" in row}
     if len(excluded) != sum("target" in row for row in delivery["excluded"]):
         raise ValueError("delivery has duplicate excluded reactions")
+    _validate_delivery_scopes(payload, delivery, coverage)
     if excluded.keys() != coverage.keys() - delivered:
         raise ValueError("delivery exclusions contradict its coverage")
     for target, row in excluded.items():
@@ -567,6 +612,37 @@ def _validate_delivery(payload: dict, delivery: dict, coverage: dict[str, dict])
         raise ValueError("delivery completion contradicts its saved requirements and dispositions")
     _validate_delivery_selection(delivery, coverage)
     _validate_delivered_requirements(payload, delivery, delivered)
+
+
+def _validate_delivery_scopes(payload: dict, delivery: dict, coverage: dict[str, dict]) -> None:
+    scope_issues = [
+        issue
+        for issue in delivery["excluded"]
+        if issue["reason"] == "no_reactions_matching_quantity_scope"
+    ]
+    if scope_issues:
+        eligible = {
+            rid for rid, row in coverage.items() if row["disposition"] in {"delivered", "pending"}
+        }
+        validate_unmatched_quantity_scopes(
+            scope_issues, [row for row in payload["reactions"] if row["id"] in eligible]
+        )
+    target_issues = [
+        row for row in delivery["excluded"] if row["reason"] == "unresolved_quantity_target"
+    ]
+    if target_issues:
+        from reactgen.reaction_selection import EquationSelector, index_equations
+
+        aliases = payload["metadata"].get("verified_state_aliases", {}) | {
+            name: binding["state"]
+            for name, binding in payload["metadata"].get("input_structure_bindings", {}).items()
+        }
+        equations = index_equations(payload["reactions"], aliases)
+        for issue in target_issues:
+            selector = EquationSelector.from_scope(issue["request"]["target"], issue, issue["name"])
+            matches = selector.matching_ids(equations, aliases)
+            if len(matches) == 1 or matches != issue["matching_reaction_ids"]:
+                raise ValueError("unresolved target contradicts its matching reaction candidates")
 
 
 def _validate_delivery_selection(delivery: dict, coverage: dict[str, dict]) -> None:
@@ -671,18 +747,7 @@ def summary(payload: dict) -> dict:
         "state_count": len(states),
         "reaction_count": len(reactions),
         "judgments": {
-            subject: {
-                layer: dict(
-                    sorted(
-                        Counter(
-                            item["assessments"][layer]["verdict"]
-                            for item in items
-                            if layer in item["assessments"]
-                        ).items()
-                    )
-                )
-                for layer in sorted({name for item in items for name in item["assessments"]})
-            }
+            subject: outcomes.judgment_counts(items)
             for subject, items in (("states", states), ("reactions", reactions))
         },
         "quantities": {

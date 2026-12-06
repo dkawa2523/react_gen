@@ -233,7 +233,7 @@ def test_source_id_graph_consistency_is_checked_when_its_target_is_used(
         catalog = EvidenceCatalog(reaction_records=records)
     broken_rdkit(ImportError("unrelated graph implementation fault"))
     # Cloning also traverses declaration intake, without qualifying these graphs.
-    clone = replace(catalog)
+    clone = EvidenceCatalog.combine((catalog,))
     analyze(Case("unrelated atom", ("Ar",), screening=Screening(families=(), layers=())), clone)
     monkeypatch.setattr(rdkit_support, "import_module", original_import)
     rdkit_support._load_module.cache_clear()

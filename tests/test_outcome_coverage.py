@@ -24,6 +24,7 @@ from reactgen.model import ReactionCandidate, Term
 from reactgen.pipeline import analyze
 from reactgen.presentation import registered_records
 from reactgen.records import Property, StateRecord, normalized_dataset, selectable_state_record_id
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection
 
 
@@ -32,7 +33,7 @@ def saved() -> dict:
         "coverage",
         ("Ar",),
         limits=Limits(max_atoms=1, max_depth=1),
-        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "kinetics")),
+        screening=Screening(layers=(*DEFAULT_SCREENING_LAYERS, "rate_coefficient")),
     )
     return export.document(analyze(case, EvidenceCatalog.load_paths(())))
 
@@ -235,7 +236,7 @@ def test_unsupported_quantity_owner_preserves_cause_through_saved_coverage_and_n
     assert [item["responsibility"] for item in outcome["requirements"]] == [responsibility]
     assert DataRequest(**outcome["requirements"][0]["data_request"]) == request
     document = export.document(result)
-    export.validate(document)
+    validate_result(document)
     coverage = document["summary"]["coverage"]["quantities"][quantity]
     assert coverage["data_missing"] == 0
     assert coverage["unresolved_by_cause"][cause] == 1
@@ -305,7 +306,7 @@ def test_result_reports_domain_denominators_and_completion_tasks() -> None:
     document = saved()
     coverage = document["summary"]["coverage"]
     consistency = coverage["judgments"]["reactions"]["consistency"]
-    kinetics = coverage["judgments"]["reactions"]["kinetics"]
+    kinetics = coverage["judgments"]["reactions"]["rate_coefficient"]
     assert consistency["data_missing"] == 0
     assert kinetics["data_missing"] == kinetics["applicable"]
     assert kinetics["data_missing_fraction"] == 1
@@ -391,11 +392,11 @@ def test_label_and_count_tampering_is_rejected_without_scientific_reassessment()
     edited = deepcopy(document)
     edited["states"][0]["assessments"]["consistency"]["label"] = "data_missing"
     with pytest.raises(ValueError, match="outcome label"):
-        export.validate(edited)
+        validate_result(edited)
     edited = deepcopy(document)
     edited["summary"]["coverage"]["judgments"]["states"]["state"]["data_missing"] += 1
     with pytest.raises(ValueError, match="summary contradicts"):
-        export.validate(edited)
+        validate_result(edited)
 
 
 def test_anonymous_source_record_can_be_inspected_and_selected_without_changing_it() -> None:

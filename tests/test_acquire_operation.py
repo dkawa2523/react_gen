@@ -32,6 +32,7 @@ def test_shared_cccbdb_live_page_has_one_complete_acquisition(tmp_path, monkeypa
     assert document["source"]["acquisition"] == acquisition
     assert (result.artifacts["snapshot"].parent / acquisition["raw_path"]).read_bytes() == body
     assert acquisition["http_attempts"][0]["status"] == 200
+    assert acquisition["http_attempts"][0]["acquisition"]["raw_path"] == acquisition["raw_path"]
 
 
 def test_source_attempts_are_saved_when_no_record_is_found(tmp_path):
@@ -78,7 +79,7 @@ def test_source_attempts_are_saved_when_no_record_is_found(tmp_path):
 def test_absence_transport_failure_and_ambiguous_identity_are_distinct(
     tmp_path, monkeypatch, identity, status
 ):
-    monkeypatch.setattr(pubchem, "fetch", lambda _: [identity])
+    monkeypatch.setattr(pubchem, "fetch", lambda _, **kwargs: [identity])
     result = operation.run(
         "pubchem", {"species": ["Ar"]}, tmp_path, (DataRequest("Ar@ground", "mass_amu"),)
     )
@@ -108,7 +109,10 @@ def test_atomic_request_uses_canonical_target_without_approving_the_source(tmp_p
 
     monkeypatch.setattr(atoms, "fetch", acquire)
     result = operation.run(
-        "atoms", {}, tmp_path, (DataRequest("Ar@ground", "ionization_energy_eV"),)
+        "atoms",
+        {"species": ["Ar", "F"]},
+        tmp_path,
+        (DataRequest("Ar@ground", "ionization_energy_eV"),),
     )
     assert result.attempts[0].status == "produced"
     record = EvidenceCatalog.load_paths((result.artifacts["snapshot"],)).state_records[0]
@@ -128,7 +132,7 @@ def test_atomic_request_uses_canonical_target_without_approving_the_source(tmp_p
 def test_inline_species_and_species_file_share_the_same_acquisition(tmp_path, monkeypatch):
     monkeypatch.setattr(atoms, "fetch", lambda _: [atoms.Atom("F", affinity_eV=3.4)])
     species = tmp_path / "species.yaml"
-    species.write_text("states: [{id: F}]\n", encoding="utf-8")
+    species.write_text("[{id: F}]\n", encoding="utf-8")
     first = operation.run("atoms", {"species": ["F"]}, tmp_path / "inline")
     second = operation.run("atoms", {"species": species}, tmp_path / "file")
     assert first.attempts == second.attempts
@@ -139,46 +143,6 @@ def test_unknown_adapter_is_an_input_error_without_acquisition_artifacts(tmp_pat
     with pytest.raises(ValueError, match="no executable source adapter"):
         operation.run("unimplemented", {}, tmp_path, (DataRequest("Ar@ground", "mass_amu"),))
     assert list(tmp_path.iterdir()) == []
-
-
-def test_download_artifact_can_be_converted_without_claiming_scientific_production(
-    tmp_path, monkeypatch
-):
-    body = (
-        b"phase: gas\nspecies:\n- name: Ar\n  composition: {Ar: 1}\n"
-        b"  thermo: {model: NASA7, temperature-ranges: [200, 1000], "
-        b"data: [[2.5, 0, 0, 0, 0, 0, 0]]}\n"
-    )
-    url = "https://example.invalid/RATE.txt"
-    catalog = tmp_path / "sources.yaml"
-    catalog.write_text(
-        yamlio.dump({"sources": [{"source_id": "rates", "file": url, "format": "yaml"}]}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        download,
-        "fetch",
-        lambda *_: download.Fetched(url, body, hashlib.sha256(body).hexdigest()),
-    )
-    result = operation.run(
-        "fetch",
-        {"source_id": "rates", "catalog": catalog},
-        tmp_path / "download",
-        (DataRequest("Ar@ground", "mass_amu"),),
-    )
-    assert result.artifacts["file"].read_bytes() == body
-    assert result.artifacts["acquisition"].is_file()
-    assert [(item.quantity, item.status) for item in result.attempts] == [
-        ("source_file", "produced"),
-        ("mass_amu", "not_supported"),
-    ]
-    assert yamlio.load(result.artifacts["snapshot"].read_bytes())["records"] == []
-    converted = operation.run(
-        "nasa", {"file": result.artifacts["file"], "species": ["Ar"]}, tmp_path / "convert"
-    )
-    assert any(item.status == "produced" for item in converted.attempts)
-    document = yamlio.load(converted.artifacts["snapshot"].read_bytes())
-    assert document["acquisition"]["source_manifest"]["requested_url"] == url
 
 
 @pytest.mark.parametrize("status", ["not_found", "failed", "not_supported"])
@@ -193,13 +157,12 @@ def test_download_failures_retain_outcomes_without_a_file(tmp_path, monkeypatch,
         "fetch",
         lambda *_: download.Fetched(entry["file"], error="unavailable", attempt_status=status),
     )
-    result = operation.run(
-        "fetch", {"source_id": "manual", "catalog": catalog}, tmp_path / "download"
-    )
-    assert [(item.quantity, item.status) for item in result.attempts] == [("source_file", status)]
-    assert "file" not in result.artifacts
-    saved = yamlio.load(result.artifacts["attempts"].read_bytes())["attempts"]
-    assert saved == [result.attempts[0].document()]
+    out = tmp_path / "download"
+    assert cli.main(["fetch", "manual", "--catalog", str(catalog), "--out", str(out)]) == 1
+    saved = yamlio.load((out / "acquisition.yaml").read_bytes())
+    assert saved["status"] == status
+    assert saved["reason"]
+    assert {path.name for path in out.iterdir()} == {"acquisition.yaml"}
 
 
 def test_download_original_is_retained_by_explicit_thermodynamic_import(tmp_path, monkeypatch):
@@ -220,27 +183,30 @@ def test_download_original_is_retained_by_explicit_thermodynamic_import(tmp_path
     monkeypatch.setattr(
         download,
         "fetch",
-        lambda *_: download.Fetched(url, body, hashlib.sha256(body).hexdigest()),
+        lambda *_: download.Fetched(url, body),
     )
-    downloaded = operation.run(
-        "fetch", {"catalog": catalog, "source_id": "release"}, tmp_path / "download"
-    )
+    out = tmp_path / "download"
+    assert cli.main(["fetch", "release", "--catalog", str(catalog), "--out", str(out)]) == 0
+    receipt = yamlio.load((out / "acquisition.yaml").read_bytes())
+    original = out / receipt["file"]
+    assert receipt["status"] == "downloaded"
+    assert set(out.iterdir()) == {out / "acquisition.yaml", original}
     result = operation.run(
         "nasa",
-        {"file": downloaded.artifacts["file"], "species": ["Ar"]},
+        {"file": original, "species": ["Ar"]},
         tmp_path / "provider",
     )
     document = yamlio.load(result.artifacts["snapshot"].read_bytes())
     assert document["records"]
     assert any(
-        item.quantity == "thermochemical_model" and item.status == "produced"
+        item.request.quantity == "thermochemical_model" and item.status == "produced"
         for item in result.attempts
     )
     assert (
         result.artifacts["snapshot"].parent / document["acquisition"]["raw_path"]
     ).read_bytes() == body
     assert document["acquisition"]["source_manifest"]["rights"] == rights
-    assert downloaded.artifacts["file"].read_bytes() == body
+    assert original.read_bytes() == body
 
 
 def test_chemkin_requires_the_local_original_before_publication(tmp_path):
@@ -514,9 +480,66 @@ def test_prepared_source_preserves_matching_manifest_and_http_originals(tmp_path
 
 def test_prepared_species_file_owns_only_the_requested_entry(tmp_path):
     species = tmp_path / "species.yaml"
-    species.write_text("states: [{id: Ar}, {id: F}]\n", encoding="utf-8")
+    species.write_text("[{id: Ar}, {id: F}]\n", encoding="utf-8")
     requests = (DataRequest("Ar@ground", "ionization_energy_eV"),)
     jobs, _ = operation.prepare_jobs("atoms", requests, {"species": species})
-    species.write_text("states: [{id: Ar}, {id: He}]\n", encoding="utf-8")
+    species.write_text("[{id: Ar}, {id: He}]\n", encoding="utf-8")
     later, _ = operation.prepare_jobs("atoms", requests, {"species": species})
     assert jobs[0].key == later[0].key
+    foreign = DataRequest("F", "ionization_energy_eV")
+    allowed, blocked = operation.prepare_jobs("atoms", (*requests, foreign), {"species": species})
+    assert [job.requests for job in allowed] == [requests]
+    assert [item.request for item in blocked] == [foreign]
+    with pytest.raises(ValueError, match="nonempty text id"):
+        operation.prepare_jobs("atoms", requests, {"species": [{}]})
+    for declaration in ({"id": "Ar", "mass_amu": -1}, {"id": "Ar", "query": ""}):
+        with pytest.raises(ValueError, match="acquisition"):
+            operation.prepare_jobs(
+                "pubchem", (DataRequest("Ar", "mass_amu"),), {"species": [declaration]}
+            )
+
+
+def test_prepared_lookup_matches_the_declared_isomer_and_rejects_competing_queries():
+    target = "C2H6O@ground;structure=ethanol"
+    request = DataRequest(target, "mass_amu")
+    ethanol = {"id": "C2H6O", "structure": "ethanol", "query": "ethanol"}
+    ether = {"id": "C2H6O", "structure": "dimethyl ether", "query": "dimethyl ether"}
+    jobs, blocked = operation.prepare_jobs("pubchem", (request,), {"species": [ether, ethanol]})
+    assert not blocked
+    assert jobs[0].payload["inputs"]["species"] == [ethanol]
+    for inputs in (
+        {"species": [ethanol, ethanol | {"query": "another source name"}]},
+        {"species": [ethanol], "queries": {target: "another source name"}},
+    ):
+        with pytest.raises(ValueError, match="conflicting acquisition"):
+            operation.prepare_jobs("pubchem", (request,), inputs)
+
+
+def test_excluded_target_does_not_read_the_configured_source_page(tmp_path):
+    requests = (DataRequest("Ar", "polarizability_A3"),)
+    inputs = {"species": ["He"], "page": tmp_path / "unneeded.html"}
+    jobs, blocked = operation.prepare_jobs("cccbdb", requests, inputs)
+    assert not jobs
+    result = operation.run("cccbdb", inputs, tmp_path / "out", requests)
+    assert [item.status for item in blocked] == ["not_supported"]
+    assert result.attempts == blocked
+
+
+@pytest.mark.parametrize(
+    ("inputs", "message"),
+    [
+        ({"wrong_option": 1}, "unsupported acquisition inputs"),
+        ({"resolved_below": -1}, "resolved_below"),
+        ({"resolved_below": 10, "assign": [["Ar@1s5", "018001.000002"]]}, "mutually exclusive"),
+        ({"assign": [["Ar", "018001.000002"]]}, "resolved gas atomic electronic state"),
+        ({"queries": {"Ar": " "}}, "nonempty source query"),
+        ({"species": [{"id": "Ar", "charge": 1}]}, "contradicts"),
+    ],
+)
+def test_acquisition_options_are_checked_without_a_matching_request(inputs, message, tmp_path):
+    off_target = (DataRequest("O2", "thermochemical_model"),)
+    with pytest.raises(ValueError, match=message):
+        operation.prepare_jobs("asd", off_target, inputs)
+    with pytest.raises(ValueError, match=message):
+        operation.run("asd", inputs, tmp_path / "out", off_target)
+    assert not (tmp_path / "out").exists()

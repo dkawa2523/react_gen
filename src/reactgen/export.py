@@ -11,28 +11,32 @@ from pathlib import Path
 from typing import Any
 
 from reactgen import RUN_MANIFEST_VERSION, result_data, yamlio
+from reactgen.case import SCREENING_LAYERS
 from reactgen.dnt import dnt_inputs, dnt_tables
 from reactgen.output import require_empty_output
-from reactgen.pathway import (
-    analyze_pathways,
-)
+from reactgen.pathway import analyze_pathways
 from reactgen.pipeline import AnalysisResult
+from reactgen.propositions import reaction_judgments, saved_reaction_judgments
+from reactgen.reaction_selection import scoped_reactions, view_scope
 from reactgen.reaction_tables import (
+    family_tables,
     judgment_tables,
     reaction_observable_table,
     reaction_table,
+    selection_table,
     state_judgment_stem,
     state_judgment_tables,
     state_table,
 )
 from reactgen.result_validation import validate_result
+from reactgen.view_request import filter_label, filter_reactions, query_name
 
 PUBLIC_FILES = ("result.yaml", "states.csv", "reactions.csv")
 REACTION_OBSERVABLES_FILE = "reaction_quantities.csv"
 
 
 class PartialOutputError(OSError):
-    """The canonical result was committed but one or more CSV views were not."""
+    """The canonical result was committed but publication did not finish."""
 
 
 @dataclass(frozen=True)
@@ -45,12 +49,6 @@ class SavedResult:
 
 def document(result: AnalysisResult) -> dict:
     """Project validated analysis values and check their saved references."""
-    payload, views = _document_views(result)
-    _validated_views(payload, views)
-    return payload
-
-
-def _document_views(result: AnalysisResult) -> tuple[dict, dict[str, str]]:
     output = result_data.analysis_view(result)
     states, reactions = output["states"], output["reactions"]
     output["summary"] = result_data.summary(output)
@@ -61,24 +59,17 @@ def _document_views(result: AnalysisResult) -> tuple[dict, dict[str, str]]:
         states,
         reactions,
         seeds=result.metadata["supply_state_ids"],
-        conditions=result.input["conditions"],
     )
-    views = csv_views(output)
-    output["helper_views"] = {name: _hash(content) for name, content in views.items()}
-    return output, views
+    validate_result(output)
+    return output
 
 
 def write(outdir: Path, result: AnalysisResult) -> dict:
     """Publish one analysis to a new or empty result directory."""
     require_empty_output(outdir)
-    payload, views = _document_views(result)
-    return _publish(outdir, payload, views)
-
-
-def _publish(outdir: Path, payload: dict, views: dict[str, str]) -> dict:
-    """Validate the staged result before commit; CSV failure leaves it readable."""
-    require_empty_output(outdir)
+    payload = document(result)
     outdir.mkdir(parents=True, exist_ok=True)
+    views = csv_views(payload)
     files = {
         "result.yaml": yamlio.dump(payload, sort_keys=False, allow_unicode=True),
         **views,
@@ -106,7 +97,6 @@ def _publish(outdir: Path, payload: dict, views: dict[str, str]) -> dict:
         saved = _load_document(temporary["result.yaml"])
         if saved != payload:
             raise ValueError("staged result differs from the canonical document")
-        _validated_views(saved, views)
         temporary["result.yaml"].replace(outdir / "result.yaml")
         committed = True
         for name in views:
@@ -140,7 +130,11 @@ def _result_location(path: Path) -> tuple[Path, str | None, dict | None]:
 def _run_result_location(manifest: Path) -> tuple[Path, str, dict]:
     report = _load_document(manifest)
     if not isinstance(report, dict) or report.get("format") != RUN_MANIFEST_VERSION:
-        raise ValueError(f"unsupported run manifest: {manifest}")
+        raise ValueError(
+            f"unsupported run manifest: {manifest}. Expected format {RUN_MANIFEST_VERSION}. "
+            "Regenerate the result from its input and evidence "
+            "with rgen run --config FILE --out NEW_DIRECTORY."
+        )
     artifacts = report.get("artifacts")
     artifact = artifacts.get("result") if isinstance(artifacts, dict) else None
     if not isinstance(artifact, dict):
@@ -186,28 +180,83 @@ def read_artifact(path: Path, *, verify_views: bool = False) -> SavedResult:
     canonical, digest, report = _result_location(path)
     raw, observed = _result_bytes(canonical, digest)
     payload = yamlio.load(raw)
-    validate(payload)
+    validate_result(payload)
     if verify_views and (stale := stale_views(payload, canonical.parent)):
         raise ValueError(
-            f"stale or missing CSV views: {', '.join(stale)}; "
-            f'regenerate with rgen view "{canonical}" --kind csv --scope candidates'
+            f"stale or missing CSV views in {canonical.parent}: {', '.join(stale)}; "
+            f'regenerate with rgen view "{canonical}" --kind csv --scope candidates '
+            "(use --out DIR if the directory contains tables from another result)"
         )
     return SavedResult(canonical, payload, observed, report)
 
 
+def _candidate_tables_at(payload: dict, directory: Path) -> tuple[dict[str, str], set[str]]:
+    tables = csv_views(payload)
+    groups = reaction_judgments(SCREENING_LAYERS)
+    stems = groups | {
+        state_judgment_stem(group)
+        for group in ("consistency", "identity", "state", "electron_binding", "thermochemistry")
+    }
+    existing = {
+        f"judgments/{p.name}" for p in (directory / "judgments").glob("*.csv") if p.stem in stems
+    }
+    if (directory / REACTION_OBSERVABLES_FILE).exists():
+        existing.add(REACTION_OBSERVABLES_FILE)
+    # A user can explicitly request a header-only table for an enabled judgment.
+    if optional := existing - tables.keys():
+        enabled = saved_reaction_judgments(payload)
+        for name in optional:
+            group = Path(name).stem
+            if group in enabled:
+                tables[name] = judgment_tables(payload, judgment=group)[group]
+    return tables, existing - tables.keys()
+
+
 def stale_views(payload: dict, directory: Path) -> tuple[str, ...]:
-    return tuple(
+    tables, extra = _candidate_tables_at(payload, directory)
+    changed = {
         name
-        for name, expected in payload["helper_views"].items()
+        for name, expected in tables.items()
         if not (directory / name).is_file()
-        or hashlib.sha256((directory / name).read_bytes()).hexdigest() != expected
+        or (directory / name).read_bytes() != expected.encode("utf-8")
+    }
+    return tuple(sorted(extra | changed))
+
+
+def write_candidate_tables(directory: Path, payload: dict) -> None:
+    """Publish candidate tables from a validated result without mixing different stages."""
+    tables, extra = _candidate_tables_at(payload, directory)
+    if extra:
+        raise ValueError(
+            f"output contains tables outside this result: {', '.join(sorted(extra))}; "
+            "choose a separate output directory"
+        )
+    write_tables(directory, tables)
+
+
+def publish_dnt(
+    payload: dict,
+    request: dict,
+    result_directory: Path,
+    run_directory: Path | None,
+    *,
+    out: Path | None = None,
+) -> tuple[list[Path], int]:
+    """Place independent DNT selections beside their candidate result or run delivery."""
+    scope = view_scope(request.get("scope"), has_delivery="delivery" in payload)
+    base = result_directory
+    if scope == "delivered":
+        base = (run_directory or result_directory) / "delivered"
+    filters = {key: value for key, value in request.items() if key != "scope"}
+    if filters:
+        base /= "filtered" if scope == "delivered" else "selection"
+    return write_dnt(
+        out or base / query_name("dnt", filters),
+        payload,
+        reactions=filter_reactions(payload, filters, scope) if filters else None,
+        selection=filter_label(filters),
+        scope=scope,
     )
-
-
-def rebuild_views(payload: dict, directory: Path) -> None:
-    """Validate a current result and regenerate its tables; reading is separate."""
-    views = _validated_views(payload)
-    write_tables(directory, views)
 
 
 def write_dnt(
@@ -251,8 +300,26 @@ def write_tables(directory: Path, tables: dict[str, str]) -> None:
                 temporary.unlink(missing_ok=True)
 
 
+def write_selection_tables(directory: Path, payload: dict) -> None:
+    """Publish the selection and delivered-reaction indexes from the saved decision."""
+    write_tables(
+        directory,
+        {
+            "selection.csv": selection_table(payload),
+            "delivered/reactions.csv": reaction_table(
+                payload, reactions=scoped_reactions(payload, "delivered")
+            ),
+        },
+    )
+
+
+def write_family_tables(directory: Path, payload: dict) -> None:
+    """Rebuild the complete family report from an analysis or run result."""
+    write_tables(directory, family_tables(payload))
+
+
 def csv_views(payload: dict) -> dict[str, str]:
-    """Derive only the tables defined by the saved helper format."""
+    """Project the canonical scientific result into the candidate CSV tables."""
     views = {
         "states.csv": state_table(payload),
         "reactions.csv": reaction_table(payload),
@@ -265,19 +332,3 @@ def csv_views(payload: dict) -> dict[str, str]:
     if quantities := reaction_observable_table(payload):
         views[REACTION_OBSERVABLES_FILE] = quantities
     return views
-
-
-def validate(payload: Any) -> None:
-    _validated_views(payload)
-
-
-def _validated_views(payload: Any, views: dict[str, str] | None = None) -> dict[str, str]:
-    validate_result(payload)
-    views = csv_views(payload) if views is None else views
-    if payload["helper_views"] != {name: _hash(content) for name, content in views.items()}:
-        raise ValueError("helper view hashes do not match canonical content")
-    return views
-
-
-def _hash(content: str) -> str:
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()

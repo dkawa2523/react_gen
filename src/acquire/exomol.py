@@ -128,9 +128,7 @@ def records(
         "states_file": states_acquisition
         | {"declared_rows": definition.count, "parsed_rows": count},
     }
-    return source, [
-        _record(ground, levels[row], reference, declaration) for row in sorted(requested)
-    ]
+    return source, [_record(ground, levels[row], declaration) for row in sorted(requested)]
 
 
 def _mapping(parent: object, field: str) -> dict:
@@ -380,7 +378,7 @@ def _quantum_assignment(level: Level) -> DiatomicQuantumAssignment:
     )
 
 
-def _record(ground: StateCandidate, level: Level, reference: Level, declaration: dict) -> dict:
+def _record(ground: StateCandidate, level: Level, declaration: dict) -> dict:
     assignment = _quantum_assignment(level)
     # This is a level identity, independent of the reference used for a gap.
     # The transition's changing axes are determined from both endpoints later.

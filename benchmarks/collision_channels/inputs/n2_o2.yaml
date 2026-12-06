@@ -1,0 +1,20 @@
+case:
+  gases: [N2, O2]
+exploration:
+  limits:
+    max_atoms: 4
+    max_candidate_trials: 30000
+    max_depth: 2
+    max_reactions: 3000
+    max_species: 200
+assessments:
+  - layer: state
+  - layer: thermochemistry
+  - layer: energy
+  - layer: reaction_evidence
+  - layer: collision
+    pairs:
+      - collision_energy_eV: 20
+        collision_energy_frame: com
+        projectile_state: N2+
+        target_state: O2

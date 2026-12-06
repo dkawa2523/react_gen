@@ -19,7 +19,7 @@ from reactgen.data_requests import (
 from reactgen.evidence import EvidenceCatalog, StateEvidence
 from reactgen.model import QuantityCalculation, Requirement
 from reactgen.pipeline import analyze
-from reactgen.quantities import QuantityResult, resolve
+from reactgen.quantities import QuantityResult
 from reactgen.records import (
     FormationReference,
     Property,
@@ -30,6 +30,7 @@ from reactgen.records import (
     normalized_dataset,
 )
 from reactgen.result_data import validate_quantity_results
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen_workflow import work
 from reactgen_workflow.config import Config
@@ -148,7 +149,7 @@ def test_calculation_selects_exact_request_when_two_inputs_have_the_same_quantit
                 {"inputs": [{"request_key": argon.key, "coefficient": 1.0, "role": "alternative"}]},
             ),
             dependencies=(helium, argon) if reverse else (argon, helium),
-        )
+        ), set()
 
     monkeypatch.setattr(quantities, "_assess", assess)
     outcome = result.query(requested).document()
@@ -183,7 +184,7 @@ def test_saved_calculation_does_not_accept_the_replaced_quantity_name_reference(
     )
     margin["inputs"][0] = {"calculation": "state_energy_difference_eV", "coefficient": -1.0}
     with pytest.raises(ValueError, match="inputs"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_query_binds_short_targets_and_keeps_alternate_policy_transient(tmp_path):
@@ -249,37 +250,25 @@ def test_reaction_quantity_requests_share_inputs_across_reactions_and_points(mon
 
     monkeypatch.setattr(EvidenceCatalog, "state", state_lookup)
     for channel in channels:
-        endpoint = _ask(
-            result, catalog, DataRequest(channel.candidate.id, "state_energy_difference_eV")
-        )
+        endpoint = result.query(
+            DataRequest(channel.candidate.id, "state_energy_difference_eV")
+        ).document()
         assert (endpoint["status"], endpoint["value"]) == ("available", 0)
         for energy in (3, 5):
-            margin = _ask(
-                result,
-                catalog,
+            margin = result.query(
                 DataRequest(
                     channel.candidate.id,
                     "collision_energy_margin_eV",
                     conditions={"collision_energy_eV": energy, "collision_energy_frame": "com"},
-                ),
-            )
+                )
+            ).document()
             assert (margin["status"], margin["value"]) == ("available", energy)
         baseline = calculation_payloads(result.evaluation, channel.candidate.id)
         assert baseline["collision_energy_margin_eV"].value == 3
     # Preparing another reaction or another physical point must not re-read the
     # entire candidate catalog; point-dependent arithmetic remains independent.
     assert len(lookups) <= len(result.candidates.states)
-    export.validate(export.document(result))
-
-
-def _ask(result, catalog, request):
-    return resolve(
-        request,
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=Conditions.from_document(result.input["conditions"]),
-    ).document()
+    validate_result(export.document(result))
 
 
 def _state(name, **properties):
@@ -320,10 +309,10 @@ def test_caller_policy_mutation_cannot_change_cached_or_new_quantity_requests(tm
     request = DataRequest("Ar@ground", "mass_amu")
     assert request.key not in result.quantity_results
     if cached:
-        assert _ask(result, catalog, request)["value"] == 40
+        assert result.query(request).document()["value"] == 40
 
     policies["mass_amu"] = QuantitySelection(record="second")
-    outcome = _ask(result, catalog, request)
+    outcome = result.query(request).document()
     assert outcome["value"] == 40
     assert outcome["selection_policy"]["record"] == "first"
     assert result.evaluation.data_selection == case.data_selection
@@ -334,7 +323,7 @@ def test_caller_policy_mutation_cannot_change_cached_or_new_quantity_requests(tm
     saved = export.read(tmp_path, verify_views=True)
     assert saved["quantity_results"][request.key] == outcome
     replayed = analyze(Case.from_document(saved["input"]), catalog)
-    assert _ask(replayed, catalog, request) == outcome
+    assert replayed.query(request).document() == outcome
 
 
 def _ionization(layers):
@@ -377,7 +366,7 @@ def test_requested_endpoint_uses_same_physics_with_energy_proposition_off_or_on(
     for layers in ((), ("state", "energy")):
         channel, result, catalog = _ionization(layers)
         request = DataRequest(channel.candidate.id, "state_energy_difference_eV")
-        outcome = _ask(result, catalog, request)
+        outcome = result.query(request).document()
         outcomes.append(outcome)
         assert outcome["status"] == "available"
         assert outcome["value"] == 15
@@ -415,14 +404,12 @@ def test_equivalent_zero_kelvin_references_share_native_and_reaction_use(tmp_pat
     for index, offers in enumerate(((implicit, explicit), (explicit, implicit))):
         catalog = EvidenceCatalog(state_records=(*others, *offers))
         result = analyze(Case.from_document(initial.input), catalog)
-        native = _ask(
-            result,
-            catalog,
-            DataRequest("Ar@ground", "ionization_energy_eV", related_state="Ar+@ground"),
-        )
-        endpoint = _ask(
-            result, catalog, DataRequest(channel.candidate.id, "state_energy_difference_eV")
-        )
+        native = result.query(
+            DataRequest("Ar@ground", "ionization_energy_eV", related_state="Ar+@ground")
+        ).document()
+        endpoint = result.query(
+            DataRequest(channel.candidate.id, "state_energy_difference_eV")
+        ).document()
         assert (native["status"], native["value"]) == ("available", 15)
         assert endpoint["value"] == native["value"]
         assert (
@@ -434,16 +421,16 @@ def test_equivalent_zero_kelvin_references_share_native_and_reaction_use(tmp_pat
 
 def test_distinct_requested_collision_points_do_not_overwrite_saved_default_projection():
     channel, result, catalog = _ionization(())
-    default = _ask(result, catalog, DataRequest(channel.candidate.id, "collision_energy_margin_eV"))
-    other = _ask(
-        result,
-        catalog,
+    default = result.query(
+        DataRequest(channel.candidate.id, "collision_energy_margin_eV")
+    ).document()
+    other = result.query(
         DataRequest(
             channel.candidate.id,
             "collision_energy_margin_eV",
             conditions={"collision_energy_eV": 14},
-        ),
-    )
+        )
+    ).document()
     assert (default["status"], default["value"]) == ("available", 2)
     assert (other["status"], other["value"]) == ("available", -1)
     assert default["request"]["conditions"]["collision_energy_eV"] == 17
@@ -453,7 +440,7 @@ def test_distinct_requested_collision_points_do_not_overwrite_saved_default_proj
     assert "energy" not in result.evaluation.reaction_assessments[channel.candidate.id]
 
 
-@pytest.mark.parametrize("layers", [(), ("kinetics",)])
+@pytest.mark.parametrize("layers", [(), ("rate_coefficient",)])
 def test_caller_point_override_uses_original_evaluation_context_for_projections(tmp_path, layers):
     channel = RequestedReaction("e + Ar -> e + Ar", "elastic")
     dataset = normalized_dataset(
@@ -489,36 +476,30 @@ def test_caller_point_override_uses_original_evaluation_context_for_projections(
         limits=Limits(max_atoms=1, max_depth=1),
     )
     result = analyze(case, catalog)
-    original = quantity_payload(
-        result.evaluation, channel.candidate.id, "rate_coefficient", default=None
-    )
+    baseline = result.bind_request(DataRequest(channel.candidate.id, "rate_coefficient"))
     claims = dict(result.evaluation.reaction_assessments[channel.candidate.id])
-    outcome = resolve(
-        DataRequest(channel.candidate.id, "rate_coefficient"),
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=Conditions(gas_temperature_K=600),
+    outcome = result.query(
+        DataRequest(channel.candidate.id, "rate_coefficient", conditions={"gas_temperature_K": 600})
     ).document()
     # The declared law is k=A(T/300); the requested point therefore gives 2A.
     assert outcome["status"] == "available"
     assert outcome["value"] == pytest.approx(2e-15, rel=1e-12, abs=0)
     assert outcome["request"]["conditions"] == {"gas_temperature_K": 600}
     assert result.evaluation.conditions == case.conditions
-    assert (
-        quantity_payload(result.evaluation, channel.candidate.id, "rate_coefficient", default=None)
-        is original
-    )
     assert result.evaluation.reaction_assessments[channel.candidate.id] == claims
-    if original is not None:
-        assert original.value == pytest.approx(1e-15, rel=1e-12, abs=0)
+    if layers:
+        assert result.quantity_results[baseline.key].document()["value"] == pytest.approx(
+            1e-15, rel=1e-12, abs=0
+        )
+    else:
+        assert baseline.key not in result.quantity_results
     export.write(tmp_path, result)
     saved = export.read(tmp_path, verify_views=True)
     request_key = DataRequest(**outcome["request"]).key
     assert saved["quantity_results"][request_key]["value"] == outcome["value"]
     assert saved["input"]["conditions"]["gas_temperature_K"] == 300
     row = next(row for row in saved["reactions"] if row["id"] == channel.candidate.id)
-    assert ("kinetics" in row["assessments"]) == bool(layers)
+    assert ("rate_coefficient" in row["assessments"]) == bool(layers)
     if layers:
         assert saved_quantities(saved, row["id"])["rate_coefficient"]["value"] == pytest.approx(
             1e-15, rel=1e-12, abs=0
@@ -550,7 +531,14 @@ def test_alternate_source_policy_query_cannot_replace_a_completed_delivery_goal(
         )
         for name, value in (("first", 1e-15), ("second", 2e-15))
     )
-    catalog = EvidenceCatalog(overlay_datasets={channel.candidate.id: datasets})
+    from workflow_fakes import state_support
+
+    catalog = EvidenceCatalog.combine(
+        (
+            EvidenceCatalog.load_paths([state_support(tmp_path / "states", "Ar")]),
+            EvidenceCatalog(overlay_datasets={channel.candidate.id: datasets}),
+        )
+    )
     path = tmp_path / "config.yaml"
     path.write_text(
         yamlio.dump(
@@ -558,18 +546,24 @@ def test_alternate_source_policy_query_cannot_replace_a_completed_delivery_goal(
                 "case": {
                     "gases": ["Ar"],
                     "supplies": ["e"],
-                    "conditions": {"gas_temperature_K": 300},
-                    "reactions": [{"equation": channel.equation, "process": channel.process}],
-                    "limits": {"max_atoms": 1, "max_depth": 1},
-                    "screening": {
-                        "layers": ["kinetics"],
-                        "families": ["electron"],
-                        "processes": ["elastic"],
-                    },
-                    "data_selection": {"quantities": {"rate_coefficient": {"record": "first"}}},
+                    "environment": {"gas_temperature_K": 300},
+                    "explicit_reactions": [
+                        {"equation": channel.equation, "process": channel.process}
+                    ],
                 },
-                "requirements": {"reactions": ["rate_coefficient"]},
+                "exploration": {
+                    "families": ["electron"],
+                    "processes": ["elastic"],
+                    "limits": {"max_atoms": 1, "max_depth": 1},
+                },
+                "assessments": [
+                    {"layer": "state"},
+                    {"layer": "energy"},
+                    {"layer": "rate_coefficient"},
+                ],
+                "data": {"selection": {"quantities": {"rate_coefficient": {"record": "first"}}}},
                 "output": {"directory": "result"},
+                "delivery": {"quantities": {"per_reaction": ["rate_coefficient"]}},
             }
         ),
         encoding="utf-8",
@@ -577,9 +571,10 @@ def test_alternate_source_policy_query_cannot_replace_a_completed_delivery_goal(
     current = work.evaluate(Config.load(path), catalog)
     assert all(current.delivery.completion.values())
     request = next(
-        request for request in current.goals.values() if request.target == channel.candidate.id
+        current.analysis.quantity_results[key].request
+        for key in current.delivery.required_keys
+        if current.analysis.quantity_results[key].request.target == channel.candidate.id
     )
-    assert request.key in current.delivery.required_keys
     original = current.analysis.quantity_results[request.key].document()
     saved = export.document(current.analysis)
     delivery = deepcopy(current.analysis.delivery)
@@ -588,14 +583,7 @@ def test_alternate_source_policy_query_cannot_replace_a_completed_delivery_goal(
             "quantities": {"rate_coefficient": {"record": "second"}},
         }
     )
-    queried = resolve(
-        request,
-        candidates=current.analysis.candidates,
-        evaluation=current.analysis.evaluation,
-        catalog=catalog,
-        conditions=current.analysis.evaluation.conditions,
-        selection=alternate,
-    ).document()
+    queried = current.analysis.query(request, selection=alternate).document()
     assert (queried["status"], queried["value"]) == ("available", 2e-15)
     assert queried["selection_policy"]["record"] == "second"
     assert current.analysis.quantity_results[request.key].document() == original
@@ -605,9 +593,8 @@ def test_alternate_source_policy_query_cannot_replace_a_completed_delivery_goal(
     assert export.document(current.analysis) == saved
 
 
-@pytest.mark.parametrize("layers", [(), ("kinetics",)])
-@pytest.mark.parametrize("cached", [False, True])
-def test_quantity_request_rejects_changed_evidence_before_reusing_saved_values(layers, cached):
+@pytest.mark.parametrize("layers", [(), ("rate_coefficient",)])
+def test_same_request_uses_the_evidence_of_each_analysis(layers):
     channel = RequestedReaction("e + Ar -> e + Ar", "elastic")
 
     def catalog(value):
@@ -641,21 +628,14 @@ def test_quantity_request_rejects_changed_evidence_before_reusing_saved_values(l
         limits=Limits(max_atoms=1, max_depth=1),
     )
     first, changed = catalog(1e-15), catalog(2e-15)
-    same_content = replace(first)
-    assert first.fingerprint == same_content.fingerprint
     assert first.fingerprint != changed.fingerprint
     result = analyze(case, first)
     request = DataRequest(channel.candidate.id, "rate_coefficient")
-    if cached:
-        assert _ask(result, first, request)["value"] == 1e-15
+    assert result.query(request).document()["value"] == 1e-15
     original = export.document(result)
-    with pytest.raises(ValueError, match="evidence catalog.*analyze again"):
-        _ask(result, changed, request)
-    with pytest.raises(ValueError, match="evidence catalog.*analyze again"):
-        _ask(result, same_content, request)
+    assert analyze(case, changed).query(request).document()["value"] == 2e-15
+    assert result.query(request).document()["value"] == 1e-15
     assert export.document(result) == original
-    assert _ask(analyze(case, same_content), same_content, request)["value"] == 1e-15
-    assert _ask(analyze(case, changed), changed, request)["value"] == 2e-15
 
 
 def test_thermal_proposition_does_not_request_unrelated_gibbs_or_equilibrium_inputs():
@@ -671,19 +651,22 @@ def test_thermal_proposition_does_not_request_unrelated_gibbs_or_equilibrium_inp
     )
     catalog = EvidenceCatalog()
     result = analyze(case, catalog)
-    assert not calculation_payloads(result.evaluation, channel.candidate.id)
-    gibbs = _ask(result, catalog, DataRequest(channel.candidate.id, "delta_g_eV"))
+    calculations = calculation_payloads(result.evaluation, channel.candidate.id)
+    assert set(calculations) == {"delta_h_eV"}
+    assert calculations["delta_h_eV"].value == 0
+    gibbs = result.query(DataRequest(channel.candidate.id, "delta_g_eV")).document()
     assert (gibbs["status"], gibbs["value"]) == ("available", 0)
     assert gibbs["requirements"] == []
-    assert set(calculation_payloads(result.evaluation, channel.candidate.id)) == {"delta_g_eV"}
-    equilibrium = _ask(
-        result,
-        catalog,
+    assert set(calculation_payloads(result.evaluation, channel.candidate.id)) == {
+        "delta_h_eV",
+        "delta_g_eV",
+    }
+    equilibrium = result.query(
         DataRequest(
             channel.candidate.id,
             "equilibrium_constant_number_density",
-        ),
-    )
+        )
+    ).document()
     assert (equilibrium["status"], equilibrium["value"]) == ("available", 1)
 
 
@@ -700,15 +683,13 @@ def test_equilibrium_only_request_saves_its_actual_gibbs_dependency(tmp_path, te
     )
     catalog = EvidenceCatalog()
     result = analyze(case, catalog)
-    outcome = _ask(
-        result,
-        catalog,
+    outcome = result.query(
         DataRequest(
             channel.candidate.id,
             "equilibrium_constant_number_density",
             conditions={"gas_temperature_K": temperature},
-        ),
-    )
+        )
+    ).document()
     assert (outcome["status"], outcome["value"]) == ("available", 1)
     (dependency,) = outcome["dependency_requests"]
     assert dependency == {
@@ -716,6 +697,7 @@ def test_equilibrium_only_request_saves_its_actual_gibbs_dependency(tmp_path, te
         "quantity": "delta_g_eV",
         "conditions": {"gas_temperature_K": temperature},
     }
+    assert quantities.data_prerequisites(outcome) == (DataRequest(**dependency),)
     key = DataRequest(**dependency).key
     assert result.quantity_results[key].document()["value"] == 0
     projected = calculation_payloads(result.evaluation, channel.candidate.id)
@@ -730,13 +712,13 @@ def test_equilibrium_only_request_saves_its_actual_gibbs_dependency(tmp_path, te
     missing_dependency = deepcopy(saved)
     missing_dependency["quantity_results"][outcome_key].pop("dependency_requests")
     with pytest.raises(ValueError, match="quantity calculation dependenc"):
-        export.validate(missing_dependency)
+        validate_result(missing_dependency)
     absent_point = deepcopy(saved)
     absent_point["quantity_results"][outcome_key]["dependency_requests"][0]["conditions"][
         "gas_temperature_K"
     ] = temperature + 1
     with pytest.raises(ValueError, match="quantity calculation"):
-        export.validate(absent_point)
+        validate_result(absent_point)
 
 
 def test_unrepresentable_equilibrium_only_request_preserves_finite_gibbs_dependency(tmp_path):
@@ -771,14 +753,12 @@ def test_unrepresentable_equilibrium_only_request_preserves_finite_gibbs_depende
         limits=Limits(max_atoms=2, max_depth=1),
     )
     result = analyze(case, catalog)
-    outcome = _ask(
-        result,
-        catalog,
+    outcome = result.query(
         DataRequest(
             channel.candidate.id,
             "equilibrium_constant_number_density",
-        ),
-    )
+        )
+    ).document()
     assert outcome["status"] == "unavailable"
     assert outcome["value"] is None
     assert outcome["requirements"][0]["quantity"].endswith("numerical_range")
@@ -795,7 +775,9 @@ def test_unrepresentable_equilibrium_only_request_preserves_finite_gibbs_depende
 
 def test_energy_margin_only_request_saves_endpoint_dependency_with_energy_proposition_off(tmp_path):
     channel, result, catalog = _ionization(())
-    outcome = _ask(result, catalog, DataRequest(channel.candidate.id, "collision_energy_margin_eV"))
+    outcome = result.query(
+        DataRequest(channel.candidate.id, "collision_energy_margin_eV")
+    ).document()
     assert (outcome["status"], outcome["value"]) == ("available", 2)
     (dependency,) = outcome["dependency_requests"]
     assert dependency == {
@@ -847,7 +829,7 @@ def test_requested_formation_difference_uses_common_reference_without_thermal_st
     for declarations in (records, tuple(reversed(records))):
         catalog = EvidenceCatalog(state_records=declarations)
         result = analyze(case, catalog)
-        outcome = _ask(result, catalog, DataRequest(channel.candidate.id, "delta_h_eV"))
+        outcome = result.query(DataRequest(channel.candidate.id, "delta_h_eV")).document()
         outcomes.append(outcome)
         assert (outcome["status"], outcome["value"]) == ("available", 4)
         assert outcome["conditions"]["delta_h_reference_temperature_K"] == 0
@@ -863,7 +845,9 @@ def test_native_curve_conflict_retains_sources_without_coefficient_conversion_wo
         ("Ar",),
         supplies=("e",),
         reactions=(channel,),
-        screening=Screening(layers=(), families=("electron",), processes=("elastic",)),
+        screening=Screening(
+            layers=("cross_section",), families=("electron",), processes=("elastic",)
+        ),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     curves = tuple(
@@ -890,15 +874,18 @@ def test_native_curve_conflict_retains_sources_without_coefficient_conversion_wo
     )
     catalog = EvidenceCatalog(overlay_datasets={channel.candidate.id: curves})
     result = analyze(case, catalog)
-    outcome = _ask(
-        result,
-        catalog,
+    document = export.document(result)
+    saved = next(row for row in document["reactions"] if row["id"] == channel.candidate.id)
+    assert saved["assessments"]["cross_section"]["verdict"] == "unknown"
+    assert saved["assessments"]["cross_section"]["label"] == "review_required"
+    assert "rate_coefficient" not in saved["assessments"]
+    outcome = result.query(
         DataRequest(
             channel.candidate.id,
             "cross_section",
             definition="momentum_transfer",
-        ),
-    )
+        )
+    ).document()
     assert outcome["status"] == "conflict"
     assert outcome["record_refs"] == ["first", "other"]
     assert outcome["selected_record_refs"] == []
@@ -924,7 +911,7 @@ def test_quantity_request_preserves_equation_refutation_with_optional_claims_off
     )
     catalog = EvidenceCatalog()
     result = analyze(case, catalog)
-    outcome = _ask(result, catalog, DataRequest(channel.candidate.id, quantity))
+    outcome = result.query(DataRequest(channel.candidate.id, quantity)).document()
     assert outcome["status"] == "not_applicable"
     assert outcome.get("value") is None
     assert outcome["requirements"] == []
@@ -959,7 +946,7 @@ def test_foreign_conflicting_quantity_keeps_selection_work_and_both_originals():
     case = Case("foreign quantity", ("Ar",), screening=Screening(layers=(), families=()))
     result = analyze(case, catalog)
     request = DataRequest("He@ground", "ionization_energy_eV", related_state="He+@ground")
-    outcome = _ask(result, catalog, request)
+    outcome = result.query(request).document()
     assert outcome["status"] == "conflict"
     assert {item["responsibility"] for item in outcome["requirements"]} == {"source_selection"}
     assert set(outcome["record_refs"]) == {
@@ -1019,7 +1006,9 @@ def test_unreviewed_endpoint_source_is_retained_without_a_selected_calculation(s
             reaction_records=(source,),
         )
     result = analyze(Case.from_document(previous.input), catalog)
-    outcome = _ask(result, catalog, DataRequest(channel.candidate.id, "state_energy_difference_eV"))
+    outcome = result.query(
+        DataRequest(channel.candidate.id, "state_energy_difference_eV")
+    ).document()
     assert outcome["status"] != "available"
     assert outcome["selected_record_refs"] == []
     assert calculation_record_reference(source) in outcome["record_refs"]
@@ -1036,7 +1025,7 @@ def test_missing_and_unreviewed_point_quantity_have_distinct_next_work(present):
     case = Case("point work", ("Ar",), screening=Screening(layers=(), families=()))
     result = analyze(case, catalog)
     request = DataRequest("Ar@ground", "mass_amu")
-    outcome = _ask(result, catalog, request)
+    outcome = result.query(request).document()
     assert outcome["status"] == "unavailable"
     assert {item["responsibility"] for item in outcome["requirements"]} == {
         "source_review" if present else "source_information"
@@ -1050,7 +1039,7 @@ def test_missing_and_unreviewed_point_quantity_have_distinct_next_work(present):
             },
         )
         other = EvidenceCatalog(state_records=(qualified,))
-        usable = _ask(analyze(case, other), other, request)
+        usable = analyze(case, other).query(request).document()
         assert (usable["status"], usable["value"]) == ("available", 40)
 
 

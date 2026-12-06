@@ -628,8 +628,6 @@ def test_only_applicable_roles_constrain_the_proved_internal_holding_and_energy(
             "state_energy_difference_eV",
             definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
         ),
-        candidates=candidates,
-        catalog=catalog,
         evaluation=evaluation,
         conditions=conditions,
     ).document()

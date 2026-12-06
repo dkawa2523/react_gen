@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import cast
 
 from reactgen import yamlio
+from reactgen.calculation_inputs import state_input_mapping
 from reactgen.chemistry import parse_state_id, state_id
 from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
 from reactgen.energy import ground_reference_state
@@ -172,8 +173,8 @@ def run_job(job: Path, out: Path) -> Path:
             f"{ground.id}: {reason or 'a completed stationary endpoint in the archive is required'}"
         )
     frequencies = cast(list[float], endpoint["frequencies_cm"])
-    resolution = finite_scalar(data.get("mode_resolution_cm", 0), "mode_resolution_cm")
-    if resolution < 0 or ("mode_resolution_cm" in data and "vibrations" not in data):
+    resolution = _resolution(data.get("mode_resolution_cm", 0))
+    if "mode_resolution_cm" in data and "vibrations" not in data:
         raise ValueError("mode_resolution_cm must be nonnegative and applies to vibrations")
     levels = []
     if "vibrations" in data:
@@ -289,7 +290,7 @@ def outcomes(
     return tuple(attempts)
 
 
-def _level_job(request: DataRequest, inputs: dict) -> dict:
+def level_subject(request: DataRequest) -> tuple[str, StateCandidate, StateCandidate]:
     state, ground = parse_state_id(request.target), parse_state_id(request.related_state or "")
     model = _component_model(request, state)
     if model is None:
@@ -320,6 +321,11 @@ def _level_job(request: DataRequest, inputs: dict) -> dict:
         )
     ):
         raise prepare.RequestUnavailable(problem)
+    return model, state, ground
+
+
+def _level_job(request: DataRequest, inputs: dict) -> dict:
+    model, state, ground = level_subject(request)
     parent = prepare.parent_path(inputs.get("endpoint_report"))
     job: dict = {"endpoint_report": parent, "state": ground.id}
     if model == "harmonic_fundamental":
@@ -375,21 +381,43 @@ def _mode_indices(modes: object, target: str) -> object:
     return indices
 
 
+def _resolution(value: object) -> float:
+    resolution = finite_scalar(value, "mode_resolution_cm")
+    if resolution < 0:
+        raise ValueError("mode_resolution_cm must be nonnegative")
+    return resolution
+
+
+def validate_inputs(inputs: dict) -> None:
+    yamlio.mapping(
+        inputs,
+        "levels inputs",
+        {"endpoint_report", "mode_indices", "mode_resolution_cm", "electronic_symmetry"},
+    )
+    if "endpoint_report" in inputs:
+        prepare.declared_parent(inputs["endpoint_report"])
+    if "mode_resolution_cm" in inputs:
+        _resolution(inputs["mode_resolution_cm"])
+    if "electronic_symmetry" in inputs and (
+        not isinstance(inputs["electronic_symmetry"], str)
+        or not inputs["electronic_symmetry"].strip()
+    ):
+        raise ValueError("electronic_symmetry must name the electronic symmetry")
+    if "mode_indices" in inputs:
+        for target, indices in state_input_mapping(inputs["mode_indices"]).items():
+            _positive_integers(indices, f"{target} indices")
+
+
 def prepare_jobs(
     requests: tuple[DataRequest, ...],
     inputs: dict,
     resources: dict | None,
     candidates: Mapping[str, ReactionCandidate],
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    declared = yamlio.mapping(
-        inputs,
-        "levels inputs",
-        {"endpoint_report", "mode_indices", "mode_resolution_cm", "electronic_symmetry"},
-    )
     jobs, blocked = [], []
     for request in requests:
         try:
-            scientific = _level_job(request, declared)
+            scientific = _level_job(request, inputs)
         except prepare.RequestUnavailable as error:
             blocked.append(prepare.unavailable(request, "levels", str(error), error.status))
             continue

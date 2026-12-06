@@ -9,7 +9,7 @@ channels. A computed equilibrium constant does not choose a reverse channel.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from math import dist, exp, expm1, fsum, hypot, isfinite, log, pi
 
@@ -305,6 +305,15 @@ def _equilibrium_from_reduced_gibbs(
     return value if isfinite(value) and value > 0 else None
 
 
+def nasa_covers_point(
+    thermo: Thermo, temperature_K: float | None, standard_pressure_Pa: float | None
+) -> bool:
+    """Check the specified point against the source model's reference and closed fit interval."""
+    return (
+        standard_pressure_Pa is None or thermo.standard_pressure_Pa == standard_pressure_Pa
+    ) and (temperature_K is None or thermo.t_min <= temperature_K <= thermo.t_max)
+
+
 def valid_thermo(thermo: Thermo) -> bool:
     """NASA7 shape, domain, and gas reference metadata; not source approval."""
     return (
@@ -347,12 +356,31 @@ class ThermalModelUnavailable(ValueError):
     """The specified archive stage or physical conditions do not support thermal evaluation."""
 
 
+def rrho_endpoint(state: StateCandidate | None) -> bool:
+    """One identified material ground state forms one ideal gas RRHO population."""
+    return (
+        state is not None
+        and state.id != ELECTRON
+        and state.phase == "gas"
+        and state.state.kind == "ground"
+        and state.state.scope not in {"group", "hypothesis"}
+        and state.identity_scope == "state"
+    )
+
+
 @dataclass(frozen=True)
 class ThermalPoint:
     e0_eV: float
     enthalpy_increment_eV: float
     entropy_eV_per_K: float
     gibbs_increment_eV: float
+
+
+def rrho_reaction_difference(terms: Sequence[tuple[float, float, float]]) -> float:
+    """Return ΔH° or ΔG° in eV from signed counts, E0 and the matching thermal increments."""
+    return fsum(count * e0 for count, e0, _ in terms) + fsum(
+        count * increment for count, _, increment in terms
+    )
 
 
 def _positive(value: object, label: str) -> float:

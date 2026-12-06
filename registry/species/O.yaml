@@ -15,6 +15,23 @@ metadata:
   source_state_label: 3P2
 phase: gas
 records:
+- species: O@ground
+  phase: gas
+  state: {kind: ground, scope: level, label: '', lifetime_class: unspecified}
+  record_id: nist-handbook:O-ground-term
+  configuration: 2s2 2p4
+  term: 3P
+  J: '2'
+  parity: even
+  status: reviewed
+  tier: reviewed
+  method: evaluated
+  review_scope: [electronic_state_assignment]
+  source:
+    provider: NIST
+    collection: SRD108
+    citation: NIST Handbook of Basic Atomic Spectroscopic Data, O ground level, MG93
+    url: https://physics.nist.gov/PhysRefData/Handbook/Tables/oxygentable5.htm
 - J: '2'
   configuration: 1s2 2s2 2p4
   degeneracy: 5.0

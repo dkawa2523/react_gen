@@ -32,6 +32,9 @@ from reactgen.qualification import (
     paired_property_evidence,
     property_declarations_conflict,
     property_offers,
+    select_property_offers,
+    state_quantity_policy,
+    usable_property_records,
 )
 from reactgen.records import (
     Property,
@@ -76,10 +79,11 @@ def assess_state_support(
     related_aliases: Mapping[str, str] | None = None,
     *,
     ground_role: StateCandidate | None = None,
+    representation: Assessment | None = None,
 ) -> dict[str, Assessment]:
     """Keep target identification, existence evidence and electron binding distinct."""
     matched = evidence[state.id]
-    identity = _state_identity_assessment(state, matched)
+    identity = _state_identity_assessment(state, matched, representation)
     binding = (
         _assess_anion_from_affinity(
             state, reference_states, evidence, related_aliases, ground_role=ground_role
@@ -144,7 +148,9 @@ def _state_consistency(state: StateCandidate) -> Assessment:
     return Assessment(VERDICT_PASS, basis, "candidate representation is well formed")
 
 
-def _state_identity_assessment(state: StateCandidate, evidence: StateEvidence) -> Assessment:
+def _state_identity_assessment(
+    state: StateCandidate, evidence: StateEvidence, representation: Assessment | None
+) -> Assessment:
     """Identify the declared state domain without asserting an observed population.
 
     A level or term declares its intended domain; this is not verification of
@@ -188,7 +194,8 @@ def _state_identity_assessment(state: StateCandidate, evidence: StateEvidence) -
             scope=_IDENTITY_SCOPE,
             requirements=tuple(requirements),
         )
-    representation = assess_state_consistency(state)
+    if representation is None:
+        representation = assess_state_consistency(state)
     if representation.verdict != VERDICT_PASS:
         return replace(
             representation,
@@ -445,8 +452,8 @@ def _assess_anion_from_affinity(
             related_aliases,
             require_named=named or actual_named,
         )
-        offers = property_offers(matched, quantity) if matched.match == "exact" else []
-        if offers or not named:
+        offers = _binding_offers(matched)
+        if offers or not named or (matched.match == "exact" and property_offers(matched, quantity)):
             pairs.append((parent, matched, offers))
     selected = [pair for pair in pairs if pair[2]] or pairs
     routes: dict[tuple[str, str], tuple[StateCandidate, StateEvidence, list]] = {}
@@ -505,6 +512,38 @@ def _assess_anion_from_affinity(
     )
 
 
+def _binding_offers(evidence: StateEvidence) -> list[tuple[StateRecord, Property]]:
+    """Apply binding qualification before ranking eligible sources for this parent."""
+    if evidence.match != "exact":
+        return []
+    quantity = "electron_affinity_eV"
+    offers = [
+        (record, prop)
+        for record, prop in usable_property_records(evidence, quantity)
+        if prop.reviewed_for(quantity)
+        and (prop.method != "calculated" or prop.reviewed_for("ground_anion_electron_binding"))
+    ]
+    return select_property_offers(
+        evidence, quantity, offers, state_quantity_policy(evidence, quantity)
+    )
+
+
+def _missing_binding_evidence(evidence: StateEvidence) -> Assessment:
+    numeric = property_offers(evidence, "electron_affinity_eV") if evidence.match == "exact" else []
+    if numeric and all(prop.method == "calculated" for _, prop in numeric):
+        reason = "a calculated electron affinity needs independent review for electron binding"
+        target = evidence.target or numeric[0][0].candidate.id
+        return Assessment(
+            VERDICT_UNKNOWN,
+            tuple(sorted({prop.source or record.label for record, prop in numeric})),
+            reason,
+            requirements=(
+                Requirement("source_review", target, "ground_anion_electron_binding", reason),
+            ),
+        )
+    return Assessment(VERDICT_UNKNOWN, (), "no reviewed electron affinity declaration")
+
+
 def _electron_binding_support(
     evidence: StateEvidence, offers: list[tuple[StateRecord, Property]] | None = None
 ) -> Assessment:
@@ -518,7 +557,9 @@ def _electron_binding_support(
     """
     name = "electron_affinity_eV"
     if offers is None:
-        offers = property_offers(evidence, name) if evidence.match == "exact" else []
+        offers = _binding_offers(evidence)
+    if not offers:
+        return _missing_binding_evidence(evidence)
     properties = [prop for _, prop in offers]
     bounds, sources = _bounds_from_offers(offers)
     record_inputs: tuple[ScientificRecordReference, ...] = ()
@@ -541,8 +582,6 @@ def _electron_binding_support(
     def result(verdict: str, message: str) -> Assessment:
         return Assessment(verdict, sources, message, record_inputs=record_inputs)
 
-    if not properties:
-        return result(VERDICT_UNKNOWN, "no reviewed electron affinity declaration")
     if property_declarations_conflict(name, properties):
         return result(VERDICT_UNKNOWN, "reviewed electron affinity declarations conflict")
     if any(explicit_electron_nonbinding(prop) for prop in properties):

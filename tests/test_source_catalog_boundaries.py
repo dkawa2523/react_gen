@@ -22,6 +22,8 @@ from reactgen import yamlio
         {"sources": [{"source_id": 1}]},
         {"sources": [{"source_id": "one", "file": 1}]},
         {"sources": [{"source_id": "one"}, {"source_id": "one"}]},
+        {"sources": [{"source_id": "one", "executable": True}]},
+        {"schema_version": 1, "sources": []},
     ],
 )
 def test_invalid_catalog_is_rejected_before_external_access(tmp_path, monkeypatch, document):
@@ -46,6 +48,10 @@ def test_sources_reads_the_installed_catalog_without_network(tmp_path, monkeypat
     document = yamlio.load(capsys.readouterr().out)
     assert document["schema_version"] == 3
     assert any(entry["source_id"] == "asd" for entry in document["sources"])
+    assert main(["sources", "--for", "Ar", "electronic_state_assignment"]) == 0
+    assert [row["source_id"] for row in yamlio.load(capsys.readouterr().out)["sources"]] == ["asd"]
+    assert main(["sources", "--for", "N2", "electronic_state_assignment"]) == 0
+    assert yamlio.load(capsys.readouterr().out)["sources"] == []
 
 
 def test_capabilities_do_not_load_adapters_and_load_only_the_selected_source(tmp_path):
@@ -85,9 +91,7 @@ def test_download_names_cannot_overwrite_public_outputs_or_use_url_query(
         yamlio.dump({"sources": [{"source_id": "original", "file": url, "format": "csv"}]}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(
-        download, "fetch", lambda *_: download.Fetched(url, body, sha256(body).hexdigest())
-    )
+    monkeypatch.setattr(download, "fetch", lambda *_: download.Fetched(url, body))
     output = tmp_path / "download"
     assert main(["fetch", "original", "--catalog", str(catalog), "--out", str(output)]) == 0
     manifest = yamlio.load((output / "acquisition.yaml").read_bytes())

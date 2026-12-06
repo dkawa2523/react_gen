@@ -208,7 +208,7 @@ def test_unsupported_charge_partition_is_unknown_in_both_collision_families(coll
     checks = result.evaluation.reaction_assessments[request.candidate.id]
     assert checks["conservation"].verdict == "pass"
     assert checks["consistency"].verdict == "unknown"
-    assert request.candidate.id not in document(result)["pathways"]["conditioned"]["excluded"]
+    assert request.candidate.id not in document(result)["pathways"]["candidate"]["excluded"]
 
 
 def test_valid_graph_edit_does_not_supply_an_unsupported_electron_partition_model():

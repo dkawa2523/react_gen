@@ -6,8 +6,9 @@ An energy value alone is not a positive feasibility judgement.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from itertools import product
 from math import isclose, isfinite
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -39,15 +40,20 @@ from reactgen.model import (
     Requirement,
     ScientificRecordReference,
     StateCandidate,
-    coefficient_availability_verdict,
     participant_support_verdict,
+    quantity_availability_verdict,
 )
 from reactgen.numeric import DataUse
 from reactgen.process import (
     ProcessMatch,
     directional_level_orientation,
 )
-from reactgen.propositions import CHARGE_DEFECT_PROCESSES, energy_relation
+from reactgen.propositions import (
+    CHARGE_DEFECT_PROCESSES,
+    energy_relation,
+    reaction_proposition,
+    standard_thermal_quantities,
+)
 from reactgen.qualification import (
     FORMATION_ENTHALPY,
     SCREENING_QUANTITIES,
@@ -62,20 +68,18 @@ from reactgen.qualification import (
     property_declarations_conflict,
     property_offers,
     reaction_quantity_offers,
-    screening_inputs,
     state_selection_requirement,
     thermal_representation_offer,
-    thermo_choices,
     thermo_offers,
     thermo_physical_key,
     usable_property_records,
+    validate_fixed_state_records,
 )
 from reactgen.reaction_quantities import (
     ReactionContext,
     _complete_level_groups,
     _formation_group_record,
     _formation_property_groups,
-    _screening_property_issues,
     _screening_reference_states,
     _selected_eV_value,
 )
@@ -97,19 +101,17 @@ from reactgen.records import (
     zero_kelvin_reference_compatible,
 )
 from reactgen.screening import (
-    COLLISION_CONDITION_NOT_APPLICABLE,
     CollisionCondition,
     CompleteLevelGroup,
     calculation_reason,
-    resolve_collision,
 )
 from reactgen.selection import (
     DataSelection,
+    QuantitySelection,
 )
 from reactgen.state_support import (
     _bounds_from_offers,
     _electron_binding_support,
-    assess_state_consistency,
 )
 from reactgen.structure import (
     endpoint_structure_matches,
@@ -138,6 +140,8 @@ class Evaluation:
     reaction_assessments: dict[str, dict[str, Assessment]]
     state_evidence: dict[str, StateEvidence]
     reaction_evidence: dict[str, ReactionEvidence]
+    conditions: Conditions
+    reaction_context: ReactionContext = field(repr=False)
     calculation_sources: dict[str, ReactionRecord] = field(default_factory=dict)
     referenced_state_records: dict[str, tuple[StateRecord, ...]] = field(default_factory=dict)
     calculation_reference_state_ids: tuple[str, ...] = ()
@@ -145,12 +149,35 @@ class Evaluation:
     _quantity_results: dict[str, QuantityResult] = field(
         default_factory=dict, init=False, repr=False
     )
+    stage_quantity_keys: dict[str, set[str]] = field(default_factory=dict, init=False, repr=False)
+    _active_stage: str | None = field(default=None, init=False, repr=False)
     quantity_source_index: dict[str, StateRecord | ReactionRecord] | None = field(
         default=None, repr=False
     )
-    conditions: Conditions | None = None
     data_selection: DataSelection | None = None
-    reaction_context: ReactionContext | None = field(default=None, repr=False)
+
+    def record_stage_request(self, request: DataRequest) -> None:
+        """Retain requests issued by the currently evaluated physical stage."""
+        if self._active_stage is not None:
+            self.stage_quantity_keys.setdefault(self._active_stage, set()).add(request.key)
+
+    def energy_relation(
+        self, reaction: ReactionCandidate, *, collision: CollisionCondition | None = None
+    ) -> Assessment:
+        """Use the same proved state and charge-pair bindings as the endpoint calculation."""
+        context = self.reaction_context.full
+        facts = context.facts[reaction.id]
+        claim, _ = assess_energy_relation(
+            reaction,
+            context.relation_states,
+            context.ground_role_inputs[1],
+            self.reaction_evidence[reaction.id],
+            conservation=facts.conservation,
+            process=facts.process,
+            related_aliases=context.related_aliases,
+            collision=collision,
+        )
+        return claim
 
     @property
     def quantity_results(self) -> Mapping[str, QuantityResult]:
@@ -176,7 +203,7 @@ def evaluate(
         candidates.states,
         catalog,
         member_ids={member for group in groups.values() for member in group.members}
-        if "energy" in layers
+        if {"energy", "collision"}.intersection(layers)
         else set(),
     )
     if selection is not None:
@@ -197,10 +224,8 @@ def evaluate(
     }
     energy_states = candidates.states | references
     energy_evidence = state_evidence | reference_evidence
-    state_assessments = {
-        state_id: {"consistency": assess_state_consistency(state)}
-        for state_id, state in candidates.states.items()
-    }
+    if selection is not None:
+        validate_fixed_state_records(selection, energy_evidence)
     inputs = ReactionContext(
         candidates,
         catalog,
@@ -209,6 +234,10 @@ def evaluate(
         energy_evidence,
         groups,
     )
+    state_assessments = {
+        state_id: {"consistency": inputs.representation(state)}
+        for state_id, state in candidates.states.items()
+    }
     reactions = [
         _prepare_reaction(reaction, catalog, selection, inputs)
         for reaction in candidates.reactions.values()
@@ -221,7 +250,7 @@ def evaluate(
     ]
     inputs.quantities = (
         SCREENING_QUANTITIES
-        if directions or {"energy", "thermochemistry"}.intersection(layers)
+        if directions or {"energy", "collision"}.intersection(layers)
         else ("mass_amu",)
     )
     result = Evaluation(
@@ -238,22 +267,24 @@ def evaluate(
         candidates,
         catalog,
         conditions,
-        selection,
         state_evidence,
         state_assessments,
-        groups,
         inputs,
         result,
     )
     stages = {
         "state": context.evaluate_state_support,
         "thermochemistry": context.evaluate_thermochemistry,
-        "kinetics": context.evaluate_kinetics,
-        "energy": context.evaluate_collision_energy,
+        "rate_coefficient": context.evaluate_rate_coefficient,
+        "cross_section": context.evaluate_cross_section,
+        "energy": context.evaluate_energy,
+        "collision": context.evaluate_collision_energy,
         "reaction_evidence": context.evaluate_reaction_evidence,
     }
     for layer in layers:
+        result._active_stage = layer
         stages[layer](reactions)
+    result._active_stage = None
     context.check_level_directions(directions, energy_evaluated="energy" in layers)
     from reactgen.quantities import available_state_properties
 
@@ -286,11 +317,6 @@ class _ReactionEvaluation:
     evidence: ReactionEvidence
     process: ProcessMatch
     assessments: dict[str, Assessment]
-    collision: CollisionCondition | None = None
-
-    @property
-    def conservation(self) -> Assessment:
-        return self.assessments["conservation"]
 
 
 def _prepare_reaction(
@@ -317,23 +343,10 @@ class _AssessmentContext:
     candidates: CandidateSet
     catalog: EvidenceCatalog
     conditions: Conditions
-    selection: DataSelection | None
     state_evidence: dict[str, StateEvidence]
     state_assessments: dict[str, dict[str, Assessment]]
-    groups: dict[str, CompleteLevelGroup]
     inputs: ReactionContext
     evaluation: Evaluation
-
-    def collision_for(self, item: _ReactionEvaluation) -> CollisionCondition:
-        if item.collision is None:
-            item.collision = resolve_collision(
-                item.reaction,
-                self.candidates.states,
-                self.inputs.values,
-                self.conditions,
-                property_issues=self.inputs.issues,
-            )
-        return item.collision
 
     def evaluate_state_support(self, reactions: list[_ReactionEvaluation]) -> None:
         support = self.inputs.full.support
@@ -366,33 +379,66 @@ class _AssessmentContext:
                 state, self.state_evidence[state_id]
             )
         for item in reactions:
-            claim, _ = assess_thermochemistry(
-                item.reaction,
-                self.candidates,
-                self.state_evidence,
-                item.evidence,
-                self.conditions,
-                conservation=item.conservation,
-                process=item.process,
-                collision=self.collision_for(item),
-                related_aliases=self.inputs.related_aliases,
-            )
-            item.assessments["thermochemistry"] = claim
+            self.thermal_claim(item, "thermochemistry", "delta_h_eV")
+            for claim, quantity in standard_thermal_quantities(
+                self.conditions, self.evaluation.data_selection, item.reaction.id
+            ).items():
+                self.thermal_claim(item, claim, quantity)
 
-    def evaluate_kinetics(self, reactions: list[_ReactionEvaluation]) -> None:
+    def quantity(self, item: _ReactionEvaluation, name: str) -> QuantityResult:
         from reactgen.quantities import resolve
 
+        return resolve(
+            DataRequest(item.reaction.id, name),
+            evaluation=self.evaluation,
+            conditions=self.conditions,
+        )
+
+    def thermal_claim(self, item: _ReactionEvaluation, group: str, name: str) -> None:
+        outcome = self.quantity(item, name)
+        result = outcome.payload
+        if not isinstance(result, QuantityCalculation):
+            raise TypeError("thermal evaluation requires a thermal calculation")
+        verdict = quantity_availability_verdict(result.status, ())
+        item.assessments[group] = Assessment(
+            verdict,
+            outcome.selected_record_refs,
+            result.reason,
+            reaction_proposition(group, item.reaction.process),
+            "Availability of " + name + " at its requested definition and applicable reference.",
+        )
+
+    def evaluate_rate_coefficient(self, reactions: list[_ReactionEvaluation]) -> None:
         for item in reactions:
-            outcome = resolve(
-                DataRequest(item.reaction.id, "rate_coefficient"),
-                candidates=self.candidates,
-                evaluation=self.evaluation,
-                catalog=self.catalog,
-                conditions=self.conditions,
-            )
+            outcome = self.quantity(item, "rate_coefficient")
             if not isinstance(outcome.payload, DataUse):
                 raise TypeError("coefficient evaluation must return a DataUse")
-            item.assessments["kinetics"] = kinetics_assessment(outcome.payload)
+            item.assessments["rate_coefficient"] = coefficient_assessment(outcome.payload)
+
+    def evaluate_cross_section(self, reactions: list[_ReactionEvaluation]) -> None:
+        for item in reactions:
+            outcome = self.quantity(item, "cross_section")
+            result = outcome.payload
+            if not isinstance(result, Mapping):
+                raise TypeError("native cross-section evaluation must return a numerical record")
+            verdict = quantity_availability_verdict(
+                outcome.status,
+                (row["status"] for row in result.get("datasets", ())),
+            )
+            item.assessments["cross_section"] = Assessment(
+                verdict,
+                outcome.selected_record_refs,
+                result.get("reason", ""),
+                "cross_section_availability",
+                "Availability of a cross section for the requested channel and conditions.",
+            )
+
+    def evaluate_energy(self, reactions: list[_ReactionEvaluation]) -> None:
+        from reactgen.quantities import energy_quantities
+
+        for item in reactions:
+            item.assessments.update(energy_quantities(item.reaction, self.evaluation))
+            item.assessments["energy_relation"] = self.evaluation.energy_relation(item.reaction)
 
     def evaluate_reaction_evidence(self, reactions: list[_ReactionEvaluation]) -> None:
         for item in reactions:
@@ -404,10 +450,14 @@ class _AssessmentContext:
         from reactgen.quantities import energy_quantities
 
         for item in reactions:
-            claims = energy_quantities(item.reaction, self.evaluation)
-            if "energy" not in claims:
-                raise RuntimeError("collision screening returned no energy assessment")
-            item.assessments.update(claims)
+            item.assessments.update(
+                energy_quantities(item.reaction, self.evaluation, collision=True)
+            )
+            if item.reaction.process == "penning_ionization":
+                item.assessments["penning_collision"] = self.evaluation.energy_relation(
+                    item.reaction,
+                    collision=self.inputs.collision(item.reaction, self.conditions).condition,
+                )
 
     def check_level_directions(
         self, reactions: list[_ReactionEvaluation], *, energy_evaluated: bool
@@ -417,10 +467,7 @@ class _AssessmentContext:
         for item in reactions:
             if not energy_evaluated and item.process.level_transitions:
                 energy_quantities(item.reaction, self.evaluation, direction_only=True)
-            item.assessments["consistency"] = self.inputs.event_consistency(
-                item.reaction,
-                self.conditions,
-            )
+            item.assessments["consistency"] = self.inputs.event_consistency(item.reaction)
 
 
 def _calculation_declarations(
@@ -559,19 +606,18 @@ def _state_thermochemistry(
                 ),
             ),
         )
-    selected = _preferred_state(state.id, {state.id: evidence})
-    sources, conflicts = _thermochemical_representation_sources(state, evidence, selected)
+    sources, conflicts, model_phase = _thermal_representation_sources(state, evidence)
     if sources:
         note = "a non-conflicting reviewed thermochemical representation is available"
         if conflicts:
-            note += "; other thermochemical declarations conflict: " + ", ".join(conflicts)
+            note += "; other thermochemical declarations conflict: " + ", ".join(sorted(conflicts))
         note += "; applicability at a specified temperature is undetermined"
-        return Assessment(VERDICT_PASS, sources, note, proposition)
+        return Assessment(VERDICT_PASS, tuple(sorted(sources)), note, proposition)
     if conflicts:
         return Assessment(
             VERDICT_UNKNOWN,
             evidence.sources,
-            "reviewed thermochemical declarations conflict: " + ", ".join(conflicts),
+            "reviewed thermochemical declarations conflict: " + ", ".join(sorted(conflicts)),
             proposition,
             requirements=tuple(
                 Requirement(
@@ -580,7 +626,7 @@ def _state_thermochemistry(
                     quantity,
                     "resolve the conflicting scientific declarations for this quantity",
                 )
-                for quantity in conflicts
+                for quantity in sorted(conflicts)
             ),
         )
     selection_requirements = tuple(
@@ -620,11 +666,7 @@ def _state_thermochemistry(
                 ),
             ),
         )
-    if (
-        selected is not None
-        and selected.thermo is not None
-        and (selected.thermo.phase != state.phase)
-    ):
+    if model_phase is not None and model_phase != state.phase:
         return Assessment(
             VERDICT_UNKNOWN,
             evidence.sources,
@@ -659,9 +701,10 @@ def _state_thermochemistry(
     )
 
 
-def _thermochemical_representation_sources(
-    state: StateCandidate, evidence: StateEvidence, selected: StateRecord | None
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _thermal_representation_sources(
+    state: StateCandidate, evidence: StateEvidence
+) -> tuple[set[str], set[str], str | None]:
+    """Reference the records that supply each independent representation."""
     sources = set()
     conflicts = set()
     for offers in _formation_property_groups(evidence, all_gas=state.phase == "gas").values():
@@ -669,13 +712,17 @@ def _thermochemical_representation_sources(
         if issues:
             conflicts.add(FORMATION_ENTHALPY)
         if record is not None:
-            prop = record.properties[FORMATION_ENTHALPY]
-            sources.add(prop.source or record.label)
-    if len({thermo_physical_key(item) for item in thermo_choices(evidence)}) > 1:
+            sources.add(record.properties[FORMATION_ENTHALPY].source or record.label)
+    thermos = thermo_offers(evidence)
+    model_phase = None
+    if len({thermo_physical_key(model) for _, model in thermos}) > 1:
         conflicts.add("NASA7")
-    if selected is not None and (model := thermal_representation_offer(selected)) is not None:
-        sources.add(model.source or selected.label)
-    return tuple(sorted(sources)), tuple(sorted(conflicts))
+    elif thermos:
+        selected, thermo = min(thermos, key=preferred_thermo_key)
+        model_phase = thermo.phase
+        if (model := thermal_representation_offer(selected)) is not None:
+            sources.add(model.source or selected.label)
+    return sources, conflicts, model_phase
 
 
 def assess_reaction_states(
@@ -767,70 +814,80 @@ class _RelationParticipants:
     charge_requirements: tuple[Requirement, ...] = ()
     penning_pair: tuple[str, str] | None = None
     scoped_evidence: dict[str, StateEvidence] = field(default_factory=dict)
-    charge_partners: dict[str, str] = field(default_factory=dict)
+    related_states: dict[str, str] = field(default_factory=dict)
 
 
 def _relation_participants(
     reaction: ReactionCandidate,
-    candidates: CandidateSet,
+    participant_states: Mapping[str, StateCandidate],
     process: ProcessMatch,
     evidence: dict[str, StateEvidence],
     aliases: Mapping[str, str] | None,
 ) -> _RelationParticipants:
     pattern = process.pattern
     if reaction.process in {"ionization", "attachment"}:
-        return _electron_charge_participants(reaction, candidates, pattern, evidence, aliases)
+        return _electron_charge_participants(
+            reaction, participant_states, pattern, evidence, aliases
+        )
     if reaction.process in CHARGE_DEFECT_PROCESSES:
-        return _charge_transfer_participants(reaction, candidates, pattern, evidence, aliases)
+        return _charge_transfer_participants(
+            reaction, participant_states, pattern, evidence, aliases
+        )
     if reaction.process == "penning_ionization":
         offers = [
-            (donor, target, ion, matched)
+            (donor, target, ion, ground, matched)
             for roles in process.collision_roles
             for target, ion, donor, ground in (
                 (roles.target, roles.product, roles.partner, roles.partner_product),
             )
-            if candidates.states[target].charge == candidates.states[donor].charge == 0
+            if participant_states[target].charge == participant_states[donor].charge == 0
             and all(
-                candidates.states[name].state.kind == "ground" for name in (target, ion, ground)
+                participant_states[name].state.kind == "ground" for name in (target, ion, ground)
             )
             and all(
-                candidates.states[name].phase == "gas"
-                and candidates.states[name].state.scope in {"level", "term"}
+                participant_states[name].phase == "gas"
+                and participant_states[name].state.scope in {"level", "term"}
                 for name in (target, ion, donor, ground)
             )
             and endpoint_structure_matches(
-                physical_state_key(candidates.states[donor]),
-                physical_state_key(candidates.states[ground]),
+                physical_state_key(participant_states[donor]),
+                physical_state_key(participant_states[ground]),
             )
             if (
                 matched := _charge_endpoint_evidence(
-                    candidates.states[target],
-                    candidates.states[ion],
+                    participant_states[target],
+                    participant_states[ion],
                     evidence.get(target),
                     "ionization_energy_eV",
                     aliases,
-                    candidates.states,
+                    participant_states,
                 )
             )
             is not None
         ]
         if len(offers) == 1:
-            donor, target, ion, matched = offers[0]
+            donor, target, ion, ground, matched = offers[0]
+            donor_evidence = paired_property_evidence(
+                evidence.get(donor, StateEvidence("none", ())),
+                "excitation_energy_eV",
+                donor,
+                ground,
+                aliases,
+            )
             return _RelationParticipants(
                 pattern,
                 penning_pair=(donor, target),
-                scoped_evidence={target: matched},
-                charge_partners={target: ion},
+                scoped_evidence={target: matched, donor: donor_evidence},
+                related_states={target: ion, donor: ground},
             )
     return _RelationParticipants(pattern)
 
 
-def assess_thermochemistry(
+def assess_energy_relation(
     reaction: ReactionCandidate,
-    candidates: CandidateSet,
+    participant_states: Mapping[str, StateCandidate],
     state_evidence: dict[str, StateEvidence],
     reaction_evidence: ReactionEvidence,
-    conditions: Conditions,
     *,
     conservation: Assessment,
     process: ProcessMatch,
@@ -839,32 +896,137 @@ def assess_thermochemistry(
 ) -> tuple[Assessment, dict[str, float]]:
     """Assess declared energy relations from explicit equation and process facts."""
     proposition, scope = energy_relation(reaction.process)
+    if reaction.process == "penning_ionization" and collision is not None:
+        proposition = "penning_energy_requirement"
+        scope = "Internal and specified collision energy cover the Penning ionization requirement."
     if conservation.verdict == VERDICT_FAIL:
-        reason = "reaction thermochemistry requires a conserved equation"
+        reason = "reaction energy relation requires a conserved equation"
         return (
             Assessment(
                 VERDICT_NA,
                 ("assessment:conservation",),
                 reason,
                 proposition=proposition,
-                scope="Thermochemistry of conserved reaction equations.",
+                scope="Energy declarations for conserved reaction equations.",
             ),
             {},
         )
     participants = _relation_participants(
-        reaction, candidates, process, state_evidence, related_aliases
+        reaction, participant_states, process, state_evidence, related_aliases
     )
     state_evidence = state_evidence | participants.scoped_evidence
-    source_values, source_conflicts = _source_energy_values(reaction, candidates, reaction_evidence)
+    selection = reaction_evidence.selection
+    requests = [
+        DataRequest(state, quantity, related_state=participants.related_states.get(state))
+        for state, quantity in _relation_energy_quantities(reaction, participants).items()
+    ]
+    if reaction.process in CHARGE_DEFECT_PROCESSES:
+        requests.append(DataRequest(reaction.id, "state_energy_difference_eV"))
+    rules: list[tuple[DataRequest, QuantitySelection]] = [
+        (req, rule)
+        for req in requests
+        if selection and (rule := selection.for_request(req)) and rule.judge_by
+    ]
+
+    def compare(
+        states: dict[str, StateEvidence], channel: ReactionEvidence
+    ) -> tuple[Assessment, dict[str, float]]:
+        return _compare_energy_declarations(
+            reaction,
+            participant_states,
+            participants,
+            states,
+            channel,
+            collision,
+            proposition,
+            scope,
+        )
+
+    if not rules or selection is None:
+        return compare(state_evidence, reaction_evidence)
+    return _assess_method_comparisons(
+        reaction, rules, selection, state_evidence, reaction_evidence, compare
+    )
+
+
+def _assess_method_comparisons(
+    reaction: ReactionCandidate,
+    rules: list[tuple[DataRequest, QuantitySelection]],
+    selection: DataSelection,
+    state_evidence: dict[str, StateEvidence],
+    reaction_evidence: ReactionEvidence,
+    compare: Callable[
+        [dict[str, StateEvidence], ReactionEvidence], tuple[Assessment, dict[str, float]]
+    ],
+) -> tuple[Assessment, dict[str, float]]:
+    # Each constituent quantity carries its own policy. The charge-exchange comparison,
+    # the largest existing one, has at most three independently routed quantities.
+    comparisons = {}
+    for assignment in product(*(rule.enabled_methods for _, rule in rules)):
+        states, channel = state_evidence.copy(), reaction_evidence
+        for (req, rule), method in zip(rules, assignment, strict=True):
+            probe = selection.with_request(req, replace(rule, judge_by=method)).for_leaf(req)
+            if req.target == reaction.id:
+                channel = replace(channel, selection=probe)
+            elif req.target in states:
+                states[req.target] = replace(states[req.target], selection=probe)
+        comparisons[assignment] = compare(states, channel)
+    eligible = [
+        assignment
+        for assignment in comparisons
+        if all(
+            rule.judge_by in (method, "either")
+            for (_, rule), method in zip(rules, assignment, strict=True)
+        )
+    ]
+    # An unresolved alternative prevents rejection of the existential proposition.
+    order = (VERDICT_PASS, VERDICT_UNKNOWN, VERDICT_NA, VERDICT_FAIL)
+    chosen = min(
+        eligible,
+        key=lambda a: (order.index(comparisons[a][0].verdict), tuple(m != "reference" for m in a)),
+    )
+    claim, values = comparisons[chosen]
+    decisive = claim.verdict in (VERDICT_PASS, VERDICT_FAIL)
+    if all(len(set(a)) == 1 for a in comparisons):
+        verdicts = {a[0]: item.verdict for a, (item, _) in comparisons.items()}
+        return replace(
+            claim, method_verdicts=verdicts, selected_method=chosen[0] if decisive else None
+        ), values
+    comparison_rows = tuple(
+        {
+            "inputs": [
+                {"request": req.document(), "method": method}
+                for (req, _), method in zip(rules, a, strict=True)
+            ],
+            "verdict": item.verdict,
+            "selected": decisive and a == chosen,
+        }
+        for a, (item, _) in comparisons.items()
+    )
+    return replace(claim, method_comparisons=comparison_rows), values
+
+
+def _compare_energy_declarations(
+    reaction: ReactionCandidate,
+    participant_states: Mapping[str, StateCandidate],
+    participants: _RelationParticipants,
+    state_evidence: dict[str, StateEvidence],
+    reaction_evidence: ReactionEvidence,
+    collision: CollisionCondition | None,
+    proposition: str,
+    scope: str,
+) -> tuple[Assessment, dict[str, float]]:
+    source_values, source_conflicts, source_labels = _source_energy_values(
+        reaction, participant_states, reaction_evidence
+    )
     result, values = _assess_energy_relation(
         reaction,
-        candidates,
         participants,
         state_evidence,
         reaction_evidence,
-        conditions,
         source_values,
         source_conflicts,
+        source_labels,
         collision,
     )
     conflicts = tuple(
@@ -880,7 +1042,7 @@ def assess_thermochemistry(
             result,
             message=result.message
             + "; conflicting declarations or invalid values excluded from quantities: "
-            + ", ".join(conflicts),
+            + ", ".join(sorted(conflicts)),
         )
     requirements = result.requirements
     if result.verdict == VERDICT_UNKNOWN and not requirements:
@@ -938,14 +1100,14 @@ def _ionization_requirements(
         )
     requirements: list[Requirement] = []
     parent_id = target.id
-    parent = _preferred_state(parent_id, states)
+    parent = _energy_record(states.get(parent_id), "ionization_energy_eV")
     if parent is None or _selected_eV_value(parent, "ionization_energy_eV") is None:
         requirements.extend(
             energy_requirements(
                 parent_id,
                 states.get(parent_id),
                 "ionization_energy_eV",
-                related_state=participants.charge_partners.get(parent_id),
+                related_state=participants.related_states.get(parent_id),
             )
         )
     if not reaction_quantity_offers(evidence, "threshold_eV"):
@@ -981,7 +1143,7 @@ def _channel_energy_requirements(
                 "source_selection",
                 reaction_id,
                 quantity,
-                "choose an eligible record or relax data_selection; qualified declarations "
+                "choose an eligible record or relax data.selection; qualified declarations "
                 "are excluded by the requested record or only restrictions",
                 data_request=request,
             ),
@@ -1096,7 +1258,7 @@ def _relation_requirements(
                 parents[0],
                 states.get(parents[0]),
                 "electron_affinity_eV",
-                related_state=participants.charge_partners.get(parents[0]),
+                related_state=participants.related_states.get(parents[0]),
             )
         if len(parents) == 1:
             # A phase-specific model can be required even when the gas pattern fails.
@@ -1143,14 +1305,14 @@ def _charge_transfer_requirements(
         return participants.charge_requirements
     requirements: list[Requirement] = []
     for state_id, name in _relation_energy_quantities(reaction, participants).items():
-        record = _preferred_state(state_id, states)
+        record = _energy_record(states.get(state_id), name)
         if record is None or _selected_eV_value(record, name) is None:
             requirements.extend(
                 energy_requirements(
                     state_id,
                     states.get(state_id),
                     name,
-                    related_state=participants.charge_partners.get(state_id),
+                    related_state=participants.related_states.get(state_id),
                 )
             )
     if not reaction_quantity_offers(evidence, "delta_e_eV"):
@@ -1167,34 +1329,33 @@ def _charge_transfer_requirements(
 
 def _assess_energy_relation(
     reaction: ReactionCandidate,
-    candidates: CandidateSet,
     participants: _RelationParticipants,
     state_evidence: dict[str, StateEvidence],
     reaction_evidence: ReactionEvidence,
-    conditions: Conditions,
     source_values: dict[str, float],
     source_conflicts: tuple[str, ...],
+    source_labels: tuple[str, ...],
     collision: CollisionCondition | None,
 ) -> tuple[Assessment, dict[str, float]]:
     """Check comparable energy relations; values alone do not prove occurrence."""
     values = dict(source_values)
-    identity = _identity_energy(reaction, candidates, participants, state_evidence)
-    if identity is not None:
-        values[identity[0]] = identity[1]
-    if reaction.process == "penning_ionization":
-        if collision is None:
-            screening_values = screening_inputs(state_evidence, candidates.states)
-            collision = resolve_collision(
-                reaction,
-                candidates.states,
-                screening_values,
-                conditions,
-                property_issues=_screening_property_issues(
-                    state_evidence,
-                    screening_values,
-                    screening_inputs(state_evidence, candidates.states, apply_selection=False),
-                ),
+    parent = participants.ionization_parent
+    if parent is not None:
+        record = _energy_record(state_evidence.get(parent.id), "ionization_energy_eV")
+        if (
+            record is not None
+            and (ie := _selected_eV_value(record, "ionization_energy_eV")) is not None
+        ):
+            values["ionization_energy_eV"] = ie
+            source_labels = tuple(
+                sorted(
+                    {
+                        *source_labels,
+                        record.properties["ionization_energy_eV"].source or record.label,
+                    }
+                )
             )
+    if reaction.process == "penning_ionization":
         penning, available = _penning_energy_relation(
             reaction, participants, state_evidence, collision
         )
@@ -1208,7 +1369,13 @@ def _assess_energy_relation(
         if conclusion is not None:
             return conclusion, values
     relation = _checked_energy_relation(
-        reaction, participants, values, reaction_evidence, state_evidence, source_conflicts
+        reaction,
+        participants,
+        values,
+        reaction_evidence,
+        state_evidence,
+        source_conflicts,
+        source_labels,
     )
     if relation is not None:
         return relation, values
@@ -1224,7 +1391,7 @@ def _assess_energy_relation(
         note += "; available calculated or declared values are retained independently"
     return Assessment(
         VERDICT_UNKNOWN if requirements else VERDICT_NA,
-        reaction_evidence.sources,
+        source_labels,
         note,
         requirements=requirements,
     ), values
@@ -1232,9 +1399,9 @@ def _assess_energy_relation(
 
 def _source_energy_values(
     reaction: ReactionCandidate,
-    candidates: CandidateSet,
+    participant_states: Mapping[str, StateCandidate],
     evidence: ReactionEvidence,
-) -> tuple[dict[str, float], tuple[str, ...]]:
+) -> tuple[dict[str, float], tuple[str, ...], tuple[str, ...]]:
     """Return usable declarations and the quantities excluded by disagreement.
 
     A relation decides which quantities it needs. A threshold disagreement
@@ -1242,15 +1409,31 @@ def _source_energy_values(
     """
     values = {}
     conflicts = []
-    for attribute, name in (("threshold_eV", "threshold_eV"), ("delta_e_eV", "source_delta_e_eV")):
-        if _reaction_claim_conflicts(evidence, attribute):
+    sources: set[str] = set()
+    declarations = []
+    if reaction.process in {"elastic", "ionization"}:
+        declarations.append(("threshold_eV", "threshold_eV"))
+    if reaction.process == "elastic" or reaction.process in CHARGE_DEFECT_PROCESSES:
+        declarations.append(("delta_e_eV", "source_delta_e_eV"))
+    for attribute, name in declarations:
+        offers = reaction_quantity_offers(evidence, attribute)
+        if matching := _reaction_conflict_sources(evidence, attribute, offers):
             conflicts.append(name)
+            sources.update(matching)
             continue
-        properties = [
-            prop
-            for _, prop in reaction_quantity_offers(evidence, attribute)
-            if prop.value is not None
-        ]
+        sources.update(prop.source or record.label for record, prop in offers)
+        if not offers:
+            # The missing-quantity explanation inspects exact channel declarations
+            # to distinguish absent, excluded and inapplicable inputs.
+            sources.update(
+                prop.source or record.label
+                for record in evidence.exact_records
+                if (prop := record.energy_properties.get(attribute)) is not None
+                and not (
+                    attribute == "delta_e_eV" and prop.definition == TOTAL_INTERNAL_STATE_DIFFERENCE
+                )
+            )
+        properties = [prop for _, prop in offers if prop.value is not None]
         declared = {
             energy_eV(prop.value, prop.unit) for prop in properties if prop.value is not None
         }
@@ -1264,16 +1447,20 @@ def _source_energy_values(
         elif choices:
             value = min(choices)
             if attribute == "delta_e_eV" and endpoint_order_issue(
-                physical_coefficients(net_stoichiometry(reaction), candidates.states),
+                physical_coefficients(net_stoichiometry(reaction), participant_states),
                 value,
             ):
                 conflicts.append(name)
                 continue
             values[name] = value
-    return values, tuple(conflicts)
+    return values, tuple(conflicts), tuple(sorted(sources))
 
 
-def _reaction_claim_conflicts(evidence: ReactionEvidence, claim: str) -> bool:
+def _reaction_conflict_sources(
+    evidence: ReactionEvidence,
+    claim: str,
+    selected: list[tuple[ReactionRecord, Property]] | None = None,
+) -> tuple[str, ...]:
     """A record-ID collision or stated conflict affects only its reviewed claims.
 
     Acquisition-only changes compare equal through the common scientific
@@ -1285,11 +1472,10 @@ def _reaction_claim_conflicts(evidence: ReactionEvidence, claim: str) -> bool:
         if evidence.selection
         else None
     )
-    if claim in {"threshold_eV", "delta_e_eV"} and policy is not None:
+    if selected is not None and policy is not None:
         # Numerical choice neither selects nor reviews the independent channel
         # assertion. Record-ID collisions are checked within this quantity's
         # qualified, explicitly selected alternatives.
-        selected = reaction_quantity_offers(evidence, claim)
         records = competing_reaction_records(
             (*evidence.records, *evidence.related_channel_records), claim, policy, selected
         )
@@ -1318,14 +1504,24 @@ def _reaction_claim_conflicts(evidence: ReactionEvidence, claim: str) -> bool:
             for record in (*evidence.records, *evidence.related_channel_records)
             if record.id in identifiers and _reaction_claim_relevant(record, claim)
         ]
-    if any(_reaction_claim_explicit_conflict(record, claim) for record in qualified):
-        return True
     declared: dict[str, ReactionRecord] = {}
+    conflicts = set()
     for record in qualified:
-        if record.id in declared and not _reaction_claims_equal(declared[record.id], record, claim):
-            return True
-        declared[record.id] = record
-    return False
+        first = declared.setdefault(record.id, record)
+        if _reaction_claim_explicit_conflict(record, claim) or (
+            first is not record and not _reaction_claims_equal(first, record, claim)
+        ):
+            conflicts.add(record.id)
+    return tuple(
+        sorted(
+            {
+                (prop.source if (prop := record.energy_properties.get(claim)) is not None else None)
+                or record.label
+                for record in qualified
+                if record.id in conflicts
+            }
+        )
+    )
 
 
 def _reaction_claims_equal(first: ReactionRecord, second: ReactionRecord, claim: str) -> bool:
@@ -1451,8 +1647,8 @@ def _checked_energy_relation(
     reaction_evidence: ReactionEvidence,
     state_evidence: dict[str, StateEvidence],
     source_conflicts: tuple[str, ...],
+    sources: tuple[str, ...],
 ) -> Assessment | None:
-    sources = reaction_evidence.sources
     if reaction.process == "ionization":
         parent = participants.ionization_parent
         if "threshold_eV" in source_conflicts:
@@ -1580,7 +1776,7 @@ def _charge_defect_input_requirements(
             state_id,
             evidence.get(state_id),
             name,
-            related_state=participants.charge_partners.get(state_id),
+            related_state=participants.related_states.get(state_id),
         )
     )
     return missing or (
@@ -1807,10 +2003,10 @@ def _reaction_evidence_support(
                 ),
             ),
         )
-    if _reaction_claim_conflicts(evidence, "channel_assertion"):
+    if conflicts := _reaction_conflict_sources(evidence, "channel_assertion"):
         return Assessment(
             VERDICT_UNKNOWN,
-            evidence.sources,
+            conflicts,
             "matching channel assertions have conflicting scientific declarations",
             requirements=(
                 Requirement(
@@ -1925,8 +2121,8 @@ def _reaction_evidence_support(
     )
 
 
-def kinetics_assessment(use: DataUse) -> Assessment:
-    verdict = coefficient_availability_verdict(use.status, (item.status for item in use.datasets))
+def coefficient_assessment(use: DataUse) -> Assessment:
+    verdict = quantity_availability_verdict(use.status, (item.status for item in use.datasets))
     basis = (
         (use.dataset_id,)
         if use.dataset_id is not None
@@ -1946,45 +2142,9 @@ def kinetics_assessment(use: DataUse) -> Assessment:
     )
 
 
-def _identity_energy(
-    reaction: ReactionCandidate,
-    candidates: CandidateSet,
-    participants: _RelationParticipants,
-    evidence: dict[str, StateEvidence],
-) -> tuple[str, float] | None:
-    if reaction.process == "ionization":
-        parent = participants.ionization_parent
-        record = _preferred_state(parent.id, evidence) if parent is not None else None
-        value = _selected_eV_value(record, "ionization_energy_eV") if record is not None else None
-        return None if value is None else ("ionization_energy_eV", value)
-    heavy_reactants = [term.species for term in reaction.reactants if term.species != ELECTRON]
-    if len(heavy_reactants) != 1:
-        return None
-    reactant_id = heavy_reactants[0]
-    reactant = candidates.states[reactant_id]
-    products = [
-        candidates.states[term.species]
-        for term in reaction.products
-        if term.species != ELECTRON
-        and candidates.states[term.species].composition == reactant.composition
-        and candidates.states[term.species].phase == reactant.phase
-        and candidates.states[term.species].structure == reactant.structure
-    ]
-    record = _preferred_state(reactant_id, evidence)
-    if record is None or reactant.state.kind != "ground":
-        return None
-    if any(product.charge == reactant.charge + 1 for product in products):
-        value = _selected_eV_value(record, "ionization_energy_eV")
-        return None if value is None else ("ionization_energy_eV", value)
-    if any(product.charge == reactant.charge - 1 for product in products):
-        value = _selected_eV_value(record, "electron_affinity_eV")
-        return None if value is None else ("electron_affinity_eV", value)
-    return None
-
-
 def _electron_charge_participants(
     reaction: ReactionCandidate,
-    candidates: CandidateSet,
+    participant_states: Mapping[str, StateCandidate],
     pattern: bool | None,
     evidence: dict[str, StateEvidence],
     aliases: Mapping[str, str] | None,
@@ -1999,10 +2159,10 @@ def _electron_charge_participants(
     if reaction.family != "electron" or pattern is not True:
         return _RelationParticipants(pattern)
     parent = next(
-        candidates.states[term.species] for term in reaction.reactants if term.species != ELECTRON
+        participant_states[term.species] for term in reaction.reactants if term.species != ELECTRON
     )
     product = next(
-        candidates.states[term.species] for term in reaction.products if term.species != ELECTRON
+        participant_states[term.species] for term in reaction.products if term.species != ELECTRON
     )
     if parent.state.kind != "ground" or product.state.scope not in {"level", "term"}:
         return _RelationParticipants(pattern)
@@ -2018,14 +2178,14 @@ def _electron_charge_participants(
     )
     quantity = "ionization_energy_eV" if ionization else "electron_affinity_eV"
     matched = _charge_endpoint_evidence(
-        parent, ground, evidence.get(parent.id), quantity, aliases, candidates.states
+        parent, ground, evidence.get(parent.id), quantity, aliases, participant_states
     )
     return (
         _RelationParticipants(
             pattern,
             ionization_parent=parent if ionization else None,
             scoped_evidence={parent.id: matched},
-            charge_partners={parent.id: ground.id} if ground.id in candidates.states else {},
+            related_states={parent.id: ground.id} if ground.id in participant_states else {},
         )
         if matched is not None
         else _RelationParticipants(pattern)
@@ -2085,7 +2245,7 @@ def _attachment_feasibility(
     )
     if parent is None:
         return None
-    record = _preferred_state(parent, evidence)
+    record = _energy_record(evidence.get(parent), "electron_affinity_eV")
     matched = evidence.get(parent)
     if matched is None:
         return None
@@ -2102,7 +2262,7 @@ def _attachment_feasibility(
             binding,
             message=binding.message + "; stabilization, rate and occurrence are undetermined",
         )
-    if binding.verdict == VERDICT_UNKNOWN:
+    if binding.verdict == VERDICT_UNKNOWN and not binding.requirements:
         binding = replace(
             binding,
             requirements=energy_requirements(
@@ -2129,17 +2289,17 @@ def _charge_transfer_feasibility(
     ion, donor_state, acceptor_state = pair
     if donor_state.key == acceptor_state.key:
         return ("charge_transfer_energy_defect_eV", 0.0, None)
-    donor = _preferred_state(donor_state.id, evidence)
-    acceptor = _preferred_state(acceptor_state.id, evidence)
+    property_name = "ionization_energy_eV" if ion.charge > 0 else "electron_affinity_eV"
+    donor = _energy_record(evidence.get(donor_state.id), property_name)
+    acceptor = _energy_record(evidence.get(acceptor_state.id), property_name)
     if donor is None or acceptor is None:
         return None
-    property_name = "ionization_energy_eV" if ion.charge > 0 else "electron_affinity_eV"
     return _charge_transfer_declared_defect(reaction, donor, acceptor, property_name)
 
 
 def _charge_transfer_participants(
     reaction: ReactionCandidate,
-    candidates: CandidateSet,
+    participant_states: Mapping[str, StateCandidate],
     pattern: bool | None,
     evidence: dict[str, StateEvidence],
     aliases: Mapping[str, str] | None,
@@ -2162,7 +2322,7 @@ def _charge_transfer_participants(
         ),
     )
     participants = [
-        candidates.states[term.species]
+        participant_states[term.species]
         for term in (*reaction.reactants, *reaction.products)
         if term.species != ELECTRON
     ]
@@ -2178,25 +2338,25 @@ def _charge_transfer_participants(
         or any(term.n != 1 for term in (*reaction.reactants, *reaction.products))
     ):
         return _RelationParticipants(pattern, charge_requirements=unsupported)
-    reactants = [candidates.states[term.species] for term in reaction.reactants]
+    reactants = [participant_states[term.species] for term in reaction.reactants]
     ion = next((state for state in reactants if state.charge), None)
     target = next((state for state in reactants if state.charge == 0), None)
     if ion is None or target is None or abs(ion.charge) != 1:
         return _RelationParticipants(pattern, charge_requirements=unsupported)
-    products = [candidates.states[term.species] for term in reaction.products]
+    products = [participant_states[term.species] for term in reaction.products]
     donor = next((state for state in products if state.charge == 0), None)
     product = next((state for state in products if state.charge == ion.charge), None)
     if donor is None or product is None:
         return _RelationParticipants(pattern, charge_requirements=unsupported)
     name = "ionization_energy_eV" if ion.charge > 0 else "electron_affinity_eV"
     scoped = {}
-    charge_partners = {}
+    related_states = {}
     for neutral, charged, start in ((donor, ion, ion), (target, product, target)):
         requires_name = charge_pair_requires_name(neutral, charged, name)
         if requires_name is None:
             return _RelationParticipants(pattern, charge_requirements=unsupported)
         matched = _charge_endpoint_evidence(
-            neutral, charged, evidence.get(neutral.id), name, aliases, candidates.states
+            neutral, charged, evidence.get(neutral.id), name, aliases, participant_states
         )
         if matched is None:
             return _RelationParticipants(
@@ -2212,12 +2372,12 @@ def _charge_transfer_participants(
                 ),
             )
         scoped[neutral.id] = matched
-        charge_partners[neutral.id] = charged.id
+        related_states[neutral.id] = charged.id
     return _RelationParticipants(
         pattern,
         charge_pair=(ion, donor, target),
         scoped_evidence=scoped,
-        charge_partners=charge_partners,
+        related_states=related_states,
     )
 
 
@@ -2266,7 +2426,7 @@ def _penning_energy_relation(
     reaction: ReactionCandidate,
     participants: _RelationParticipants,
     evidence: dict[str, StateEvidence],
-    collision: CollisionCondition,
+    collision: CollisionCondition | None,
 ) -> tuple[Assessment, dict[str, float]]:
     """Check N* + M -> N(ground) + M+(ground) + e energy declarations.
 
@@ -2277,9 +2437,9 @@ def _penning_energy_relation(
     envelope of independent declarations, without assuming error correlations.
     """
     outside = (
-        None
-        if collision.matched
-        else Assessment(VERDICT_NA, (), COLLISION_CONDITION_NOT_APPLICABLE)
+        Assessment(VERDICT_NA, (), collision.point_exclusion.reason)
+        if collision is not None and collision.point_exclusion is not None
+        else None
     )
     pair = participants.penning_pair
     if pair is None:
@@ -2303,8 +2463,8 @@ def _penning_energy_relation(
             ),
         ), {}
     excited_id, target_id = pair
-    excited_record = _preferred_state(excited_id, evidence)
-    target_record = _preferred_state(target_id, evidence)
+    excited_record = _energy_record(evidence.get(excited_id), "excitation_energy_eV")
+    target_record = _energy_record(evidence.get(target_id), "ionization_energy_eV")
     excitation = (
         None
         if excited_record is None
@@ -2340,7 +2500,7 @@ def _penning_energy_relation(
                 state_id,
                 evidence.get(state_id),
                 name,
-                related_state=participants.charge_partners.get(state_id),
+                related_state=participants.related_states.get(state_id),
             )
         )
         return Assessment(
@@ -2406,7 +2566,7 @@ def _penning_energy_relation(
 
 def _penning_budget(
     reaction: ReactionCandidate,
-    collision: CollisionCondition,
+    collision: CollisionCondition | None,
     excitation_bounds: tuple[float, float],
     ionization_bounds: tuple[float, float],
     basis: tuple[str, ...],
@@ -2414,14 +2574,14 @@ def _penning_budget(
 ) -> Assessment:
     # Nonnegative kinetic energy can only help the lower bound. A failed
     # conversion of a supplied condition cannot be treated as zero energy.
-    if collision.relative_eV is None and collision.requirements:
+    if collision is not None and collision.relative_eV is None and collision.requirements:
         return Assessment(
             VERDICT_UNKNOWN,
             basis,
             calculation_reason(collision.requirements),
             requirements=collision.requirements,
         )
-    kinetic = collision.relative_eV or 0.0
+    kinetic = (collision.relative_eV if collision else None) or 0.0
     lower = excitation_bounds[0] + kinetic - ionization_bounds[1]
     upper = excitation_bounds[1] + kinetic - ionization_bounds[0]
     if not isfinite(lower) or not isfinite(upper):
@@ -2446,6 +2606,8 @@ def _penning_budget(
         "Declared energy consistency; confidence, correlations, collision-"
         "energy uncertainty, probability and occurrence are undetermined."
     )
+    if collision is None:
+        scope = "Internal excitation and ionization energies only; kinetic energy is not included."
     if not has_uncertainty:
         scope += (
             " Undeclared measurement uncertainties permit a nominal comparison only"
@@ -2460,7 +2622,7 @@ def _penning_budget(
             scope=scope,
         )
     if (
-        collision.relative_eV is not None
+        (collision is None or collision.relative_eV is not None)
         and upper < 0.0
         and not isclose(
             excitation_bounds[1] + kinetic, ionization_bounds[0], rel_tol=1e-12, abs_tol=0.0
@@ -2469,8 +2631,13 @@ def _penning_budget(
         return Assessment(
             VERDICT_FAIL,
             basis,
-            relationship + ": specified collision energy is below the Penning energy "
-            "requirement throughout that range" + note,
+            relationship
+            + (
+                ": internal excitation alone cannot supply the ionization energy"
+                if collision is None
+                else ": the specified collision energy is insufficient throughout that range"
+            )
+            + note,
             scope=scope,
         )
     return Assessment(
@@ -2479,7 +2646,7 @@ def _penning_budget(
         relationship
         + (
             ": collision energy is needed to test this internal-energy deficit"
-            if upper < 0.0 and collision.relative_eV is None
+            if upper < 0.0 and collision is not None and collision.relative_eV is None
             else ": the energy requirement is unresolved within uncertainty or unit-conversion "
             "precision"
         )
@@ -2492,7 +2659,7 @@ def _penning_budget(
                 "collision_energy_eV",
                 "provide a specified collision energy to test this internal-energy deficit",
             )
-            if upper < 0.0 and collision.relative_eV is None
+            if upper < 0.0 and collision is not None and collision.relative_eV is None
             else Requirement(
                 "source_information",
                 reaction.id,
@@ -2506,39 +2673,15 @@ def _penning_budget(
     )
 
 
-def _preferred_state(
-    state_id: str | None,
-    evidence: dict[str, StateEvidence],
-) -> StateRecord | None:
-    if state_id is None:
+def _energy_record(evidence: StateEvidence | None, quantity: str) -> StateRecord | None:
+    """Keep the actual record selected for this energy and its own provenance."""
+    if evidence is None or evidence.match != "exact":
         return None
-    matched = evidence.get(state_id)
-    if matched is None or matched.match != "exact" or matched.preferred is None:
+    offers = property_offers(evidence, quantity)
+    if not offers or property_declarations_conflict(quantity, [prop for _, prop in offers]):
         return None
-    properties: dict[str, Property] = {}
-    names = {name for record in matched.records for name in record.properties}
-    if matched.selection is not None:
-        names.update(
-            name
-            for name in set(matched.selection.quantities)
-            | set(matched.selection.targets.get(state_id, {}))
-            if name.endswith("_eV")
-        )
-    for name in names:
-        if name == FORMATION_ENTHALPY:
-            continue
-        offered = property_offers(matched, name)
-        compared = [prop for _, prop in offered]
-        if not compared or property_declarations_conflict(name, compared):
-            continue
-        _, properties[name] = min(offered, key=preferred_property_key)
-    thermos = thermo_offers(matched)
-    thermo = None
-    if thermos and len({thermo_physical_key(item) for _, item in thermos}) == 1:
-        _, thermo = min(thermos, key=preferred_thermo_key)
-    # This is an aggregate, not one raw declaration. Its selected energy
-    # A selected quantity keeps its own declaration and qualification.
-    return replace(matched.preferred, properties=properties, thermo=thermo)
+    record, _ = min(offers, key=preferred_property_key)
+    return record
 
 
 def _relation_energy_quantities(
@@ -2547,6 +2690,8 @@ def _relation_energy_quantities(
 ) -> dict[str, str]:
     if matched.charge_pair is not None:
         ion, donor, target = matched.charge_pair
+        if donor.key == target.key:
+            return {}
         name = "ionization_energy_eV" if ion.charge > 0 else "electron_affinity_eV"
         return {donor.id: name, target.id: name}
     if matched.penning_pair is not None:

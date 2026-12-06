@@ -58,7 +58,7 @@ def structure_input(
             continue
         if bound is not None:
             offers.setdefault(physical_state_id(bound.id), []).append(record)
-    if policy is not None and offers:
+    if policy is not None and policy.mode == "prefer" and offers:
         best = min(_rank(record, policy) for records in offers.values() for record in records)
         offers = {
             graph: [record for record in records if _rank(record, policy) == best]
@@ -177,17 +177,17 @@ def _unavailable(request: DataRequest, status: str, reason: str) -> dict:
     }
 
 
-def resolve_structures(case: Case, catalog: EvidenceCatalog) -> tuple[Case, dict[str, dict]]:
+def resolve_structures(
+    case: Case, catalog: EvidenceCatalog, selection: DataSelection
+) -> tuple[Case, dict[str, dict]]:
     """Resolve only explicitly requested source inputs; never change the catalog."""
-    structures = dict(case.structures)
+    resolved = {}
     outcomes = {}
     for target, value in case.structures.items():
         if not isinstance(value, StructureReference):
             continue
-        result = structure_input(
-            DataRequest(target, "structure_identity"), catalog, case.data_selection
-        )
+        result = structure_input(DataRequest(target, "structure_identity"), catalog, selection)
         outcomes[target] = result
         if result["status"] == "available":
-            structures[target] = result["smiles"]
-    return replace(case, structures=structures), outcomes
+            resolved[target] = result["smiles"]
+    return (replace(case, structures=case.structures | resolved) if resolved else case), outcomes

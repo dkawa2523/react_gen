@@ -3,14 +3,12 @@
 from reactgen import export
 from reactgen.assessment import evaluate
 from reactgen.case import Case, Conditions
-from reactgen.data_requests import DataRequest, baseline_quantity_index, bound_request, is_baseline
+from reactgen.data_requests import DataRequest, baseline_quantity_index, is_baseline
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate
 from reactgen.generate import expand
 from reactgen.model import CandidateSet, QuantityCalculation, StateCandidate
 from reactgen.quantities import resolve
 from reactgen.records import StateRecord, calculation_record_reference
-
-_MISSING = object()
 
 
 def expand_case(case: Case, *, known_states: tuple[StateCandidate, ...] = ()) -> CandidateSet:
@@ -56,21 +54,12 @@ def record_for_use(catalog, declaration):
     return next(record for record in records if calculation_record_reference(record) == reference)
 
 
-def quantity_payload(evaluation, target, quantity, *, default=_MISSING):
-    request = bound_request(DataRequest(target, quantity), evaluation.conditions)
-    if request.key not in evaluation.quantity_results and default is not _MISSING:
-        return default
-    if request.key not in evaluation.quantity_results:
-        context = evaluation.reaction_context
-        assert context is not None
-        resolve(
-            request,
-            candidates=context.candidates,
-            evaluation=evaluation,
-            catalog=context.catalog,
-            conditions=evaluation.conditions,
-        )
-    return evaluation.quantity_results[request.key].payload
+def quantity_payload(evaluation, target, quantity):
+    return resolve(
+        DataRequest(target, quantity),
+        evaluation=evaluation,
+        conditions=evaluation.conditions,
+    ).payload
 
 
 def calculation_payloads(evaluation, target=None):

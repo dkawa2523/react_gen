@@ -131,6 +131,7 @@ records:
   record_id: local-state:6bba39f208e81803c69c
   review_scope:
   - state_existence
+  - electronic_state_assignment
   - excitation_energy_eV
   source:
     citation: NIST ASD 5.12, O I 1D J=2, g=5, 1.9673642 eV relative to 3P2 ground;

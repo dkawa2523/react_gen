@@ -16,7 +16,7 @@ from reactgen.model import CandidateSet, ReactionCandidate, Term
 from reactgen.pipeline import analyze
 from reactgen.quantities import resolve
 from reactgen.records import FormationReference, Property, SourceRef, StateRecord, Thermo
-from reactgen.selection import STATE_QUANTITIES, DataSelection
+from reactgen.selection import STATE_QUANTITIES, DataSelection, QuantitySelection
 
 
 def policy(quantity="enthalpy_formation_eV", **options):
@@ -84,9 +84,7 @@ def run(records, selection=None, temperature=300, quantities=("delta_h_eV", "del
     for quantity in quantities:
         resolve(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=result,
-            catalog=catalog,
             conditions=conditions,
             selection=selection,
         ).document()
@@ -219,10 +217,19 @@ def test_fixed_state_record_is_explicit_and_does_not_qualify_unreviewed_values()
     assert quantity_payload(selected, "split", "delta_g_eV").status == "computed"
 
 
-def test_fixed_state_record_for_another_quantity_is_an_input_error():
+@pytest.mark.parametrize("scope", ["quantities", "targets", "requests"])
+def test_fixed_state_record_for_another_quantity_is_an_input_error(scope):
     _, (atom, molecule) = inputs()
+    quantity = "ionization_energy_eV"
+    target = molecule.candidate.id
+    choice = {"record": molecule.record_id}
+    settings = {
+        "quantities": {quantity: choice},
+        "targets": {target: {quantity: choice}},
+        "requests": [{"request": {"target": target, "quantity": quantity}, "selection": choice}],
+    }
     with pytest.raises(ValueError, match="another quantity"):
-        run((atom, molecule), policy("ionization_energy_eV", record=molecule.record_id))
+        run((atom, molecule), DataSelection.from_document({scope: settings[scope]}))
 
 
 def test_thermal_model_selection_uses_query_domain_and_preserves_hf():
@@ -388,7 +395,7 @@ def test_unused_or_wrong_target_kind_is_an_analysis_input_error(target, quantity
     request = DataSelection.from_document(
         {"targets": {target: {quantity: {"providers": ["local"]}}}}
     )
-    with pytest.raises(ValueError, match="data_selection target"):
+    with pytest.raises(ValueError, match=r"data\.selection target"):
         analyze(Case("argon", ("Ar",), data_selection=request), EvidenceCatalog())
 
 
@@ -426,14 +433,7 @@ def test_reaction_target_selection_keeps_other_reaction_candidates_independent()
     selected.query(DataRequest(second, "rate_coefficient"))
     assert quantity_payload(selected.evaluation, first, "rate_coefficient").dataset_id == local.id
     assert quantity_payload(selected.evaluation, second, "rate_coefficient").dataset_id == other.id
-    outcome = resolve(
-        DataRequest(first, "rate_coefficient"),
-        candidates=selected.candidates,
-        evaluation=selected.evaluation,
-        catalog=catalog,
-        conditions=case.conditions,
-        selection=request,
-    ).document()
+    outcome = selected.query(DataRequest(first, "rate_coefficient"), selection=request).document()
     assert outcome["selection_policy"] == request.for_quantity("rate_coefficient", first).document()
     assert outcome["selected_record_refs"] == [local.id]
 
@@ -463,3 +463,28 @@ def test_standard_quantity_only_requires_every_contributing_model_source():
     result = quantity_payload(selected, "split", "delta_h_standard_eV")
     assert result.value is None
     assert result.alternatives[0]["value"] is not None
+
+
+@pytest.mark.parametrize("mode", ["only", "prefer"])
+def test_reaction_source_selects_among_qualified_nasa_fits_at_the_same_point(mode):
+    _, (atom, molecule) = inputs()
+    disputed = replace(
+        atom,
+        record_id="other-fit",
+        thermo=replace(
+            atom.thermo,
+            low=(4.5, *atom.thermo.low[1:]),
+            provenance=SourceRef(provider="other"),
+        ),
+    )
+    quantity = "delta_h_standard_eV"
+    valid = quantity_payload(run((atom, molecule), quantities=(quantity,)), "split", quantity)
+    records = (disputed, atom, molecule)
+    unresolved = quantity_payload(run(records, quantities=(quantity,)), "split", quantity)
+    assert unresolved.value is None
+    rules = QuantitySelection(mode=mode, providers=("external",))
+    route = QuantitySelection(judge_by="reference", reference_selection=rules)
+    selection = DataSelection(quantities={quantity: route})
+    selected = quantity_payload(run(records, selection, quantities=(quantity,)), "split", quantity)
+    assert selected.value == pytest.approx(valid.value)
+    assert {term["record_id"] for term in selected.inputs} == {atom.record_id, molecule.record_id}

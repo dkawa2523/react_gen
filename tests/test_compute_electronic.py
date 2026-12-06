@@ -137,7 +137,7 @@ def test_electronic_preparation_rejects_explicit_model_contradictions(damage):
     else:
         target = request.related_state if damage == "ground_spin" else request.target
         inputs["states"][target]["multiplicity"] = True if damage == "boolean_spin" else 2
-    with pytest.raises(ValueError, match="applies only|requires multiplicity"):
+    with pytest.raises(ValueError, match="applies only|multiplicity"):
         resolver.prepare_jobs("electronic", (request,), inputs)
 
 
@@ -166,12 +166,21 @@ def test_singlet_pi_preparation_validates_its_specific_model_inputs(damage):
 def test_unsupported_electronic_model_allows_a_later_acquisition(tmp_path, monkeypatch):
     request, inputs = _term_inputs({"Ar": 1})
     config = {
-        "case": {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
-        "requirements": {"targets": {"level": request.document()}},
-        "providers": [
-            {"id": "model", "operation": "compute.electronic", "inputs": inputs},
-            {"id": "measurement", "operation": "acquire", "source": "asd"},
-        ],
+        "case": {"gases": ["Ar"]},
+        "exploration": {"families": []},
+        "assessments": [],
+        "data": {
+            "operations": [
+                {
+                    "id": "model",
+                    "operation": "compute.electronic",
+                    "inputs": inputs,
+                    "for": ["delivery"],
+                },
+                {"id": "measurement", "operation": "acquire", "source": "asd", "for": ["delivery"]},
+            ]
+        },
+        "delivery": {"quantities": {"targets": {"level": request.document()}}},
     }
     path = tmp_path / "config.yaml"
     path.write_text(yamlio.dump(config), encoding="utf-8")

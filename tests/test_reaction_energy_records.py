@@ -6,7 +6,7 @@ import pytest
 
 from reactgen import yamlio
 from reactgen.chemistry import candidate_state
-from reactgen.evidence import EvidenceCatalog, snapshot_reaction
+from reactgen.evidence import EvidenceCatalog
 from reactgen.records import (
     Property,
     ReactionRecord,
@@ -16,6 +16,7 @@ from reactgen.records import (
     normalized_reaction_record,
     normalized_state_record,
     normalized_thermo,
+    parse_reaction_record,
     reaction_record_payload,
 )
 from reactgen.registry import Registry
@@ -211,7 +212,7 @@ def test_registry_top_channel_uses_independent_energy_and_portable_roundtrip(tmp
     channel = Registry.load(root).channels[("electron", "e", "Ar")][0]
     assert channel.energy_properties == record.energy_properties
     assert "threshold_eV" not in asdict(channel)
-    restored = snapshot_reaction(
+    restored = parse_reaction_record(
         reaction_record_payload(record), datasets=(), preserved_record_id=True
     )
     assert restored is not None

@@ -24,12 +24,14 @@ from reactgen.calculation_originals import (
 )
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_equation, parse_state_id
+from reactgen.data_requests import RRHO_STATE_POINTS
 from reactgen.electronic_checks import checked_electronic_quantity
 from reactgen.model import Requirement, StateCandidate
 from reactgen.records import (
     ReactionObservable,
     ReactionRecord,
     StateRecord,
+    ThermalStateProperty,
     calculation_record_reference,
     normalized_property,
 )
@@ -41,7 +43,7 @@ from reactgen.stationary_models import (
     zero_point_eV,
 )
 from reactgen.structure import physical_equation_key, physical_state_key
-from reactgen.thermo import rrho
+from reactgen.thermo import rrho, rrho_endpoint, rrho_reaction_difference
 from reactgen.units import energy_eV
 
 
@@ -66,7 +68,7 @@ def _unsupported_calculation_model(
             "electron_affinity_eV",
             "enthalpy_formation_eV",
         },
-        "gas_phase_rrho": {"delta_h_standard_eV", "delta_g_standard_eV"},
+        "gas_phase_rrho": {"delta_h_standard_eV", "delta_g_standard_eV", *RRHO_STATE_POINTS},
         "gas_state_levels": {"excitation_energy_eV"},
         "gas_phase_electronic_terms": {"excitation_energy_eV"},
         "gas_phase_mapped_barriers": {
@@ -366,6 +368,29 @@ def _checked_derived_quantities(
         job = reports.get(cast(dict, original)["sha256"], {}) if has_asset(original, assets) else {}
         if _parent_input_issue(job, reference):
             return frozenset()
+        if collection == "gas_phase_rrho" and isinstance(record, StateRecord):
+            if _thermal_input_issue(job, report, endpoints, stage, state_aliases=state_aliases):
+                return frozenset()
+            target = record.candidate.id
+            point = report.get("states", {}).get(target)
+            endpoint = _checked_endpoint(endpoints, target, stage, assets, reports)
+            if (
+                not isinstance(point, dict)
+                or endpoint is None
+                or not _checked_rrho_point(point, endpoint, report)
+            ):
+                return frozenset()
+            conditions = {k: report[k] for k in ("temperature_K", "standard_pressure_Pa")}
+            return frozenset(
+                key
+                for key, (field, unit) in RRHO_STATE_POINTS.items()
+                if isinstance(prop := record.properties.get(key), ThermalStateProperty)
+                and prop.method == "calculated"
+                and prop.unit == unit
+                and prop.definition == "gas_ideal_rrho"
+                and prop.value == point[field]
+                and asdict(prop.point_conditions) == conditions
+            )
         if collection == "gas_phase_rrho" and isinstance(record, ReactionRecord):
             return _checked_thermal_quantities(
                 record, report, endpoints, stage, assets, job, reports, state_aliases=state_aliases
@@ -390,6 +415,11 @@ def _derived_report_matches(
     original = declaration.get("input")
     if not has_asset(original, assets):
         return False
+    if record.provenance.collection == "gas_phase_rrho" and isinstance(record, StateRecord):
+        return original == report.get("input") and declaration.get("calculation") == {
+            "model": report.get("model"),
+            "endpoint_report": report.get("endpoint_report"),
+        }
     if isinstance(record, ReactionRecord):
         return (
             original == report.get("input")
@@ -565,6 +595,7 @@ def _endpoint_input_matches(job: dict, report: dict, target: str, point: dict, s
 def _endpoint_input_point(declared: dict, point: dict, state: StateCandidate) -> bool:
     if (
         declared.get("electronic_state") != point.get("electronic_state")
+        or declared.get("electronic_state_records", []) != point.get("electronic_state_records", [])
         or type(declared.get("multiplicity")) is not int
         or declared["multiplicity"] != point.get("multiplicity")
         or type(declared.get("charge", state.charge)) is not int
@@ -872,9 +903,11 @@ def _checked_thermal_quantities(
             "standard_pressure_Pa": report.get("standard_pressure_Pa"),
         }:
             continue
-        value = fsum(
-            count * (points[target]["e0_eV"] + points[target][increment])
-            for target, count in coefficients.items()
+        value = rrho_reaction_difference(
+            [
+                (count, points[target]["e0_eV"], points[target][increment])
+                for target, count in coefficients.items()
+            ]
         )
         if finite_number(prop.value) and isclose(value, prop.value, rel_tol=0, abs_tol=1e-9):
             qualified.add(quantity)
@@ -895,20 +928,8 @@ def _thermal_input_issue(
     before archival. The original path remains inspectable without being used
     as a physical identity or requiring its old filesystem location.
     """
-    written = job.get("equation")
-    equation = parse_equation(written) if isinstance(written, str) else None
-    represented = report.get("equation")
-    target = parse_equation(represented) if isinstance(represented, str) else None
-    if (
-        equation is None
-        or target is None
-        or (
-            equation[0] != target[0]
-            and physical_equation_key(equation[0], state_aliases)
-            != physical_equation_key(target[0], state_aliases)
-        )
-    ):
-        return "the thermal report equation differs from its original input"
+    if issue := _thermal_target_issue(job, report, state_aliases):
+        return issue
     for name in ("temperature_K", "standard_pressure_Pa"):
         value = job.get(name)
         if not finite_number(value) or value <= 0 or value != report.get(name):
@@ -944,6 +965,47 @@ def _thermal_input_issue(
     ):
         return "the thermal parent calculation model or engine differs from its endpoint original"
     return _thermal_state_input_issue(job, report)
+
+
+def _thermal_target_issue(
+    job: dict, report: dict, state_aliases: Mapping[str, str] | None
+) -> str | None:
+    written = job.get("equation")
+    equation = parse_equation(written) if isinstance(written, str) else None
+    represented = report.get("equation")
+    target = parse_equation(represented) if isinstance(represented, str) else None
+    if "state" in job or "state" in report:
+        state = parse_state_id(job["state"]) if isinstance(job.get("state"), str) else None
+        if (
+            state is None
+            or state.id != report.get("state")
+            or "equation" in job
+            or "equation" in report
+            or set(report.get("states", {})) != {state.id}
+            or not rrho_endpoint(state)
+        ):
+            return "the thermal report state differs from its material gas ground-state input"
+    elif (
+        equation is None
+        or target is None
+        or (
+            equation[0] != target[0]
+            and physical_equation_key(equation[0], state_aliases)
+            != physical_equation_key(target[0], state_aliases)
+        )
+    ):
+        return "the thermal report equation differs from its original input"
+    elif (
+        (counts := _quantity_coefficients({"quantity": "delta_e_eV", "target": represented}))
+        is None
+        or counts.keys() != report.get("states", {}).keys()
+        or any(
+            not isinstance(point, dict) or point.get("coefficient") != counts[state]
+            for state, point in report["states"].items()
+        )
+    ):
+        return "the thermal state contributions differ from the reaction stoichiometry"
+    return None
 
 
 def _thermal_channel_issue(job: dict, report: dict) -> str | None:

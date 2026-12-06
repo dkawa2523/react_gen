@@ -12,7 +12,8 @@ from collections.abc import Iterator, Mapping
 from typing import TypeVar
 
 from reactgen.data_requests import baseline_quantity_index
-from reactgen.model import Assessment, coefficient_availability_verdict
+from reactgen.model import Assessment, quantity_availability_verdict
+from reactgen.propositions import JUDGMENT_QUANTITIES
 
 _Claim = TypeVar("_Claim", Mapping, Assessment)
 
@@ -27,6 +28,14 @@ CAUSES = {
     "transforms": "model_unsupported",
     "unsupported_inputs": "interface_unsupported",
 }
+
+
+def judgment_counts(items: list[dict]) -> dict:
+    counts: dict[str, Counter] = {}
+    for item in items:
+        for layer, claim in item["assessments"].items():
+            counts.setdefault(layer, Counter())[claim["verdict"]] += 1
+    return {layer: dict(sorted(counts[layer].items())) for layer in sorted(counts)}
 
 
 def assessment_by_proposition(
@@ -50,9 +59,9 @@ def state_claim_references(states: list[dict], verdict: str) -> dict[str, list[d
     for state in states:
         assessments = state.get("assessments", {})
         propositions = {"state_existence_support", "ground_anion_electron_binding"}
-        if verdict == "fail":
+        if verdict in {"fail", "unknown"}:
             propositions.add("state_representation_consistency")
-        elif verdict == "unknown":
+        if verdict == "unknown":
             propositions.add("state_identity_resolution")
         references = [
             {"state": state["id"], "assessment": name, "proposition": claim["proposition"]}
@@ -83,10 +92,7 @@ def numerical_outcome(record: dict) -> dict:
     """Native availability, coefficient use, or calculation; never occurrence."""
     status = record["status"]
     native_statuses = tuple(item["status"] for item in record.get("datasets", []))
-    if (
-        status == "unavailable"
-        and coefficient_availability_verdict(status, native_statuses) == "fail"
-    ):
+    if status == "unavailable" and quantity_availability_verdict(status, native_statuses) == "fail":
         return {
             "label": "out_of_range"
             if all(item == "out_of_range" for item in native_statuses)
@@ -130,7 +136,7 @@ def assessment_outcome(
         if dependency["verdict"] == "unknown":
             causes.update(_causes(dependency))
             pending.extend(dependency.get("dependencies", []))
-    if numerical is not None and assessment.get("proposition") == "rate_coefficient_availability":
+    if numerical is not None:
         projected = numerical_outcome(numerical)
         causes.update(projected["blocking_causes"])
         if projected["label"] == "conflicting_data":
@@ -167,7 +173,9 @@ def _assessment_label_projections(payload: dict) -> Iterator[tuple[dict, dict, s
                 assessment_outcome(
                     record,
                     index,
-                    quantities.get(item["id"], {}).get("rate_coefficient"),
+                    quantities.get(item["id"], {}).get(JUDGMENT_QUANTITIES.get(name, ""))
+                    if item["id"] not in index
+                    else None,
                 ),
                 f"{item['id']}.{name}",
             )

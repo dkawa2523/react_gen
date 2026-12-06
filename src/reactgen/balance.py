@@ -172,15 +172,13 @@ def mass_inventory(state: EvidenceSpecies) -> dict[str, int] | None:
 
 
 def mass_declaration_matches(state: EvidenceSpecies, declaration: object) -> bool:
-    """Retain earlier derivations only when their atomic inputs fit this inventory."""
+    """Check the declared atomic mass inputs against this state's isotope inventory."""
     if not isinstance(declaration, Mapping):
         return True
     operation = declaration.get("operation")
     if operation == "composition_mass_approximation":
         inventory = mass_inventory(state)
-        return inventory is not None and inventory == declaration.get(
-            "mass_inventory", declaration.get("composition")
-        )
+        return inventory is not None and inventory == declaration.get("mass_inventory")
     if operation == "excited_mass_approximation":
         inputs = declaration.get("parent_mass_properties")
         return (

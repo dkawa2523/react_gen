@@ -1,13 +1,18 @@
 case:
   gases: [Ar]
   supplies: [e]
-  screening:
-    families: [electron]
-    processes: [elastic]
-    layers: []
-  limits: {max_atoms: 1, max_depth: 1}
-requirements:
-  reactions: [state_energy_difference_eV]
+exploration:
+  families: [electron]
+  processes: [elastic]
+  limits:
+    max_atoms: 1
+    max_depth: 1
+data:
+  initial: [argon_state.yaml]
+delivery:
+  quantities:
+    per_reaction: [state_energy_difference_eV]
 output:
   directory: work/elastic_result
-  views: [{kind: network}]
+  views:
+    - kind: report

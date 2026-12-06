@@ -69,6 +69,7 @@ records:
   record_id: local-state:e0174169cf2f0a0932bf
   review_scope:
   - state_existence
+  - electronic_state_assignment
   source:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, Ar II level table, YKH85.

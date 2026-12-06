@@ -37,7 +37,7 @@ species:
 """
 
 
-def write_yaml(path: Path, document: dict) -> Path:
+def write_yaml(path: Path, document: dict | list) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
     return path
@@ -242,9 +242,7 @@ def test_fetch_conversion_and_all_numeric_storage_routes_preserve_acquisition(
     monkeypatch.setattr(
         download,
         "fetch",
-        lambda url, expect: download.Fetched(
-            "https://example.invalid/final.txt", payload, checksum
-        ),
+        lambda url, expect: download.Fetched("https://example.invalid/final.txt", payload),
     )
     fetched = tmp_path / "fetched"
     assert main(["fetch", "download-route", "--catalog", str(catalog), "--out", str(fetched)]) == 0
@@ -492,7 +490,7 @@ def test_fetch_does_not_infer_provider_from_source_id(tmp_path: Path, monkeypatc
     monkeypatch.setattr(
         download,
         "fetch",
-        lambda url, expect: download.Fetched(url, payload, hashlib.sha256(payload).hexdigest()),
+        lambda url, expect: download.Fetched(url, payload),
     )
     out = tmp_path / "out"
     assert main(["fetch", "arbitrary-source", "--catalog", str(catalog), "--out", str(out)]) == 0
@@ -531,6 +529,11 @@ def test_unrelated_file_manifest_is_not_adopted(tmp_path: Path) -> None:
         {"file": "input.txt"},
         {"file": "input.txt", "sha256": "short"},
         {"file": "input.txt", "sha256": "0" * 64},
+        {
+            "status": "failed",
+            "file": "input.txt",
+            "sha256": hashlib.sha256(b"raw bytes").hexdigest(),
+        },
     ],
 )
 def test_malformed_manifest_fails_before_snapshot_writes(tmp_path: Path, invalid) -> None:
@@ -553,7 +556,7 @@ def test_acquisition_rejects_reused_output_before_fetching(tmp_path: Path, monke
     (out / "snapshot.yaml").write_bytes(b"existing snapshot")
     before = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
     monkeypatch.setattr(download, "fetch", lambda *_args, **_kwargs: pytest.fail("reused output"))
-    species = write_yaml(tmp_path / "species.yaml", {"states": [{"id": "Ar"}]})
+    species = write_yaml(tmp_path / "species.yaml", ["Ar"])
     assert main(["nasa", str(species), "--file", str(raw), "--out", str(out)]) == 2
     after = {path.relative_to(out): path.read_bytes() for path in out.rglob("*") if path.is_file()}
     assert after == before
@@ -584,7 +587,8 @@ def test_thermodynamic_import_preserves_the_same_captured_bytes(tmp_path, monkey
 
     monkeypatch.setattr(snapshot, "input_acquisition", capture_before_change)
     out = tmp_path / "out"
-    species = write_yaml(tmp_path / "species.yaml", {"states": [{"id": "Ar"}]})
+    species = tmp_path / "analysis" / "result.yaml"
+    export.write(species.parent, analyze(Case("argon", ("Ar",)), EvidenceCatalog.load_paths(())))
     assert main(["nasa", str(species), "--file", str(raw), "--out", str(out)]) == 0
     document = yaml.safe_load((out / "snapshot.yaml").read_text(encoding="utf-8"))
     acquisition = document["acquisition"]

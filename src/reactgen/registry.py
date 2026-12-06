@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from reactgen import naming, yamlio
@@ -20,8 +20,8 @@ from reactgen.chemistry import (
     candidate_state,
     declared_state_target,
     electron_state,
-    parse_equation,
     state_id,
+    validate_bound_state_declaration,
 )
 from reactgen.model import (
     COLLISION_FAMILIES,
@@ -38,7 +38,6 @@ from reactgen.records import (
     Material,
     MolecularIdentity,
     NumericDataset,
-    Property,
     ReactionRecord,
     RegistryReaction,
     RegistryState,
@@ -48,9 +47,9 @@ from reactgen.records import (
     normalized_dataset,
     normalized_number,
     normalized_reaction_energy_properties,
-    normalized_reaction_record,
     normalized_source,
     normalized_state_record,
+    parse_reaction_record,
     review_scope,
     scientific_method,
     source_information,
@@ -76,10 +75,12 @@ class Registry:
     document_hashes: dict[Path, bytes] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
-    def load(cls, root: str | Path) -> Registry:
+    def load(cls, root: str | Path, *, allow_empty: bool = False) -> Registry:
         root = Path(root)
         if not root.is_dir():
             raise FileNotFoundError(f"registry not found: {root}")
+        if not (root / "species").is_dir() and not (allow_empty and not any(root.iterdir())):
+            raise ValueError(f"not a Registry directory (missing species/): {root}")
         hashes: dict[Path, bytes] = {}
         species, species_locations = _load_species(root / "species", hashes)
         channels, channel_locations = _load_reactions(root / "reactions", root, species, hashes)
@@ -101,7 +102,7 @@ def _load_species(
     locations: dict[str, Path] = {}
     for path in sorted(directory.glob("*.yaml")):
         data = _read(path, hashes)
-        composition = data.get("composition") or {}
+        composition = data.get("composition", {})
         if not isinstance(composition, dict) or any(
             isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in composition.values()
         ):
@@ -109,6 +110,9 @@ def _load_species(
         charge = data.get("charge", 0)
         if isinstance(charge, bool) or not isinstance(charge, int):
             raise ValueError(f"{path}: charge must be an integer")
+        state_fields = data.get("state", {})
+        if not isinstance(state_fields, dict):
+            raise ValueError(f"{path}: state must be a mapping")
         unsupported = data.keys() - {
             "id",
             "composition",
@@ -127,59 +131,52 @@ def _load_species(
             raise ValueError(
                 f"{path}: unsupported species fields: {', '.join(sorted(unsupported))}"
             )
-        species = Species(
-            id=data["id"],
-            composition=composition,
-            charge=charge,
-            classes=frozenset(data.get("classes") or []),
-            state=_state(data.get("state") or {}),
-            phase=str(data.get("phase") or "unknown"),
-            structure=data.get("structure"),
-            molecular_identity=read_molecular_identity(data.get("molecular_identity")),
-            candidate_scope=data.get("candidate_scope", "nominate"),
-            identity_scope=data.get("identity_scope", "state"),
-        )
-        if species.molecular_identity is not None:
-            try:
+        try:
+            if data["id"] == ELECTRON:
+                species = _registry_electron(data)
+            else:
+                species = Species(
+                    id=data["id"],
+                    composition=composition,
+                    charge=charge,
+                    classes=frozenset(data.get("classes") or []),
+                    state=_state(state_fields),
+                    phase=str(data.get("phase") or "unknown"),
+                    structure=data.get("structure"),
+                    molecular_identity=read_molecular_identity(data.get("molecular_identity")),
+                    candidate_scope=data.get("candidate_scope", "nominate"),
+                    identity_scope=data.get("identity_scope", "state"),
+                )
+            if species.molecular_identity is not None:
                 molecular_identity_state(
                     registry_state_candidate(species),
                     species.molecular_identity,
                     verify_graph=False,
                 )
-            except ValueError as error:
-                raise ValueError(f"{path}: {error}") from error
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
         species = replace(species, records=_scientific_states(data, species, path))
         if species.id in out:
             raise ValueError(f"{path}: duplicate species id {species.id}")
         out[species.id] = species
         locations[species.id] = path
-    out.setdefault(
-        "e",
-        Species(
-            id="e",
-            composition={},
-            charge=-1,
-            classes=frozenset({"electron"}),
-            records=(
-                StateRecord(
-                    id="e",
-                    candidate=electron_state(),
-                    record_id="physical-constant:electron-mass",
-                    properties={
-                        "mass_amu": Property(
-                            5.4858e-4,
-                            "amu",
-                            "physical constant",
-                            tier="curated",
-                            review_scope=("mass_amu",),
-                        )
-                    },
-                    origin="registry",
-                ),
-            ),
-        ),
-    )
+    out.setdefault(ELECTRON, _registry_electron({"candidate_scope": "reference_only"}))
     return out, locations
+
+
+def _registry_electron(data: dict) -> Species:
+    """Use the same free-particle target for a supplied record or an equation reference."""
+    electron = electron_state()
+    validate_bound_state_declaration(electron, data)
+    return Species(
+        id=electron.id,
+        composition=electron.composition,
+        charge=electron.charge,
+        classes=frozenset(data.get("classes", electron.classes) or ()),
+        phase=electron.phase,
+        state=RegistryState(**asdict(electron.state)),
+        candidate_scope=data.get("candidate_scope", "nominate"),
+    )
 
 
 def read_molecular_identity(declaration: object) -> MolecularIdentity | None:
@@ -235,14 +232,10 @@ def _scientific_states(data: dict, species: Species, path: Path) -> tuple[StateR
             candidate = scoped
         if entry.get("species") not in {None, species.id, nominal.id, candidate.id}:
             raise ValueError(f"{path}: scientific record names a different species")
-        for name, expected in (("phase", candidate.phase), ("structure", candidate.structure)):
-            if name in entry and entry[name] != expected:
-                raise ValueError(f"{path}: scientific record {name} contradicts the target")
-        state = entry.get("state") or {}
-        if not isinstance(state, dict) or any(
-            getattr(candidate.state, name, None) != value for name, value in state.items()
-        ):
-            raise ValueError(f"{path}: scientific record state contradicts the target")
+        try:
+            validate_bound_state_declaration(candidate, entry)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
         record = normalized_state_record(
             entry, candidate, origin="registry", preserved_record_id=True
         )
@@ -309,6 +302,7 @@ def _load_reactions(
     resolved: dict[str, ChannelLocation] = {}
     numerical_bindings: list[tuple[str, str]] = []
     scientific_bindings: list[tuple[str, ReactionKey]] = []
+    state_ids = {name: registry_state_candidate(row).id for name, row in species.items()}
     for path in sorted(directory.glob("*/*.yaml")):
         data = _read(path, hashes)
         if unsupported := data.keys() - {"pair", "channels", "metadata"}:
@@ -342,7 +336,7 @@ def _load_reactions(
             target = _bind_channel_datasets(channel, species, path)
             resolved[channel.id] = path, index - 1, target
             numerical_bindings.extend((dataset.id, target.id) for dataset in channel.datasets)
-            channel.records = _scientific_reactions(entry, target, species, path)
+            channel.records = _scientific_reactions(entry, target, state_ids, path)
             scientific_bindings.append((channel.id, target.key))
             scientific_bindings.extend((record.id, target.key) for record in channel.records)
             group.append(channel)
@@ -543,29 +537,21 @@ def registry_reaction_candidate(
 
 
 def _scientific_reactions(
-    data: dict, target: ReactionCandidate, species: dict[str, Species], path: Path
+    data: dict, target: ReactionCandidate, state_ids: dict[str, str], path: Path
 ) -> tuple[ReactionRecord, ...]:
     entries = data.get("records") or []
     if not isinstance(entries, list) or any(not isinstance(item, dict) for item in entries):
         raise ValueError(f"{path}: records must be a list of scientific reaction records")
-    if not entries:
-        return ()
     declarations = []
-    for entry in entries:
+    for index, entry in enumerate(entries):
         if "datasets" in entry:
             raise ValueError(f"{path}: scientific reaction records use data.datasets for numbers")
-        parsed = parse_equation(str(entry.get("reaction") or ""))
-        if parsed is None:
+        try:
+            record = parse_reaction_record(entry, origin="registry", preserved_record_id=True)
+        except ValueError as error:
+            raise ValueError(f"{path}: scientific reaction record {index}: {error}") from error
+        if record is None:
             raise ValueError(f"{path}: scientific reaction record has an invalid equation")
-        equation, states = parsed
-        if entry.get("third_body") not in {None, equation[0]}:
-            raise ValueError(
-                f"{path}: scientific reaction record third_body contradicts its equation"
-            )
-        equation = equation[0], entry.get("surface"), equation[2], equation[3]
-        record = normalized_reaction_record(
-            entry, equation, states, origin="registry", preserved_record_id=True
-        )
         if (
             record.equation_key != target.equation_key
             or (record.family is not None and record.family != target.family)
@@ -573,12 +559,11 @@ def _scientific_reactions(
             or record.stabilization != target.stabilization
         ):
             raise ValueError(f"{path}: scientific reaction record contradicts its channel target")
-        mapped = {key: registry_state_candidate(value).id for key, value in species.items()}
-        declarations.append(
-            replace(
-                record, transformation=bind_transformation_states(record.transformation, mapped)
+        if record.transformation:
+            record = replace(
+                record, transformation=bind_transformation_states(record.transformation, state_ids)
             )
-        )
+        declarations.append(record)
     return tuple(declarations)
 
 
@@ -587,40 +572,30 @@ def registry_state_candidate(record: Species) -> StateCandidate:
     if record.id == ELECTRON:
         return replace(electron_state(), origin="attested_only", introduced_by=("registry",))
     state = record.state
-    # Canonical IDs already encode the declared state axes. Folding their label
-    # again (e.g. a1pi -> a1p) changes the target during persistence. Source-local
-    # names below use the external-spelling adapter.
-    stated = candidate_state(
-        record.composition,
-        record.charge,
-        state.kind,
-        label=state.label,
-        scope=state.scope,
-        lifetime_class=state.lifetime_class,
-        identity_scope=record.identity_scope,
-        classes=record.classes,
-        origin="attested_only",
-        introduced_by=(f"registry:{record.id}",),
-        phase=record.phase,
-        structure=record.structure,
-    )
-    if stated.id == record.id:
-        return stated
-    label = naming.normalize_state(state.label) or ""
-    return candidate_state(
-        record.composition,
-        record.charge,
-        state.kind,
-        label=label,
-        scope=state.scope,
-        lifetime_class=state.lifetime_class,
-        identity_scope=record.identity_scope,
-        classes=record.classes,
-        origin="attested_only",
-        introduced_by=(f"registry:{record.id}",),
-        phase=record.phase,
-        structure=record.structure,
-    )
+
+    def candidate(label: str) -> StateCandidate:
+        return candidate_state(
+            record.composition,
+            record.charge,
+            state.kind,
+            label=label,
+            scope=state.scope,
+            lifetime_class=state.lifetime_class,
+            identity_scope=record.identity_scope,
+            classes=record.classes,
+            origin="attested_only",
+            introduced_by=(f"registry:{record.id}",),
+            phase=record.phase,
+            structure=record.structure,
+        )
+
+    stated = candidate(state.label)
+    if stated.id != record.id:
+        # A source-local spelling can identify the level through its normalized label.
+        label = naming.normalize_state(state.label) or ""
+        if label != state.label:
+            return candidate(label)
+    return stated
 
 
 def _load_materials(directory: Path, hashes: dict[Path, bytes]) -> dict[str, Material]:

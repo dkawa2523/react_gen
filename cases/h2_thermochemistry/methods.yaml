@@ -1,0 +1,49 @@
+case:
+  gases: [H2]
+  thermochemical_reference: {temperature_K: 500, standard_pressure_Pa: 100000}
+  explicit_reactions: [{equation: 'H2 -> 2 H', process: dissociation}]
+exploration:
+  families: [neutral]
+  processes: [dissociation]
+  limits: {max_depth: 1, max_atoms: 2}
+calculations:
+  thermal:
+    inputs:
+      model: {method: hf, basis: cc-pvdz}
+  states:
+    H2:
+      atoms: [H, H]
+      geometry: [[0, 0, -0.37], [0, 0, 0.37]]
+      units: angstrom
+      electronic_state: X 1Sigma_g+
+      multiplicity: 1
+      symmetry_number: 2
+      electronic_degeneracy: 1
+    H:
+      atoms: [H]
+      geometry: [[0, 0, 0]]
+      units: angstrom
+      electronic_state: ground 2S
+      multiplicity: 2
+      symmetry_number: 1
+      electronic_degeneracy: 2
+assessments:
+  - layer: state
+  - layer: thermochemistry
+    # 一つの熱計算から両量を求める。採用規則は量ごとに選ぶ。
+    methods:
+      - quantity: delta_h_standard_eV
+        judge_by: either
+        reference: {local: true, providers: [NASA]}
+        calculation: {operation: thermal}
+      - quantity: delta_g_eV
+        reference: {local: true, providers: [NASA]}
+        calculation: {operation: thermal}
+        judge_by: calculation
+  - layer: energy
+data:
+  initial: [../../registry]
+delivery:
+  # 引渡しに必要な量を指定する。計算法は上の判定段で設定済み。
+  quantities: {per_reaction: [delta_h_standard_eV, delta_g_eV]}
+output: {directory: work/h2_method_comparison}

@@ -27,6 +27,7 @@ from reactgen.records import (
     normalized_dataset,
     scientific_reaction_content,
 )
+from reactgen.result_validation import validate_result
 from reactgen.structure import (
     internal_state_change,
     physical_state_key,
@@ -568,7 +569,7 @@ def test_complete_level_binding_reaches_reaction_input_pair_and_overlay(tmp_path
         else:
             del declarations[raw.candidate.id]
         with pytest.raises(ValueError, match="alias|declaration|ID|correspondence"):
-            export.validate(changed)
+            validate_result(changed)
     program = """
 import builtins, json, sys
 original_import = builtins.__import__

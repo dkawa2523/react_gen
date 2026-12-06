@@ -1,0 +1,15 @@
+Offline Graphviz renderer
+viz.js is the unmodified viz-global.js distribution from @viz-js/viz 3.31.0.
+https://registry.npmjs.org/@viz-js/viz/-/viz-3.31.0.tgz
+npm package integrity (SHA-512, base64):
+r7zlQdRvcwvIpjHGgs+KNWHeE/P5/Dq7k8ZAKaMCbZqomxCBJV78gVuQYaHzFVca+kB0mX0fMW9UFevCOBG50A==
+
+Viz.js (Michael Daines): MIT, see Viz-LICENSE.txt.
+Graphviz 16.1.0: Eclipse Public License 1.0, see Graphviz-LICENSE.txt.
+Expat 2.8.5: MIT, see Expat-LICENSE.txt.
+
+Corresponding upstream build and sources:
+https://github.com/mdaines/viz-js/tree/c8ce050d28eb0dc1ed1629ea32ab7f3dc117db0f/packages/viz
+https://gitlab.com/graphviz/graphviz/-/tree/16.1.0
+https://github.com/libexpat/libexpat/tree/R_2_8_5
+

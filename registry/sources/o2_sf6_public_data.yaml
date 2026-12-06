@@ -1,13 +1,5 @@
 accessed_date: '2026-08-14'
 curation_decisions:
-- Mixtures are not registered. Species and binary reaction pairs are reusable across
-  all input-gas combinations.
-- Synthetic benchmark cross-section assets are not copied into the shared registry.
-- NIST SRD 107 total-ionization tables are imported only into an explicit site-local
-  prepared registry.
-- The 2026 evaluated O2 workbook is imported only by an explicit command; CC BY-NC
-  data are not bundled in the shared registry.
-- Thresholds are recorded only when an evaluated or measured value is available.
 - Collision radii are labeled estimated because they are half of literature kinetic
   diameters, not fundamental constants.
 - JPL 25-1 term-summed O(3P) product rates use an explicit O_3P manifold; they do
@@ -34,6 +26,7 @@ main_sources:
     citation: NIST Electron-Impact Cross Section Database, Version 3.0.
     doi: 10.18434/T4KK5C
     redistribution: site-local pending explicit SRD license review
+    registry_scope: Bibliographic reference. The ASCII total-ionization tables are not included.
     url: https://doi.org/10.18434/T4KK5C
   o1d_thermal_quenching:
     accessed_date: '2026-10-12'
@@ -64,6 +57,7 @@ main_sources:
     doi: 10.1063/5.0287254
     license: CC BY-NC 4.0
     redistribution: site-local or internal use only
+    registry_scope: Bibliographic reference. The numerical workbook is not included.
     url: https://doi.org/10.60893/figshare.jpr.30850013
   o_o2_charge_transfer:
     citation: F. C. Fehsenfeld et al., Planetary and Space Science 13, 911-917 (1965).
@@ -95,8 +89,5 @@ main_sources:
       Spectrometry 201 (2000).
     covers: electron-impact ionization of SFx radicals
     url: https://www.nist.gov/node/735991
-numeric_cross_sections: site_local_process_resolved_o2_and_total_ionization_imports_available
 schema_version: 1
 scope: O2 and SF6 reusable reaction records for low-pressure plasma network generation
-thermochemistry_convention: enthalpy_formation_eV is eV per molecule; delta_e_eV
-  > 0 means endothermic.

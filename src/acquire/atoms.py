@@ -29,15 +29,6 @@ class Atom:
     error: str | None = None
     attempt_status: str | None = None
 
-    @property
-    def nominal_ea_positive(self) -> bool | None:
-        """The nominal atomic-EA sign; this does not evaluate uncertainty."""
-        return (
-            None
-            if self.affinity_eV is None or not math.isfinite(self.affinity_eV)
-            else self.affinity_eV > 0
-        )
-
 
 def available() -> bool:
     try:
@@ -79,28 +70,6 @@ def _one(symbol: str) -> Atom:
     )
 
 
-def records(found: list[Atom], citation: str) -> list[dict]:
-    """Property records for `rgen ingest`, one per value that exists."""
-
-    out = []
-    for atom in found:
-        if atom.ionization_eV is not None:
-            out.append(_record(atom, "ionization_energy_eV", atom.ionization_eV, "eV", citation))
-        if atom.affinity_eV is not None:
-            out.append(_record(atom, "electron_affinity_eV", atom.affinity_eV, "eV", citation))
-        if atom.polarizability_A3 is not None:
-            out.append(
-                _record(
-                    atom,
-                    "polarizability_A3",
-                    atom.polarizability_A3,
-                    "A3",
-                    f"{citation}, dipole polarizability in atomic units",
-                )
-            )
-    return out
-
-
 def _record(atom: Atom, name: str, value: float, unit: str, citation: str) -> dict:
     record = {
         "species": atom.symbol,
@@ -118,17 +87,25 @@ def _record(atom: Atom, name: str, value: float, unit: str, citation: str) -> di
 def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
     symbols, data = targets.atomic_inputs("atoms", inputs, requests)
     citation = inputs.get("citation", "mendeleev package, bundled periodic table")
-    found = fetch(symbols)
-    data.records = records(found, citation)
-    for atom in found:
+    for atom in fetch(symbols):
         if atom.error:
             data.failures[atom.symbol, None] = source_issue(atom)
-        sign = {True: "nominal EA > 0", False: "nominal EA <= 0", None: "finite EA unavailable"}[
-            atom.nominal_ea_positive
-        ]
-        data.messages.append(
-            f"{atom.symbol}: IE={atom.ionization_eV}, EA={atom.affinity_eV}; {sign}"
-        )
+        for name, value, unit, reference in (
+            ("ionization_energy_eV", atom.ionization_eV, "eV", citation),
+            ("electron_affinity_eV", atom.affinity_eV, "eV", citation),
+            (
+                "polarizability_A3",
+                atom.polarizability_A3,
+                "A3",
+                f"{citation}, dipole polarizability in atomic units",
+            ),
+        ):
+            if value is None:
+                continue
+            if not math.isfinite(value):
+                data.failures[atom.symbol, name] = ("failed", "source property is nonfinite")
+                continue
+            data.records.append(_record(atom, name, value, unit, reference))
     data.source = {"provider": "mendeleev", "source_type": "mendeleev", "citation": citation}
     return data
 

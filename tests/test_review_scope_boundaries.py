@@ -74,9 +74,7 @@ def requested_energy_results(analysis, reaction, records):
     return {
         quantity: resolve(
             DataRequest(reaction.id, quantity),
-            candidates=analysis.candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
         )
         for quantity in ("threshold_eV", "state_energy_difference_eV")
@@ -95,7 +93,7 @@ def test_snapshot_review_qualifies_only_its_declared_claims(tmp_path: Path, scop
         supplies=("e",),
         conditions=Conditions(gas_temperature_K=300),
         limits=Limits(max_atoms=1, max_depth=1),
-        screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+        screening=Screening(layers=("state", "rate_coefficient", "reaction_evidence")),
     )
     analysis = analyze(case, EvidenceCatalog.load_paths((source,)))
     reaction = selected_reaction(analysis)
@@ -126,7 +124,7 @@ def test_numerical_snapshot_and_ingest_agree_without_recreating_channel_review(t
         supplies=("e",),
         conditions=Conditions(gas_temperature_K=300),
         limits=Limits(max_atoms=1, max_depth=1),
-        screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+        screening=Screening(layers=("state", "rate_coefficient", "reaction_evidence")),
     )
     direct = analyze(case, EvidenceCatalog.load_paths((source,)))
     bundle, overlay = tmp_path / "bundle", tmp_path / "matching" / "overlay.yaml"
@@ -157,7 +155,7 @@ def test_rejected_or_conflicting_source_cannot_be_approved_by_a_reviewed_tier(tm
         supplies=("e",),
         conditions=Conditions(gas_temperature_K=300),
         limits=Limits(max_atoms=1, max_depth=1),
-        screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+        screening=Screening(layers=("state", "rate_coefficient", "reaction_evidence")),
     )
     analysis = analyze(case, EvidenceCatalog.load_paths((source,)))
     reaction = selected_reaction(analysis)

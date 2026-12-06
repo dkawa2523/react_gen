@@ -1,6 +1,7 @@
 """Read/write boundary checks for saved numerical results and derived claims."""
 
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 from reactgen.records import NumericDataset, Validity
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection
 from reactgen.structure import StructureUnavailable, structure_key
 
@@ -22,7 +24,7 @@ def saved_curve() -> dict:
         "curve",
         ("Ar",),
         Conditions(electron_energy_eV=100),
-        screening=Screening(layers=("state", "kinetics")),
+        screening=Screening(layers=("state", "rate_coefficient")),
         limits=Limits(max_atoms=1, max_depth=1),
         supplies=("e",),
     )
@@ -67,13 +69,59 @@ def curve_reaction(document: dict) -> dict:
     return next(item for item in document["reactions"] if item["id"] == target)
 
 
-def rehash(document: dict) -> None:
-    from hashlib import sha256
-
-    document["helper_views"] = {
-        name: sha256(value.encode()).hexdigest()
-        for name, value in export.csv_views(document).items()
-    }
+@pytest.mark.parametrize(
+    "change",
+    [
+        "reversed",
+        "wrong_point",
+        "wrong_operator",
+        "wrong_verdict",
+        "missing",
+        "other_claim",
+        "spurious_work",
+        "message",
+    ],
+)
+def test_intrinsic_constraint_matches_saved_endpoints_and_exit(change: str) -> None:
+    case = Case(
+        "elastic entrance",
+        ("Ar",),
+        supplies=("e",),
+        limits=Limits(max_depth=1, max_atoms=1),
+        screening=Screening(families=("electron",), processes=("elastic",), layers=("energy",)),
+    )
+    document = export.document(analyze(case, EvidenceCatalog()))
+    (reaction,) = document["reactions"]
+    claim = reaction["assessments"]["energy"]
+    constraint = claim["energy_constraint"]
+    # An unchanged electron/atom pair has exactly zero internal-energy change.
+    assert constraint == {"operator": ">=", "endpoint_lower_eV": 0, "endpoint_upper_eV": 0}
+    if change == "reversed":
+        constraint.update(endpoint_lower_eV=999, endpoint_upper_eV=-100)
+    elif change == "wrong_point":
+        constraint.update(endpoint_lower_eV=1, endpoint_upper_eV=1)
+    elif change == "wrong_operator":
+        constraint.update(operator="=")
+    elif change == "wrong_verdict":
+        claim["verdict"] = "fail"
+    elif change == "missing":
+        del claim["energy_constraint"]
+    elif change == "spurious_work":
+        claim["requirements"].append(
+            {
+                "responsibility": "source_information",
+                "target": reaction["id"],
+                "quantity": "excitation_energy_eV",
+                "reason": "supply an excitation energy",
+            }
+        )
+    elif change == "message":
+        claim["message"] = "The elastic event requires 900000 eV."
+    else:
+        reaction["assessments"]["conservation"]["energy_constraint"] = dict(constraint)
+    document["summary"] = result_data.summary(document)
+    with pytest.raises(ValueError, match="energy (constraint|verdict)"):
+        validate_result(document)
 
 
 @pytest.mark.parametrize("depth", [0, 1])
@@ -90,9 +138,8 @@ def test_unreachable_requested_equation_cannot_be_a_mechanical_discovery(depth: 
     assert branch["depth"] == 0
     branch.update(depth=depth, origin="mechanical", generation_rule="bounded.elastic")
     saved["summary"] = result_data.summary(saved)
-    rehash(saved)
     with pytest.raises(ValueError, match="discovery depth"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_unexpanded_requested_producer_cannot_support_discovery_depth() -> None:
@@ -109,11 +156,20 @@ def test_unexpanded_requested_producer_cannot_support_discovery_depth() -> None:
     rows = {row["id"]: row for row in saved["reactions"]}
     consumer_id = consumer.candidate.id
     assert rows[producer.candidate.id]["depth"] == rows[consumer_id]["depth"] == 0
-    assert saved["pathways"]["candidate"]["reaction_layers"][consumer_id] == 2
+    pathway = saved["pathways"]["candidate"]
+    assert pathway["state_layers"] == {"Ar@ground": 0}
+    assert {producer.candidate.id, consumer_id}.isdisjoint(pathway["reaction_layers"])
+
+    # With room for Ar+ and e, the producer can supply the consumer's electron.
+    expanded = export.document(
+        analyze(replace(case, limits=replace(case.limits, max_species=3)), EvidenceCatalog())
+    )["pathways"]["candidate"]
+    assert expanded["reaction_layers"][producer.candidate.id] == expanded["state_layers"]["e"] == 1
+    assert expanded["reaction_layers"][consumer_id] == 2
+
     rows[consumer_id]["depth"] = 2
-    rehash(saved)
     with pytest.raises(ValueError, match="reaction discovery depths"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_native_curve_and_coefficient_work_are_separate_and_roundtrip(
@@ -129,8 +185,8 @@ def test_native_curve_and_coefficient_work_are_separate_and_roundtrip(
     assert native["requirements"] == []
     work = curve_quantity(document)["requirements"]
     assert {item["responsibility"] for item in work} == {"external_models", "transforms"}
-    assert reaction["assessments"]["kinetics"]["verdict"] == "unknown"
-    export.rebuild_views(document, tmp_path)
+    assert reaction["assessments"]["rate_coefficient"]["verdict"] == "unknown"
+    export.write_candidate_tables(tmp_path, document)
     from reactgen import yamlio
 
     (tmp_path / "result.yaml").write_text(yamlio.dump(document), encoding="utf-8")
@@ -147,20 +203,18 @@ def test_current_numerical_fields_cannot_drop_saved_responsibility(
         del use[field]
     else:
         use[field] = ""
-    rehash(document)
     with pytest.raises(ValueError, match=field):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_coefficient_claim_cannot_contradict_or_duplicate_quantity_work(
     curve_result: dict,
 ) -> None:
     document = curve_result
-    claim = curve_reaction(document)["assessments"]["kinetics"]
+    claim = curve_reaction(document)["assessments"]["rate_coefficient"]
     claim["verdict"] = "pass"
-    rehash(document)
     with pytest.raises(ValueError, match="coefficient proposition"):
-        export.validate(document)
+        validate_result(document)
     claim["verdict"] = "unknown"
     claim["requirements"] = [
         {
@@ -170,18 +224,16 @@ def test_coefficient_claim_cannot_contradict_or_duplicate_quantity_work(
             "reason": "duplicate work",
         }
     ]
-    rehash(document)
     with pytest.raises(ValueError, match="duplicates numerical work"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_participant_projection_uses_exact_saved_state_claims(curve_result: dict) -> None:
     document = curve_result
     claim = curve_reaction(document)["assessments"]["state"]
     claim["dependencies"] = []
-    rehash(document)
     with pytest.raises(ValueError, match="participant projection"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_saved_mapped_supply_must_describe_its_recorded_graph(monkeypatch) -> None:
@@ -202,19 +254,19 @@ def test_saved_mapped_supply_must_describe_its_recorded_graph(monkeypatch) -> No
     (target,) = mapped
     mapped[target] = "COC"
     with pytest.raises(ValueError, match="saved supply does not correspond"):
-        export.validate(result)
+        validate_result(result)
     mapped[target] = "CCO"
-    export.validate(result)
+    validate_result(result)
 
     def unavailable():
         raise StructureUnavailable("test environment lacks RDKit")
 
     monkeypatch.setattr("reactgen.structure._chem", unavailable)
     mapped[target] = "OCC"
-    export.validate(result)
+    validate_result(result)
     mapped[target] = "COC"
     with pytest.raises(ValueError, match="saved supply does not correspond"):
-        export.validate(result)
+        validate_result(result)
 
 
 def test_saved_work_is_used_without_parsing_explanatory_messages(
@@ -236,7 +288,7 @@ def test_source_priority_cannot_change_the_quantity_or_override_coefficient_purp
     case = Case(
         "scope",
         ("Ar",),
-        screening=Screening(layers=("kinetics",)),
+        screening=Screening(layers=("rate_coefficient",)),
         limits=Limits(max_atoms=1, max_depth=1),
         supplies=("e",),
         data_selection=DataSelection.from_document(
@@ -270,7 +322,7 @@ def test_source_priority_cannot_change_the_quantity_or_override_coefficient_purp
     use = curve_quantity(document)
     assert use["dataset_id"] == "elastic"
     assert {item["status"] for item in use["datasets"]} == {"valid"}
-    export.validate(document)
+    validate_result(document)
 
 
 @pytest.mark.parametrize("field", ["kind", "observable"])
@@ -279,17 +331,15 @@ def test_saved_native_labels_cannot_change_the_offered_scientific_quantity(
 ) -> None:
     document = curve_result
     curve_quantity(document)["datasets"][0][field] = "different_quantity"
-    rehash(document)
     with pytest.raises(ValueError, match="native quantity labels"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_native_curve_cannot_store_an_implicit_scalar_sample(curve_result: dict) -> None:
     document = curve_result
     curve_quantity(document)["datasets"][0]["value"] = 1e-20
-    rehash(document)
     with pytest.raises(ValueError, match="not a scalar point query"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_valid_native_quantity_cannot_include_coefficient_conversion_work(
@@ -305,9 +355,8 @@ def test_valid_native_quantity_cannot_include_coefficient_conversion_work(
             "reason": "wrong responsibility",
         }
     ]
-    rehash(document)
     with pytest.raises(ValueError, match="native quantity"):
-        export.validate(document)
+        validate_result(document)
 
 
 def rate_result(*values: float) -> dict:
@@ -315,7 +364,7 @@ def rate_result(*values: float) -> dict:
         "rates",
         ("Ar",),
         Conditions(gas_temperature_K=300),
-        screening=Screening(layers=("kinetics",)),
+        screening=Screening(layers=("rate_coefficient",)),
         limits=Limits(max_atoms=1, max_depth=1),
         supplies=("e",),
     )
@@ -350,9 +399,8 @@ def test_unselected_native_values_still_obey_the_quantity_domain() -> None:
         if item["quantity"] == "rate_coefficient" and item["status"] == "conflict"
     )
     use["datasets"][0]["value"] = -1
-    rehash(document)
     with pytest.raises(ValueError, match="native quantity value"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_usable_coefficient_cannot_have_unresolved_typed_prerequisites() -> None:
@@ -366,9 +414,8 @@ def test_usable_coefficient_cannot_have_unresolved_typed_prerequisites() -> None
             "reason": "still unresolved",
         }
     ]
-    rehash(document)
     with pytest.raises(ValueError, match="coefficient has unresolved|status contradicts"):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize("change", ["drop_competitor", "hide_conflict", "alter_competitor"])
@@ -396,12 +443,11 @@ def test_saved_coefficient_cannot_hide_eligible_conflicting_source(change: str) 
         second["value"] = first["value"]
     use.update(outcomes.numerical_outcome(use))
     reaction = next(row for row in document["reactions"] if row["id"] == use["target"])
-    reaction["assessments"]["kinetics"]["verdict"] = "pass"
+    reaction["assessments"]["rate_coefficient"]["verdict"] = "pass"
     outcomes.add_labels(document)
     document["summary"] = result_data.summary(document)
-    rehash(document)
     with pytest.raises(ValueError, match="dataset evaluations|native scalar|complete native"):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize("change", ["nonzero", "different_endpoints"])
@@ -430,6 +476,5 @@ def test_source_free_identity_still_requires_exact_physical_cancellation(change:
     )
     quantity.update(outcomes.numerical_outcome(quantity))
     document["summary"] = result_data.summary(document)
-    rehash(document)
     with pytest.raises(ValueError, match="calculated quantity"):
-        export.validate(document)
+        validate_result(document)

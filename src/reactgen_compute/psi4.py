@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from reactgen import yamlio
 from reactgen.calculation_inputs import Model
 from reactgen.elements import ATOMIC_NUMBERS
 from reactgen.stationary_models import SPIN_SQUARED_TOLERANCE
@@ -34,12 +35,10 @@ def _coordinate(value: object, name: str) -> tuple[float, float, float]:
     return float(value[0]), float(value[1]), float(value[2])
 
 
-def _mass_numbers(value: object, count: int, name: str) -> tuple[int | None, ...]:
-    if value is None:
-        return (None,) * count
+def _mass_numbers(value: object, count: int | None, name: str) -> tuple[int | None, ...]:
     if (
         not isinstance(value, list)
-        or len(value) != count
+        or (count is not None and len(value) != count)
         or any(item is not None and (type(item) is not int or item < 1) for item in value)
     ):
         raise ValueError(f"{name}.mass_numbers must name one isotope or null per atom")
@@ -57,34 +56,62 @@ class Geometry:
 
     @classmethod
     def from_document(cls, value: object, *, charge: int, name: str) -> Geometry:
-        fields = {"atoms", "geometry", "units", "multiplicity", "mass_numbers", "charge"}
-        if not isinstance(value, dict) or set(value) - fields:
-            raise ValueError(f"{name} has unsupported geometry fields")
-        atoms, xyz = value.get("atoms"), value.get("geometry")
-        units, multiplicity = value.get("units"), value.get("multiplicity")
-        if (
-            not isinstance(atoms, list)
-            or not atoms
-            or any(not isinstance(atom, str) or atom not in ATOMIC_NUMBERS for atom in atoms)
-        ):
-            raise ValueError(f"{name}.atoms must be a nonempty list of element symbols")
-        if not isinstance(xyz, list) or len(xyz) != len(atoms):
-            raise ValueError(f"{name}.geometry needs one Cartesian triple per atom")
-        if units not in ("angstrom", "bohr") or type(multiplicity) is not int or multiplicity < 1:
-            raise ValueError(
-                f"{name} needs units angstrom/bohr and an explicit positive multiplicity"
-            )
-        supplied_charge = value.get("charge", charge)
-        if type(supplied_charge) is not int or supplied_charge != charge:
-            raise ValueError(f"{name}.charge contradicts the declared charge")
+        data = cls.declared_fields(value, charge=charge, name=name)
+        if missing := {"atoms", "geometry", "units", "multiplicity"} - data.keys():
+            raise ValueError(f"{name} requires {', '.join(sorted(missing))}")
+        atoms = data["atoms"]
         return cls(
-            tuple(atoms),
-            tuple(_coordinate(row, f"{name}.geometry") for row in xyz),
-            units,
+            atoms,
+            data["geometry"],
+            data["units"],
             charge,
-            multiplicity,
-            _mass_numbers(value.get("mass_numbers"), len(atoms), name),
+            data["multiplicity"],
+            data.get("mass_numbers") or (None,) * len(atoms),
         )
+
+    @staticmethod
+    def declared_fields(value: object, *, charge: int | None, name: str) -> dict:
+        """Read the Cartesian fields that were declared, without filling a missing geometry."""
+        data = dict(
+            yamlio.mapping(
+                value,
+                name,
+                {"atoms", "geometry", "units", "multiplicity", "mass_numbers", "charge"},
+            )
+        )
+        if "atoms" in data:
+            atoms = data["atoms"]
+            if (
+                not isinstance(atoms, list)
+                or not atoms
+                or any(not isinstance(atom, str) or atom not in ATOMIC_NUMBERS for atom in atoms)
+            ):
+                raise ValueError(f"{name}.atoms must be a nonempty list of element symbols")
+            data["atoms"] = tuple(atoms)
+        if "geometry" in data:
+            xyz = data["geometry"]
+            if (
+                not isinstance(xyz, list)
+                or not xyz
+                or ("atoms" in data and len(xyz) != len(data["atoms"]))
+            ):
+                raise ValueError(f"{name}.geometry needs one Cartesian triple per atom")
+            data["geometry"] = tuple(_coordinate(row, f"{name}.geometry") for row in xyz)
+        if "units" in data and data["units"] not in ("angstrom", "bohr"):
+            raise ValueError(f"{name}.units must be angstrom or bohr")
+        if "multiplicity" in data and (
+            type(data["multiplicity"]) is not int or data["multiplicity"] < 1
+        ):
+            raise ValueError(f"{name} requires an explicit positive multiplicity")
+        if "charge" in data and (
+            type(data["charge"]) is not int or (charge is not None and data["charge"] != charge)
+        ):
+            raise ValueError(f"{name}.charge contradicts the declared charge")
+        masses = data.get("mass_numbers")
+        if masses is not None:
+            count = len(data["atoms"]) if "atoms" in data else None
+            data["mass_numbers"] = _mass_numbers(masses, count, name)
+        return data
 
 
 @dataclass(frozen=True)

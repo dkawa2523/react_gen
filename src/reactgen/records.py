@@ -19,8 +19,8 @@ from typing import Any, ClassVar, TypeVar, cast
 
 from reactgen import SNAPSHOT_VERSION
 from reactgen.balance import conservation, mass_declaration_matches
-from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, owned_value
+from reactgen.chemistry import parse_equation, parse_state_id
+from reactgen.data_requests import RRHO_STATE_POINTS, TOTAL_INTERNAL_STATE_DIFFERENCE, owned_value
 from reactgen.model import (
     ELECTRON,
     EquationKey,
@@ -38,7 +38,13 @@ from reactgen.scientific_assets import (
     sha256_file,
 )
 from reactgen.stationary_models import level_component_model
-from reactgen.units import canonical_axis_unit, numerical_unit_basis, quantity_value
+from reactgen.units import (
+    DIMENSIONLESS_UNITS,
+    canonical_axis_unit,
+    numerical_unit_basis,
+    quantity_value,
+    same_numerical_unit,
+)
 from reactgen.units import energy_eV as energy_in_eV
 
 REVIEWED_TIERS = frozenset({"curated", "reviewed"})
@@ -415,6 +421,8 @@ def _numerical_comparison_content(content: dict) -> tuple[dict, dict]:
         _take_numerical_field(fields, "absolute", uncertainty, "absolute", unit, "amplitude", kind)
     parameter_units = content.get("parameter_units")
     if content.get("form") == "arrhenius" and isinstance(parameter_units, dict):
+        if parameter_units.get("b") in DIMENSIONLESS_UNITS:
+            parameter_units.pop("b")
         _take_numerical_field(
             fields, "Ea", parameters, "Ea", parameter_units.get("Ea"), "activation_energy", kind
         )
@@ -422,8 +430,10 @@ def _numerical_comparison_content(content: dict) -> tuple[dict, dict]:
     # Only a successfully compared output amplitude can make its unit redundant.
     if "amplitude" in fields:
         content.pop("unit", None)
-        if isinstance(parameter_units, dict) and parameter_units.get("A") == unit:
-            parameter_units.pop("A")
+        if isinstance(parameter_units, dict) and same_numerical_unit(
+            parameter_units.get(amplitude), unit, kind
+        ):
+            parameter_units.pop(amplitude)
     if "Ea" in fields and isinstance(parameter_units, dict):
         parameter_units.pop("Ea", None)
     declaration = content.get("source_declaration")
@@ -494,8 +504,10 @@ def _normalize_numerical_declaration(
             declaration.pop("parameters")
     if removed_amplitude and not _declared_parameter_remains(declaration, amplitude):
         declaration.pop("unit", None)
-        if isinstance(parameter_units, dict) and parameter_units.get("A") == stated_unit:
-            parameter_units.pop("A")
+        if isinstance(parameter_units, dict) and same_numerical_unit(
+            parameter_units.get(amplitude), stated_unit, kind
+        ):
+            parameter_units.pop(amplitude)
     if (
         removed_ea
         and not _declared_parameter_remains(declaration, "Ea")
@@ -504,6 +516,13 @@ def _normalize_numerical_declaration(
         parameter_units.pop("Ea", None)
     _normalize_numeric_uncertainty(declaration, fields, stated_unit, kind)
     _normalize_numeric_validity(declaration, content, fields, kind)
+    if (
+        content.get("form") == "arrhenius"
+        and declaration.get("form", "arrhenius") == "arrhenius"
+        and isinstance(parameter_units, dict)
+        and parameter_units.get("b") in DIMENSIONLESS_UNITS
+    ):
+        parameter_units.pop("b")
     if isinstance(parameter_units, dict) and not parameter_units:
         declaration.pop("parameter_units", None)
     nested = declaration.get("source_declaration")
@@ -999,6 +1018,11 @@ class StandardReactionConditions:
 
 
 @dataclass(frozen=True)
+class ThermalStateProperty(Property):
+    point_conditions: StandardReactionConditions = field(kw_only=True)
+
+
+@dataclass(frozen=True)
 class ReactionPathReference:
     path_id: str
     direction: str
@@ -1228,6 +1252,23 @@ def normalized_property(
     quantity: str | None = None,
 ) -> Property:
     """Preserve a value and the negative/qualified evidence around it."""
+    if quantity in RRHO_STATE_POINTS:
+        point = entry.get("point_conditions")
+        if not isinstance(point, dict) or point.keys() != {"temperature_K", "standard_pressure_Pa"}:
+            raise ValueError(
+                f"{quantity} requires temperature_K and standard_pressure_Pa in point_conditions"
+            )
+        base = normalized_property(
+            {k: v for k, v in entry.items() if k != "point_conditions"},
+            default_tier,
+            default_source,
+        )
+        point_property = ThermalStateProperty(
+            **{f.name: getattr(base, f.name) for f in fields(Property)},
+            point_conditions=StandardReactionConditions(**point),
+        )
+        validate_property_definition(point_property, quantity)
+        return point_property
     unsupported = entry.keys() - {item.name for item in fields(Property)}
     if unsupported:
         raise ValueError("unsupported property fields: " + ", ".join(sorted(unsupported)))
@@ -1263,6 +1304,20 @@ def validate_property_definition(prop: Property, quantity: str | None) -> None:
     https://webbook.nist.gov/chemistry/ion/ . Appearance energy describes a
     fragment-ion channel and is not a definition of the parent's IE.
     """
+    if quantity in RRHO_STATE_POINTS:
+        if not isinstance(prop, ThermalStateProperty) or not isinstance(
+            prop.point_conditions, StandardReactionConditions
+        ):
+            raise ValueError(f"{quantity} requires a thermal temperature and standard pressure")
+        if prop.formation_reference is not None or prop.related_state is not None:
+            raise ValueError(f"{quantity} refers to one RRHO state point")
+        if prop.definition != "gas_ideal_rrho" or prop.unit != RRHO_STATE_POINTS[quantity][1]:
+            raise ValueError(
+                f"{quantity} requires its gas_ideal_rrho definition and canonical unit"
+            )
+        return
+    if isinstance(prop, ThermalStateProperty):
+        raise ValueError("thermal point conditions require an RRHO state quantity")
     definitions = {
         "ionization_energy_eV": {"atomic", "adiabatic", "vertical"},
         "electron_affinity_eV": {"atomic", "adiabatic", "vertical"},
@@ -1535,8 +1590,14 @@ class NumericDataset:
             raise ValueError("dataset.asset must be an AssetReference")
         if not isinstance(self.parameters, dict):
             raise ValueError("dataset.parameters must be a mapping")
-        if not isinstance(self.parameter_units, dict):
-            raise ValueError("dataset.parameter_units must be a mapping")
+        if not isinstance(self.parameter_units, dict) or not all(
+            isinstance(key, str) and isinstance(unit, str) and unit.strip()
+            for key, unit in self.parameter_units.items()
+        ):
+            raise ValueError(
+                "dataset.parameter_units must map parameter names to nonempty unit strings"
+            )
+        object.__setattr__(self, "parameter_units", dict(self.parameter_units))
         allowed = {
             "constant": {"value"},
             "arrhenius": {"A", "b", "Ea"},
@@ -1703,6 +1764,14 @@ class StateRecord:
         _record_provenance(self)
         if self.asserts_structure:
             _validate_structure_assertion(self.candidate, self.provenance)
+        if "electronic_state_assignment" in self.review_scope and (
+            not isinstance(self.term, str)
+            or not self.term.strip()
+            or not (self.provenance.record_id or self.provenance.citation or self.provenance.url)
+        ):
+            raise ValueError(
+                "electronic_state_assignment requires a term and an identifiable source"
+            )
         _validate_state_values(
             self.existence, self.lifetime_s, self.degeneracy, self.existence_source
         )
@@ -2308,6 +2377,34 @@ def reaction_has_numeric_declaration(record: dict) -> bool:
     )
 
 
+def parse_reaction_record(
+    record: dict,
+    default_source: dict | None = None,
+    *,
+    origin: str = "snapshot",
+    datasets: tuple[NumericDataset, ...] = (),
+    preserved_record_id: bool = False,
+) -> ReactionRecord | None:
+    """Normalize the same physical reaction claim at every local data boundary."""
+    parsed = parse_equation(str(record.get("reaction") or ""))
+    if parsed is None:
+        return None
+    equation, states = parsed
+    stated_third = record.get("third_body")
+    if stated_third is not None and stated_third != equation[0]:
+        raise ValueError("reaction record third_body contradicts its equation")
+    equation = equation[0], record.get("surface"), equation[2], equation[3]
+    return normalized_reaction_record(
+        record,
+        equation,
+        states,
+        default_source,
+        origin=origin,
+        datasets=datasets,
+        preserved_record_id=preserved_record_id,
+    )
+
+
 def normalized_reaction_record(
     record: dict,
     equation_key: EquationKey,
@@ -2429,6 +2526,14 @@ def scientific_reaction_content(record: ReactionRecord | dict) -> dict:
 
 def _reaction_quantity_declaration_content(content: dict) -> None:
     """A mixed input retains its original quantity declaration only for provenance."""
+    remove_reaction_dataset(content)
+    declaration = content.get("source_declaration")
+    if isinstance(declaration, dict):
+        _reaction_quantity_declaration_content(declaration)
+
+
+def remove_reaction_dataset(content: dict) -> None:
+    """Remove the numerical dataset fields without changing the channel or its provenance."""
     content.pop("datasets", None)
     if reaction_has_numeric_declaration(content):
         for name in (
@@ -2448,9 +2553,6 @@ def _reaction_quantity_declaration_content(content: dict) -> None:
             "uncertainty",
         ):
             content.pop(name, None)
-    declaration = content.get("source_declaration")
-    if isinstance(declaration, dict):
-        _reaction_quantity_declaration_content(declaration)
 
 
 def normalized_state_record(
@@ -2480,7 +2582,9 @@ def normalized_state_record(
     fit = record.get("thermo")
     if name:
         property_entry = {
-            item.name: record[item.name] for item in fields(Property) if item.name in record
+            item.name: record[item.name]
+            for item in fields(ThermalStateProperty if name in RRHO_STATE_POINTS else Property)
+            if item.name in record
         }
         property_entry["provenance"] = asdict(provenance)
         property_entry["source_declaration"] = declaration
@@ -2620,11 +2724,19 @@ def calculation_record_reference(record: StateRecord | ReactionRecord | dict) ->
     context = [
         record.get(name) if isinstance(record, dict) else getattr(record, name) for name in names
     ]
-    if "state_membership_complete" in (context[-1] or ()):
+    scopes = context[-1] or ()
+    if "state_membership_complete" in scopes:
         if isinstance(record, StateRecord):
             context.append(record.members)
         elif isinstance(record, dict) and "candidate" in record:
             context.append(record.get("members", ()))
+    if "electronic_state_assignment" in scopes:
+        context.append(
+            [
+                record.get(name) if isinstance(record, dict) else getattr(record, name)
+                for name in ("term", "configuration", "j", "parity")
+            ]
+        )
     body = json.dumps(
         _calculation_declaration((identity, quantities, context)),
         sort_keys=True,
@@ -2731,7 +2843,7 @@ def normalized_dataset(
         status=status,
         tier=_declared_tier(record, evidence_tier(status)),
         reaction_order=normalized_number(record.get("reaction_order"), "dataset.reaction_order"),
-        parameter_units=_strings(record.get("parameter_units") or {}),
+        parameter_units=record.get("parameter_units", {}),
         reference_temperature_K=normalized_number(
             record.get("reference_temperature_K"), "dataset.reference_temperature_K"
         ),
@@ -2889,10 +3001,6 @@ def _uncertainty_payload(value: Uncertainty | None) -> dict | None:
         "note": value.note,
         "absolute": value.absolute,
     }
-
-
-def _strings(data: dict) -> dict[str, str]:
-    return {str(key): str(value) for key, value in data.items() if value is not None}
 
 
 def _text(value: object) -> str | None:

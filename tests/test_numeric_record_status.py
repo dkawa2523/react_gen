@@ -7,7 +7,7 @@ import pytest
 from quantity_helpers import saved_quantities
 
 from reactgen import export, outcomes
-from reactgen.assessment import kinetics_assessment
+from reactgen.assessment import coefficient_assessment
 from reactgen.case import Case, Conditions, RequestedReaction, Screening
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence
 from reactgen.numeric import data_use
@@ -59,7 +59,7 @@ def test_record_status_has_the_same_meaning_before_and_after_number_acquisition(
     record = source(tmp_path, form, status)
     evidence = ReactionEvidence(overlay_datasets=(record,))
     use = data_use(elastic_channel(), evidence, Conditions(gas_temperature_K=350))
-    claim = kinetics_assessment(use)
+    claim = coefficient_assessment(use)
     native = use.datasets[0]
     assert outcomes.numerical_outcome(asdict(native))["label"] == native_label
     assert outcomes.numerical_outcome(asdict(use))["label"] == (
@@ -118,7 +118,7 @@ def test_status_and_work_meanings_survive_result_storage(tmp_path: Path, status:
     record = source(tmp_path, "reference_only", status)
     reaction = elastic_channel()
     result = analyze(
-        Case("status", ("Ar",), screening=Screening(layers=("kinetics",))),
+        Case("status", ("Ar",), screening=Screening(layers=("rate_coefficient",))),
         EvidenceCatalog(overlay_datasets={reaction.id: (record,)}),
     )
     export.write(tmp_path / "result", result)
@@ -127,7 +127,7 @@ def test_status_and_work_meanings_survive_result_storage(tmp_path: Path, status:
     assert saved_quantities(saved, held["id"])["rate_coefficient"]["datasets"][0]["label"] == (
         "excluded" if status == "rejected" else "conflicting_data"
     )
-    assert held["assessments"]["kinetics"]["label"] == (
+    assert held["assessments"]["rate_coefficient"]["label"] == (
         "not_satisfied" if status == "rejected" else "review_required"
     )
 

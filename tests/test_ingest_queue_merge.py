@@ -493,6 +493,52 @@ def test_state_ingest_uses_the_complete_source_declaration_for_identity(tmp_path
     assert placed.record_id == direct.record_id
 
 
+def test_free_electron_mass_matches_without_redeclaring_intrinsic_axes(tmp_path):
+    offered = source(tmp_path / "electron.yaml", "e")
+    document = read(offered)
+    row = document["records"][0]
+    del row["phase"]
+    row["value"] = 5.4858e-4
+    write(offered, document)
+    case = Case("electron", ("Ar",), supplies=("e",), limits=Limits(max_atoms=1, max_depth=1))
+    result = tmp_path / "result"
+    export.write(result, analyze(case, EvidenceCatalog()))
+    overlay = tmp_path / "matching" / "overlay.yaml"
+    assert ingest.ingest(offered, result, overlay.parent).accepted == 1
+    root = tmp_path / "registry"
+    (root / "species").mkdir(parents=True)
+    assert EvidenceCatalog.load_paths((root,)).state_records == ()
+    assert adopt.adopt(overlay, root).values == 1
+    for path in (offered, overlay, root):
+        (record,) = EvidenceCatalog.load_paths((path,)).state_records
+        particle = record.candidate
+        assert (particle.id, particle.charge, particle.composition, particle.phase) == (
+            "e",
+            -1,
+            {},
+            "gas",
+        )
+        assert record.value("mass_amu") == row["value"]
+    assert adopt.adopt(overlay, root).values == 0
+
+
+@pytest.mark.parametrize(
+    "contradiction",
+    [{"charge": 0}, {"composition": {"Ar": 1}}, {"phase": "solid"}, {"structure": "smiles:[H]"}],
+)
+def test_electron_source_and_registry_record_reject_conflicting_axes(tmp_path, contradiction):
+    offered = source(tmp_path / "electron.yaml", "e")
+    document = read(offered)
+    row = document["records"][0] | contradiction
+    write(offered, document | {"records": [row]})
+    root = tmp_path / "registry"
+    (root / "species").mkdir(parents=True)
+    write(root / "species" / "e.yaml", {"id": "e", "records": [row]})
+    for path in (offered, root):
+        with pytest.raises(ValueError, match="contradict|different state target"):
+            EvidenceCatalog.load_paths((path,))
+
+
 def test_reordered_rows_do_not_duplicate_unresolved_work(tmp_path):
     result = bundle(tmp_path / "result", "Ar")
     overlay = tmp_path / "matching" / "overlay.yaml"

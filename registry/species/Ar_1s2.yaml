@@ -71,6 +71,7 @@ records:
   record_id: local-state:a8b054f5144db276850a
   review_scope:
   - state_existence
+  - electronic_state_assignment
   source:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, Ar I level table, VHU99.

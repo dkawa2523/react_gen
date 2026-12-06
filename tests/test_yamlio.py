@@ -9,8 +9,8 @@ import pytest
 import yaml
 
 from reactgen import yamlio
-from reactgen.case import Case
 from reactgen.cli import main
+from reactgen_workflow.config import Config
 
 
 @pytest.mark.parametrize(
@@ -61,7 +61,7 @@ def test_input_file_rejects_silent_target_override(tmp_path) -> None:
     path = tmp_path / "input.yaml"
     path.write_text("gases: [Ar]\ngases: [CF4]\n", encoding="utf-8")
     with pytest.raises(yaml.YAMLError, match="duplicate key"):
-        Case.load(path)
+        Config.load(path)
 
 
 @pytest.mark.parametrize(

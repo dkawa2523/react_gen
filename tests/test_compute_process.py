@@ -57,6 +57,7 @@ class Backend:
     def __init__(self, *args, **kwargs): pass
     def options(self, geometry): return {}
     def minimum(self, geometry, log):
+        Path('timer.dat').write_text('engine working-directory diagnostics')
         log.write_text('native partial output; cwd=' + str(Path.cwd()), encoding='utf-8')
         if geometry.charge == -1:
             raise BackendError('anion did not converge')
@@ -70,12 +71,13 @@ endpoints.Psi4 = Backend
 
 def test_real_worker_preserves_partial_science_and_parent_process_state(tmp_path, monkeypatch):
     _child_code(monkeypatch, _PARTIAL_BACKEND)
-    original_cwd = Path.cwd()
+    monkeypatch.chdir(tmp_path)
     result = operations.run(
         "endpoints", _job(), tmp_path / "out", {"threads": 2, "memory": "2 GiB", "timeout_s": 10}
     )
-    assert Path.cwd() == original_cwd
-    assert {item.quantity: item.status for item in result.attempts} == {
+    assert Path.cwd() == tmp_path
+    assert not list(tmp_path.rglob("timer.dat"))
+    assert {item.request.quantity: item.status for item in result.attempts} == {
         "ionization_energy_eV": "produced",
         "electron_affinity_eV": "failed",
     }

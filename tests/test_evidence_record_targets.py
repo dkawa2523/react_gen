@@ -13,8 +13,8 @@ from reactgen.chemistry import parse_equation
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog, reaction_record_candidate
 from reactgen.pipeline import analyze
-from reactgen.quantities import resolve
 from reactgen.records import ReactionRecord, dataset_payload, normalized_dataset
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection
 
 
@@ -162,7 +162,7 @@ def test_numerical_subject_survives_ingest_adopt_and_saved_result_validation(tmp
     argon = next(row for row in document["reactions"] if row["id"] == targets["Ar"].id)
     argon["evidence"]["overlay_datasets"][0]["reaction_target"] = targets["Ne"].id
     with pytest.raises(ValueError, match="physical target"):
-        export.validate(document)
+        validate_result(document)
 
     registry = tmp_path / "registry"
     for gas in ("Ar", "Ne"):
@@ -225,7 +225,7 @@ def test_saved_numerical_ids_cannot_move_between_channels(tmp_path):
     neon = next(row for row in document["reactions"] if row["id"] == targets["Ne"].id)
     neon["evidence"]["overlay_datasets"][0]["id"] = "Ar"
     with pytest.raises(ValueError, match="different physical targets"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_ingest_checks_existing_overlay_target_assertions_before_writing(tmp_path):
@@ -268,7 +268,7 @@ def test_saved_channel_evidence_cannot_retarget_its_quantities_or_normalize_inva
     neon = next(row for row in document["reactions"] if row["id"] == targets["Ne"].id)
     neon["evidence"]["records"][0] = argon["evidence"]["records"][0]
     with pytest.raises(ValueError, match="physical target"):
-        export.validate(document)
+        validate_result(document)
     document = export.document(result)
     argon = next(row for row in document["reactions"] if row["id"] == targets["Ar"].id)
     argon["evidence"]["records"][0]["equation_key"][3] = [
@@ -277,7 +277,7 @@ def test_saved_channel_evidence_cannot_retarget_its_quantities_or_normalize_inva
         ["Ar@ground", 2],
     ]
     with pytest.raises(ValueError, match="stoichiometric"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_path):
@@ -335,14 +335,7 @@ def test_record_selection_does_not_borrow_another_sources_missing_property(tmp_p
             for reaction in result.candidates.reactions.values()
             if reaction.process == "dissociation"
         )
-        resolve(
-            DataRequest(dissociation.id, "delta_h_eV"),
-            candidates=result.candidates,
-            evaluation=result.evaluation,
-            catalog=catalog,
-            conditions=case.conditions,
-            selection=selection,
-        ).document()
+        result.query(DataRequest(dissociation.id, "delta_h_eV"), selection=selection).document()
         calculation = quantity_payload(result.evaluation, dissociation.id, "delta_h_eV")
         assert calculation.value == expected
 
@@ -408,7 +401,7 @@ def test_candidate_reference_aliases_are_resolved_before_physical_dataset_bindin
         replace(candidates, reactions={first.id: first, second.id: second}),
         catalog,
         Conditions(gas_temperature_K=350),
-        layers=("kinetics",),
+        layers=("rate_coefficient",),
     )
     assert {
         outcome.payload.value

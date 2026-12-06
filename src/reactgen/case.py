@@ -3,24 +3,27 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from functools import cached_property
 from math import isfinite
-from pathlib import Path
 
 from reactgen import yamlio
 from reactgen.chemistry import formula, parse_equation, parse_state_id, reaction_family
 from reactgen.model import (
     COLLISION_FAMILIES,
     CONDITION_INPUT_FIELDS,
+    ELECTRON,
     NEUTRAL_RELAXATION_PROCESSES,
     ReactionCandidate,
     StateCandidate,
     Term,
     canonical_family,
     canonical_process,
+    event_description_processes,
     reaction_id,
+    reaction_scope_processes,
+    split_process_selector,
 )
 from reactgen.naming import parse
 from reactgen.selection import DataSelection
@@ -32,8 +35,25 @@ from reactgen.structure import (
 )
 
 _MolecularStateBindings = Mapping[str, tuple[StateCandidate, ...]]
-SCREENING_LAYERS = ("state", "thermochemistry", "kinetics", "energy", "reaction_evidence")
-DEFAULT_SCREENING_LAYERS = ("state", "thermochemistry", "energy")
+SCREENING_LAYERS = (
+    "state",
+    "thermochemistry",
+    "energy",
+    "reaction_evidence",
+    "collision",
+    "cross_section",
+    "rate_coefficient",
+)
+DEFAULT_SCREENING_LAYERS = ("state", "thermochemistry", "energy", "reaction_evidence")
+TWO_MAXWELLIANS_COMMON_BULK_VELOCITY = "two_maxwellians_common_bulk_velocity"
+
+
+class _FieldError(ValueError):
+    """Keep the failing field when a YAML reader supplies its public location."""
+
+    def __init__(self, name: str, reason: str):
+        self.name, self.reason = name, reason
+        super().__init__(f"{name} {reason}")
 
 
 @dataclass(frozen=True)
@@ -49,7 +69,7 @@ class CollisionPair:
     def __post_init__(self) -> None:
         for name, value in asdict(self).items():
             if name != "target_at_rest" and value is None:
-                raise ValueError(f"{name} is required for a collision pair")
+                raise _FieldError(name, "is required for a collision pair")
             object.__setattr__(self, name, _validated_condition(name, value))
         for written in self.key:
             state = parse_state_id(written)
@@ -82,6 +102,12 @@ class Conditions:
     distribution_model: str | None = None
     collision_pairs: tuple[CollisionPair, ...] = ()
     thermochemistry_standard_pressure_Pa: float | None = None
+    thermochemistry_temperature_K: float | None = None
+
+    @property
+    def thermal_temperature_K(self) -> float | None:
+        """Temperature selected for thermochemistry, with an explicit gas point as fallback."""
+        return self.thermochemistry_temperature_K or self.gas_temperature_K
 
     def __post_init__(self) -> None:
         for item in fields(self):
@@ -93,6 +119,7 @@ class Conditions:
             not isinstance(pair, CollisionPair) for pair in self.collision_pairs
         ):
             raise ValueError("collision_pairs must contain validated collision pairs")
+        self._validate_beam_projectile()
         if self.collision_pairs and any(
             getattr(self, name) is not None
             for name in (
@@ -122,7 +149,10 @@ class Conditions:
                 "thermal populations and monoenergetic collision fields cannot be combined"
             )
         if len({pair.key for pair in self.collision_pairs}) != len(self.collision_pairs):
-            raise ValueError("specify one collision condition per pair of incoming states")
+            raise _FieldError(
+                "collision_pairs",
+                "must specify one collision condition per pair of incoming states",
+            )
         object.__setattr__(
             self, "collision_pairs", tuple(sorted(self.collision_pairs, key=lambda pair: pair.key))
         )
@@ -131,22 +161,44 @@ class Conditions:
     def collision_pair_index(self) -> dict[tuple[str, str], tuple[int, CollisionPair]]:
         return {pair.key: (index, pair) for index, pair in enumerate(self.collision_pairs)}
 
+    def _validate_beam_projectile(self) -> None:
+        """A beam energy constrains the projectile when it supplies the collision point."""
+        if self.projectile_state is None or self.collision_energy_eV is not None:
+            return
+        if self.electron_energy_eV is not None and self.projectile_state != ELECTRON:
+            raise _FieldError("projectile_state", "must be an electron for electron_energy_eV")
+        if self.ion_energy_eV is not None:
+            particle = parse_state_id(self.projectile_state)
+            if particle is None or particle.id == ELECTRON or particle.charge == 0:
+                raise _FieldError("projectile_state", "must be an ion for ion_energy_eV")
+
     @classmethod
-    def from_document(cls, document: object) -> Conditions:
+    def from_document(
+        cls, document: object, *, locations: Mapping[str, str] | None = None
+    ) -> Conditions:
+        locations = locations or {}
         values = yamlio.mapping(document, "conditions", {item.name for item in fields(cls)}).copy()
         if "collision_pairs" in values:
-            values["collision_pairs"] = _collision_pairs(values["collision_pairs"])
+            values["collision_pairs"] = _collision_pairs(
+                values["collision_pairs"],
+                locations.get("collision_pairs", "conditions.collision_pairs"),
+            )
         for key in (*CONDITION_INPUT_FIELDS.values(), "thermochemistry_standard_pressure_Pa"):
             value = values.get(key)
             if value is None:
                 continue
+            path = locations.get(key, f"conditions.{key}")
             if isinstance(value, bool):
-                raise ValueError(f"conditions.{key} must be numeric")
+                raise ValueError(f"{path} must be numeric")
             try:
                 values[key] = float(value)
             except (TypeError, ValueError, OverflowError) as error:
-                raise ValueError(f"conditions.{key} must be a finite number") from error
-        return cls(**values)
+                raise ValueError(f"{path} must be a finite number") from error
+        try:
+            return cls(**values)
+        except _FieldError as error:
+            path = locations.get(error.name, f"conditions.{error.name}")
+            raise ValueError(f"{path} {error.reason}") from error
 
     def document(self) -> dict:
         result = {
@@ -170,6 +222,8 @@ class Conditions:
         molecular_states: _MolecularStateBindings | None = None,
     ) -> Conditions:
         """Resolve collision roles through the same physical identities as the case."""
+        if not (self.projectile_state or self.target_state or self.collision_pairs):
+            return self
         return replace(
             self,
             projectile_state=_bound_role(
@@ -192,7 +246,7 @@ class Conditions:
 
 @dataclass(frozen=True)
 class Limits:
-    max_depth: int = 12
+    max_depth: int = 3
     max_species: int = 300
     max_reactions: int = 10000
     max_leaving_atoms: int = 2
@@ -202,13 +256,20 @@ class Limits:
 
     def __post_init__(self) -> None:
         if type(self.expand_unresolved_states) is not bool:
-            raise ValueError("limits.expand_unresolved_states must be boolean")
-        if any(
-            type(value) is not int or value < 1
-            for key, value in asdict(self).items()
-            if key != "expand_unresolved_states" and (key != "max_atoms" or value is not None)
-        ):
-            raise ValueError("all generation limits must be positive integers")
+            raise _FieldError("expand_unresolved_states", "must be boolean")
+        for key, value in asdict(self).items():
+            if key == "expand_unresolved_states" or (key == "max_atoms" and value is None):
+                continue
+            if type(value) is not int or value < 1:
+                raise _FieldError(key, "must be a positive integer")
+
+    @classmethod
+    def from_document(cls, document: object, label: str = "limits") -> Limits:
+        values = yamlio.mapping(document, label, {item.name for item in fields(cls)})
+        try:
+            return cls(**values)
+        except _FieldError as error:
+            raise ValueError(f"{label}.{error}") from error
 
     def document(self) -> dict[str, int | bool]:
         result = asdict(self)
@@ -217,6 +278,19 @@ class Limits:
         if self.expand_unresolved_states:
             del result["expand_unresolved_states"]
         return result
+
+    def atom_limit_for_supply(self, states: Iterable[StateCandidate], distinct_species: int) -> int:
+        """Retain the supplied particles. The default allows a first binary association."""
+        largest = max((sum(state.composition.values()) for state in states), default=0)
+        if distinct_species > self.max_species:
+            raise ValueError(
+                f"max_species cannot retain the input particles; use at least {distinct_species}"
+            )
+        if self.max_atoms is None:
+            return 2 * max(1, largest)
+        if largest > self.max_atoms:
+            raise ValueError(f"max_atoms cannot retain an input particle; use at least {largest}")
+        return self.max_atoms
 
 
 @dataclass(frozen=True)
@@ -228,15 +302,10 @@ class Screening:
     processes: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.layers, tuple) or any(
-            not isinstance(name, str) or name not in SCREENING_LAYERS for name in self.layers
-        ):
-            raise ValueError(
-                "screening.layers must use optional layers: "
-                f"{', '.join(SCREENING_LAYERS)}. Conservation and consistency are automatic"
-            )
-        if len(self.layers) != len(set(self.layers)):
-            raise ValueError("screening.layers must not repeat a layer")
+        if not isinstance(self.layers, tuple):
+            raise ValueError("screening.layers must be a tuple")
+        for index, layer in enumerate(self.layers):
+            checked_layer(layer, self.layers[:index], f"screening.layers[{index}]")
         for name in ("families", "processes"):
             values = getattr(self, name)
             if values is None:
@@ -244,22 +313,39 @@ class Screening:
             if not isinstance(values, tuple) or any(
                 not isinstance(value, str) or not value.strip() for value in values
             ):
-                raise ValueError(f"screening.{name} must contain nonempty identifiers")
+                raise _FieldError(name, "must contain nonempty identifiers")
             normalize = canonical_family if name == "families" else _screening_process
-            normalized = tuple(sorted({normalize(value) for value in values}))
+            try:
+                normalized = tuple(sorted({normalize(value) for value in values}))
+            except ValueError as error:
+                raise _FieldError(name, f"contains an invalid identifier: {error}") from error
             if name == "families" and (invalid := set(normalized) - COLLISION_FAMILIES):
-                raise ValueError(f"unsupported screening families: {', '.join(sorted(invalid))}")
+                raise _FieldError(
+                    name, f"contains unsupported families: {', '.join(sorted(invalid))}"
+                )
             object.__setattr__(self, name, normalized)
+        if (
+            self.families
+            and self.processes
+            and not any(screening_processes(self.processes, family) for family in self.families)
+        ):
+            raise _FieldError(
+                "processes",
+                f"{list(self.processes)} cannot apply to any selected family {list(self.families)}",
+            )
 
     @classmethod
-    def from_document(cls, document: object) -> Screening:
-        data = yamlio.mapping(document, "screening", {item.name for item in fields(cls)})
+    def from_document(cls, document: object, label: str = "screening") -> Screening:
+        data = yamlio.mapping(document, label, {item.name for item in fields(cls)})
         values = {}
         for name, items in data.items():
             if not isinstance(items, list):
-                raise ValueError(f"screening.{name} must be a list")
+                raise ValueError(f"{label}.{name} must be a list")
             values[name] = tuple(items)
-        return cls(**values)
+        try:
+            return cls(**values)
+        except _FieldError as error:
+            raise ValueError(f"{label}.{error}") from error
 
     def document(self) -> dict[str, list[str]]:
         result = {}
@@ -276,6 +362,30 @@ class Screening:
             return False
         processes = screening_processes(self.processes, family)
         return processes is None or process in processes
+
+    def check_declared_reaction(self, reaction: ReactionCandidate) -> None:
+        """Reject definite exclusions before evidence binds the final event description."""
+        if any(
+            self.includes(reaction.family, name)
+            for description in event_description_processes(reaction.process)
+            for name in reaction_scope_processes(description, None, family=reaction.family)
+        ):
+            return
+        raise ValueError(
+            f"requested reaction is outside the selected reaction scope "
+            f"({reaction.family}/{reaction.process}): {reaction.equation}"
+        )
+
+
+def checked_layer(name: object, previous: tuple[str, ...] | list[str], label: str) -> str:
+    if not isinstance(name, str) or name not in SCREENING_LAYERS:
+        raise ValueError(
+            f"{label}: choose one of {', '.join(SCREENING_LAYERS)}. "
+            "Conservation and consistency are automatic"
+        )
+    if name in previous:
+        raise ValueError(f"{label} must not repeat the selected layer {name!r}")
+    return name
 
 
 def screening_processes(processes: tuple[str, ...] | None, family: str) -> frozenset[str] | None:
@@ -297,16 +407,13 @@ def screening_processes(processes: tuple[str, ...] | None, family: str) -> froze
 
 
 def _screening_process(item: str) -> str:
-    qualifier, separator, written = item.partition(":")
-    process = canonical_process(written if separator else qualifier)
+    """Normalize a process selector, including its optional collision family."""
+    family, process = split_process_selector(item)
+    if family is None and ":" in item:
+        raise ValueError(f"unsupported screening family in process: {item!r}")
     if not re.fullmatch(r"[a-z][a-z0-9_]*", process):
         raise ValueError(f"unsupported screening process: {item!r}")
-    if not separator:
-        return process
-    family = canonical_family(qualifier)
-    if family not in COLLISION_FAMILIES:
-        raise ValueError(f"unsupported screening family in process: {item!r}")
-    return f"{family}:{process}"
+    return f"{family}:{process}" if family else process
 
 
 @dataclass(frozen=True)
@@ -373,25 +480,15 @@ class Case:
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
-            raise ValueError("name must be a nonempty string")
-        if not isinstance(self.gases, tuple) or not self.gases:
-            raise ValueError("gases must contain at least one neutral ground-state formula")
-        normalized = []
-        for gas in self.gases:
-            if not isinstance(gas, str):
-                raise ValueError("gases must contain neutral ground-state chemical-formula strings")
-            named = parse(gas)
-            if not named.composition or named.charge or named.excited:
-                raise ValueError(f"unsupported input formula for a neutral ground-state gas: {gas}")
-            normalized.append(formula(named.composition))
-        object.__setattr__(self, "gases", tuple(sorted(set(normalized))))
+            raise _FieldError("name", "must be a nonempty string")
+        self._validate_gases()
         self._validate_supplies()
         self._validate_reactions()
         self._validate_structures()
         if not isinstance(self.surfaces, tuple) or any(
             not isinstance(item, str) or not item.strip() for item in self.surfaces
         ):
-            raise ValueError("surfaces must be a list of nonempty identifiers")
+            raise _FieldError("surfaces", "must be a list of nonempty identifiers")
         object.__setattr__(self, "surfaces", tuple(sorted(set(self.surfaces))))
         if (
             not isinstance(self.conditions, Conditions)
@@ -399,15 +496,49 @@ class Case:
             or not isinstance(self.screening, Screening)
         ):
             raise ValueError("conditions, limits, and screening must be validated input types")
-        if self.limits.max_atoms is None:
-            object.__setattr__(
-                self,
-                "limits",
-                replace(self.limits, max_atoms=input_atom_limit((*self.gases, *self.supplies))),
+        if not (self.gases or self.supplies or self.reactions) and not self.independent_only:
+            raise _FieldError(
+                "gases", "reaction exploration needs a gas, supply or explicit reaction"
             )
+        supplied = self._declared_particles().values()
+        # Aliases and structures can still merge names at run time. Composition
+        # and charge alone already give a lower bound on distinct supply states.
+        inventories = {
+            (tuple(sorted(state.composition.items())), state.charge) for state in supplied
+        }
+        max_atoms = self.limits.atom_limit_for_supply(supplied, len(inventories))
+        if self.limits.max_atoms is None:
+            object.__setattr__(self, "limits", replace(self.limits, max_atoms=max_atoms))
+        for reaction in self.reactions:
+            self.screening.check_declared_reaction(reaction.candidate)
         if not isinstance(self.data_selection, DataSelection):
             raise ValueError("data_selection must be a validated DataSelection")
         object.__setattr__(self, "data_selection", self.data_selection.bound(self.conditions))
+
+    @property
+    def independent_only(self) -> bool:
+        """An explicitly empty search has no reaction delivery unless a branch was submitted."""
+        return not self.reactions and (
+            self.screening.families == () or self.screening.processes == ()
+        )
+
+    def _validate_gases(self) -> None:
+        if not isinstance(self.gases, tuple):
+            raise _FieldError("gases", "must be a tuple of neutral ground-state formulas")
+        normalized = []
+        for index, gas in enumerate(self.gases):
+            if not isinstance(gas, str):
+                raise _FieldError(
+                    f"gases[{index}]", "must be a neutral ground-state chemical formula"
+                )
+            named = parse(gas)
+            if not named.composition or named.charge or named.excited:
+                raise _FieldError(
+                    f"gases[{index}]",
+                    f"has an unsupported input formula for a neutral ground-state gas: {gas}",
+                )
+            normalized.append(formula(named.composition))
+        object.__setattr__(self, "gases", tuple(sorted(set(normalized))))
 
     def _validate_reactions(self) -> None:
         if not isinstance(self.reactions, tuple) or any(
@@ -419,18 +550,20 @@ class Case:
 
     def _validate_supplies(self) -> None:
         if not isinstance(self.supplies, tuple):
-            raise ValueError("supplies must be a list of particle state identifiers")
+            raise _FieldError("supplies", "must be a list of particle state identifiers")
         supplied = []
-        for written in self.supplies:
+        for index, written in enumerate(self.supplies):
             state = parse_state_id(written) if isinstance(written, str) else None
             if state is None or state.phase != "gas":
-                raise ValueError("supplies must identify gas particle states")
+                raise _FieldError(f"supplies[{index}]", "must identify a gas particle state")
             supplied.append(state.id)
         object.__setattr__(self, "supplies", tuple(sorted(set(supplied))))
 
     def _validate_structures(self) -> None:
         if not isinstance(self.structures, dict):
-            raise ValueError("structures must map declared states to SMILES or source references")
+            raise _FieldError(
+                "structures", "must map declared states to SMILES or source references"
+            )
         inputs = (
             {f"{gas}@ground" for gas in self.gases}
             | set(self.supplies)
@@ -440,30 +573,42 @@ class Case:
         for written, smiles in self.structures.items():
             state = parse_state_id(written) if isinstance(written, str) else None
             if state is None or not state.composition or state.id not in inputs:
-                raise ValueError(
-                    "structures keys must identify a gas, supply or explicit reaction state"
+                raise _FieldError(
+                    f"structures.{written}",
+                    "must identify a gas, supply or explicit reaction state",
                 )
             if isinstance(smiles, dict):
-                smiles = StructureReference.from_document(smiles)
+                try:
+                    smiles = StructureReference.from_document(smiles)
+                except ValueError as error:
+                    raise _FieldError(f"structures.{written}", str(error)) from error
             if not isinstance(smiles, StructureReference) and (
                 not isinstance(smiles, str) or not smiles.strip()
             ):
-                raise ValueError("structures values must be nonempty SMILES or {from: evidence}")
+                raise _FieldError(
+                    f"structures.{written}", "must be a nonempty SMILES or {from: evidence}"
+                )
             if state.id in normalized and normalized[state.id] != smiles:
-                raise ValueError("conflicting structures for one input state")
+                raise _FieldError(
+                    f"structures.{written}", "has conflicting structures for one input state"
+                )
             normalized[state.id] = smiles
         object.__setattr__(self, "structures", dict(sorted(normalized.items())))
 
-    def input_particles(
-        self,
-    ) -> tuple[tuple[StateCandidate, ...], list[dict], dict[str, dict]]:
-        """Bind verified graph aliases before constructing the supply set."""
+    def _declared_particles(self) -> dict[str, StateCandidate]:
         inputs = {}
         for written in (*self.gases, *self.supplies):
             state = parse_state_id(written)
             if state is None:
                 raise ValueError(f"invalid input particle: {written}")
             inputs[state.id] = state
+        return inputs
+
+    def input_particles(
+        self,
+    ) -> tuple[tuple[StateCandidate, ...], list[dict], dict[str, dict]]:
+        """Bind verified graph aliases before constructing the supply set."""
+        inputs = self._declared_particles()
         declarations = dict(inputs)
         for identifier in self.structures:
             state = parse_state_id(identifier)
@@ -558,39 +703,63 @@ class Case:
         return tuple(bound)
 
     @classmethod
-    def load(cls, path: str | Path) -> Case:
-        return cls.from_document(yamlio.load(Path(path).read_text(encoding="utf-8")))
-
-    @classmethod
     def from_document(cls, document: object) -> Case:
         data = yamlio.mapping(document, "input", {item.name for item in fields(cls)})
-        gases = data.get("gases")
+        return cls.from_sections(
+            data,
+            Conditions.from_document(data.get("conditions", {})),
+            Limits.from_document(data.get("limits", {})),
+            Screening.from_document(data.get("screening", {})),
+            DataSelection.from_document(data.get("data_selection", {})),
+            reactions_field="reactions",
+            label="input",
+        )
+
+    @classmethod
+    def from_sections(
+        cls,
+        data: dict,
+        conditions: Conditions,
+        limits: Limits,
+        screening: Screening,
+        selection: DataSelection,
+        *,
+        reactions_field: str,
+        label: str,
+    ) -> Case:
+        """Read physical declarations shared by saved analysis and public run inputs."""
+        gases = data.get("gases", [])
         if not isinstance(gases, list):
-            raise ValueError("gases must be a list of neutral ground-state formulas")
+            raise ValueError(f"{label}.gases must be a list of neutral ground-state formulas")
         surfaces = data.get("surfaces", [])
         if not isinstance(surfaces, list):
-            raise ValueError("surfaces must be a list of identifiers")
+            raise ValueError(f"{label}.surfaces must be a list of identifiers")
         supplies = data.get("supplies", [])
         if not isinstance(supplies, list):
-            raise ValueError("supplies must be a list")
-        limits = yamlio.mapping(
-            data.get("limits", {}), "limits", {item.name for item in fields(Limits)}
-        )
-        reactions = data.get("reactions", [])
+            raise ValueError(f"{label}.supplies must be a list")
+        reactions = data.get(reactions_field, [])
         if not isinstance(reactions, list):
-            raise ValueError("reactions must be a list of equation and process mappings")
-        return cls(
-            data.get("name", "analysis"),
-            tuple(gases),
-            Conditions.from_document(data.get("conditions", {})),
-            tuple(surfaces),
-            Limits(**limits),
-            DataSelection.from_document(data.get("data_selection", {})),
-            tuple(supplies),
-            data.get("structures", {}),
-            tuple(_requested_reaction(record, index) for index, record in enumerate(reactions, 1)),
-            Screening.from_document(data.get("screening", {})),
-        )
+            raise ValueError(
+                f"{label}.{reactions_field} must be a list of equation and process mappings"
+            )
+        try:
+            return cls(
+                name=data.get("name", "analysis"),
+                gases=tuple(gases),
+                conditions=conditions,
+                surfaces=tuple(surfaces),
+                limits=limits,
+                data_selection=selection,
+                supplies=tuple(supplies),
+                structures=data.get("structures", {}),
+                reactions=tuple(
+                    _requested_reaction(record, f"{label}.{reactions_field}[{index}]")
+                    for index, record in enumerate(reactions)
+                ),
+                screening=screening,
+            )
+        except _FieldError as error:
+            raise ValueError(f"{label}.{error}") from error
 
     def document(self) -> dict:
         document = {
@@ -618,8 +787,7 @@ class Case:
         return document
 
 
-def _requested_reaction(record: object, index: int) -> RequestedReaction:
-    subject = f"reactions[{index}]"
+def _requested_reaction(record: object, subject: str) -> RequestedReaction:
     fields = yamlio.mapping(record, subject, {"equation", "process", "stabilization"})
     if "equation" not in fields or "process" not in fields:
         raise ValueError(f"{subject}: equation and process are required")
@@ -629,19 +797,21 @@ def _requested_reaction(record: object, index: int) -> RequestedReaction:
         raise ValueError(f"{subject}: {error}") from error
 
 
-def _collision_pairs(value: object) -> tuple[CollisionPair, ...]:
+def _collision_pairs(value: object, label: str) -> tuple[CollisionPair, ...]:
     if not isinstance(value, list):
-        raise ValueError("conditions.collision_pairs must be a list of collision pairs")
+        raise ValueError(f"{label} must be a list of collision pairs")
     allowed = {item.name for item in fields(CollisionPair)}
     pairs = []
     for index, entry in enumerate(value):
-        subject = f"conditions.collision_pairs[{index}]"
+        subject = f"{label}[{index}]"
         data = yamlio.mapping(entry, subject, allowed)
         missing = allowed - data.keys() - {"target_at_rest"}
         if missing:
             raise ValueError(f"{subject} requires {', '.join(sorted(missing))}")
         try:
             pairs.append(CollisionPair(**data))
+        except _FieldError as error:
+            raise ValueError(f"{subject}.{error}") from error
         except ValueError as error:
             raise ValueError(f"{subject}: {error}") from error
     return tuple(pairs)
@@ -690,45 +860,35 @@ def _validated_condition(name: str, value: object) -> object:
         return None
     if name == "collision_energy_frame":
         if not isinstance(value, str) or value not in {"com", "lab"}:
-            raise ValueError("collision_energy_frame must be com or lab")
+            raise _FieldError(name, "must be com or lab")
         return value
     if name in {"projectile_state", "target_state"}:
         state = parse_state_id(value) if isinstance(value, str) else None
         if state is None:
-            raise ValueError(f"conditions.{name} must identify a particle state")
+            raise _FieldError(name, "must identify a particle state")
         return state.id
     if name == "target_at_rest":
         if type(value) is not bool:
-            raise ValueError("target_at_rest must be boolean")
+            raise _FieldError(name, "must be boolean")
         return value
     if name == "distribution_model":
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("distribution_model must be a nonempty model name")
+        if value != TWO_MAXWELLIANS_COMMON_BULK_VELOCITY:
+            raise _FieldError(name, f"must be {TWO_MAXWELLIANS_COMMON_BULK_VELOCITY!r}")
         return value
     return _validated_number(name, value)
 
 
 def _validated_number(name: str, value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError(f"conditions.{name} must be a finite number")
+        raise _FieldError(name, "must be a finite number")
     try:
         number = float(value)
     except OverflowError as error:
-        raise ValueError(f"conditions.{name} must be a finite number") from error
+        raise _FieldError(name, "must be a finite number") from error
     if not isfinite(number):
-        raise ValueError(f"conditions.{name} must be a finite number")
+        raise _FieldError(name, "must be a finite number")
     if number < 0 or (
         name.endswith(("temperature_K", "temperature_eV", "standard_pressure_Pa")) and number == 0
     ):
-        raise ValueError(f"conditions.{name} is outside its physical domain")
+        raise _FieldError(name, "is outside its physical domain")
     return number
-
-
-def input_atom_limit(particles: tuple[str, ...]) -> int:
-    """Default resource envelope holds any first two-input association."""
-    counts = [
-        sum(state.composition.values())
-        for written in particles
-        if isinstance(written, str) and (state := parse_state_id(written)) is not None
-    ]
-    return 2 * max(counts, default=1)

@@ -2,18 +2,26 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
 from reactgen import delivery, export, quantities, yamlio
-from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
+from reactgen.case import (
+    TWO_MAXWELLIANS_COMMON_BULK_VELOCITY,
+    Case,
+    Conditions,
+    Limits,
+    RequestedReaction,
+    Screening,
+)
+from reactgen.case_input import analysis_configuration
+from reactgen.cli import main
 from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
-from reactgen.evidence import EvidenceCatalog, ReactionEvidence
+from reactgen.evidence import EvidenceCatalog
 from reactgen.numeric import (
     INTERNAL_ENERGY_TRANSFER,
     TARGET_ENERGY_TRANSFER,
-    THERMAL_TRANSFER_MODEL,
-    assess_dataset,
 )
 from reactgen.pipeline import analyze
 from reactgen.records import (
@@ -24,6 +32,7 @@ from reactgen.records import (
     calculation_record_reference,
     normalized_dataset,
 )
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.units import JOULE_PER_EV
 from reactgen_workflow.config import Config
@@ -70,7 +79,7 @@ def _analysis(
     endpoint=None,
     state_records=(),
     policy=None,
-    layers=("kinetics",),
+    layers=("rate_coefficient",),
 ):
     case = Case(
         "energy exchange",
@@ -92,7 +101,7 @@ def _analysis(
     return case, catalog, analyze(case, catalog)
 
 
-def _request(channel, case, catalog, result, definition):
+def _request(channel, result, definition):
     return result.query(
         DataRequest(channel.candidate.id, "energy_transfer_coefficient", definition=definition)
     ).document()
@@ -144,7 +153,7 @@ def test_derived_transfer_reuses_canonical_dependency_results(monkeypatch, cache
         return assess(request, **kwargs)
 
     monkeypatch.setattr(quantities, "_assess", counted)
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(0.2 * 3e-15, rel=1e-12, abs=0)
     assert calls.count("rate_coefficient") == (0 if cached_rate else 1)
@@ -189,24 +198,26 @@ def test_export_derived_transfer_cites_its_rate_and_endpoint_without_delivering_
         channel,
         [rate],
         endpoint=_endpoint(channel),
-        layers=(),
+        layers=("state", "energy"),
     )
     monkeypatch.setattr(EvidenceCatalog, "load_paths", lambda *args: catalog)
     path = tmp_path / "config.yaml"
     path.write_text(
         yamlio.dump(
-            {
-                "case": case.document(),
-                "requirements": {
-                    "targets": {
-                        "exchange": {
-                            "target": channel.candidate.id,
-                            "quantity": "energy_transfer_coefficient",
-                            "definition": INTERNAL_ENERGY_TRANSFER,
+            analysis_configuration(case)
+            | {
+                "output": {"directory": "run"},
+                "delivery": {
+                    "quantities": {
+                        "targets": {
+                            "exchange": {
+                                "target": channel.candidate.id,
+                                "quantity": "energy_transfer_coefficient",
+                                "definition": INTERNAL_ENERGY_TRANSFER,
+                            }
                         }
                     }
                 },
-                "output": {"directory": "run"},
             }
         ),
         encoding="utf-8",
@@ -236,7 +247,7 @@ def test_internal_transfer_zero_limits_and_numerical_underflow(tmp_path, gap, ra
         endpoint=_endpoint(channel, gap),
         layers=(),
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == status
     if status == "available":
         assert transfer["value"] == 0
@@ -271,7 +282,7 @@ def test_equal_energy_mixed_level_transfer_has_a_zero_limit_without_declared_dir
         endpoint=_endpoint(channel, 0),
         layers=(),
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == 0
     saved = export.write(tmp_path / "saved", result)
@@ -279,7 +290,7 @@ def test_equal_energy_mixed_level_transfer_has_a_zero_limit_without_declared_dir
 
 
 @pytest.mark.parametrize(
-    "layers", [(), ("state", "energy", "kinetics"), ("kinetics", "state", "energy")]
+    "layers", [(), ("state", "energy", "rate_coefficient"), ("rate_coefficient", "state", "energy")]
 )
 def test_transfer_direction_uses_query_policy_without_mutating_baseline_claim(tmp_path, layers):
     channel = RequestedReaction("N2@v1=1 + Ar -> N2 + Ar", "v_t_relaxation")
@@ -302,7 +313,7 @@ def test_transfer_direction_uses_query_policy_without_mutating_baseline_claim(tm
         state_records=(mass,),
         layers=layers,
     )
-    catalog = replace(catalog, reaction_records=(zero, releasing))
+    catalog = EvidenceCatalog.combine((catalog, EvidenceCatalog(reaction_records=(releasing,))))
     baseline_policy = DataSelection(
         quantities={"state_energy_difference_eV": QuantitySelection(record=zero.id)}
     )
@@ -331,12 +342,13 @@ def test_transfer_direction_uses_query_policy_without_mutating_baseline_claim(tm
 def test_direct_transfer_does_not_supply_a_reaction_rate_and_survives_roundtrip(tmp_path):
     channel = RequestedReaction("N2@v1=1 + Ar -> N2 + Ar", "v_t_relaxation")
     case, catalog, result = _analysis(channel, [_dataset()])
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(2e-15, rel=1e-12, abs=0)
     assert transfer["unit"] == "eV*m3/s"
     assert (
-        result.evaluation.reaction_assessments[channel.candidate.id]["kinetics"].verdict != "pass"
+        result.evaluation.reaction_assessments[channel.candidate.id]["rate_coefficient"].verdict
+        != "pass"
     )
     export.write(tmp_path / "out", result)
     saved = export.read(tmp_path / "out", verify_views=True)
@@ -360,13 +372,21 @@ def test_directional_elastic_transfer_uses_matching_beam_roles_and_frame(tmp_pat
         target_at_rest=True,
     )
     case, catalog, result = _analysis(channel, [data], conditions=conditions)
-    transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+    transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     export.write(tmp_path / "out", result)
     export.read(tmp_path / "out", verify_views=True)
     reversed_conditions = replace(conditions, projectile_state="He", target_state="Ar")
     case, catalog, result = _analysis(channel, [data], conditions=reversed_conditions)
-    assert _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)["status"] != "available"
+    assert _request(channel, result, TARGET_ENERGY_TRANSFER)["status"] != "available"
+    thermal_data = _dataset(
+        definition=TARGET_ENERGY_TRANSFER, axis="projectile_temperature", scope=_thermal_scope()
+    )
+    for record, point in ((data, _thermal_conditions()), (thermal_data, conditions)):
+        _, _, result = _analysis(channel, [record], conditions=point)
+        opposite = _request(channel, result, TARGET_ENERGY_TRANSFER)
+        assert opposite["status"] == "out_of_range"
+        assert not any(item["responsibility"] == "user_inputs" for item in opposite["requirements"])
 
 
 @pytest.mark.parametrize(
@@ -404,7 +424,7 @@ def test_elastic_transfer_requires_its_own_qualified_directional_quantity(change
             target_at_rest=True,
         ),
     )
-    assert _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)["status"] != "available"
+    assert _request(channel, result, TARGET_ENERGY_TRANSFER)["status"] != "available"
 
 
 @pytest.mark.parametrize(
@@ -424,7 +444,7 @@ def test_relaxation_derives_transfer_from_complete_endpoint_and_direct_binary_ra
     channel = RequestedReaction(f"N2@{level} + Ar -> N2@{final} + Ar", process)
     rate = _dataset(kind="rate_coefficient", value=3e-9)
     case, catalog, result = _analysis(channel, [rate], endpoint=_endpoint(channel))
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available", transfer
     assert transfer["value"] == pytest.approx(0.2 * 3e-15, rel=1e-12, abs=0)
     assert {request["quantity"] for request in transfer["dependency_requests"]} == {
@@ -442,7 +462,7 @@ def test_relaxation_derives_transfer_from_complete_endpoint_and_direct_binary_ra
     )
     row["value"] *= 2
     with pytest.raises(ValueError, match="energy-transfer"):
-        export.validate(changed)
+        validate_result(changed)
 
 
 @pytest.mark.parametrize(
@@ -464,7 +484,7 @@ def test_relaxation_does_not_fill_missing_or_incompatible_energy_inputs(change):
     datasets = [] if change == "missing_rate" else [_dataset(kind="rate_coefficient")]
     case, catalog, result = _analysis(channel, datasets, endpoint=endpoint)
     definition = None if change == "no_model" else INTERNAL_ENERGY_TRANSFER
-    transfer = _request(channel, case, catalog, result, definition)
+    transfer = _request(channel, result, definition)
     assert transfer["status"] != "available"
     assert transfer.get("value") is None
 
@@ -490,7 +510,7 @@ def test_mode_only_gap_does_not_supply_the_complete_internal_event_energy():
     case, catalog, result = _analysis(
         channel, [_dataset(kind="rate_coefficient")], state_records=(mode,)
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] != "available"
     assert any(
         item["quantity"] == "state_energy_difference_eV"
@@ -511,7 +531,7 @@ def test_complete_event_difference_needs_no_absolute_formation_reference(tmp_pat
         [_dataset(kind="rate_coefficient", value=3e-9)],
         endpoint=_endpoint(channel, reference=False),
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(6e-16, rel=1e-12, abs=0)
     assert result.query(DataRequest(channel.candidate.id, "state_energy_difference_eV")).status != (
@@ -555,7 +575,7 @@ def test_complete_level_route_uses_every_contributing_source_for_transfer_policy
         state_records=tuple(records),
         policy=QuantitySelection(mode="only", methods=("measured",)),
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == ("unavailable" if excluded_source else "available")
     if not excluded_source:
         assert transfer["value"] == pytest.approx(1.5e-15, rel=1e-12, abs=0)
@@ -575,7 +595,7 @@ def test_total_internal_transfer_does_not_require_a_pure_vibrational_axis(tmp_pa
         channel,
         [_dataset(kind="rate_coefficient", value=3e-9)],
         endpoint=_endpoint(channel),
-        layers=("state", "energy", "kinetics"),
+        layers=("state", "energy", "rate_coefficient"),
     )
     # Both v and J change. This is not proved as a pure V-T event, but the
     # complete same-particle internal gap still determines total translation
@@ -583,7 +603,7 @@ def test_total_internal_transfer_does_not_require_a_pure_vibrational_axis(tmp_pa
     assert result.evaluation.reaction_assessments[channel.candidate.id]["consistency"].verdict == (
         "unknown" if process == "v_t_relaxation" else "pass"
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(0.2 * 3e-15, rel=1e-12, abs=0)
     export.write(tmp_path / "out", result)
@@ -600,7 +620,7 @@ def test_total_internal_transfer_requires_the_same_particles_and_internal_roles(
         result.evaluation.reaction_assessments[channel.candidate.id]["conservation"].verdict
         == "pass"
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] != "available"
     assert transfer.get("value") is None
 
@@ -632,7 +652,7 @@ def test_signed_internal_transfer_models_keep_energy_dimensions_and_roundtrip(tm
             "parameter_units": {"x": "K"},
         }
     case, catalog, result = _analysis(channel, [_dataset(value=-2e-9, **changes)])
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available", transfer
     assert transfer["value"] == pytest.approx(-2e-15, rel=1e-12, abs=0)
     assert transfer["unit"] == "eV*m3/s"
@@ -652,7 +672,7 @@ def test_direct_quantity_is_independent_of_unreviewed_other_definitions(definiti
     )
     for datasets in ([_dataset()], [_dataset(), unrelated], [unrelated, _dataset()]):
         case, catalog, result = _analysis(channel, datasets)
-        transfer = _request(channel, case, catalog, result, definition)
+        transfer = _request(channel, result, definition)
         assert transfer["status"] == "available"
         assert transfer["value"] == pytest.approx(2e-15, rel=1e-12, abs=0)
 
@@ -668,7 +688,7 @@ def test_direct_conflict_is_not_replaced_by_a_derived_energy_transfer():
         ],
         endpoint=_endpoint(channel),
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "conflict"
     assert transfer["value"] is None
 
@@ -677,14 +697,9 @@ def test_direct_conflict_is_not_replaced_by_a_derived_energy_transfer():
 def test_relaxation_direction_does_not_depend_on_the_source_process_name(process):
     channel = RequestedReaction("N2@v1=1 + Ar -> N2 + Ar", process)
     case, catalog, result = _analysis(channel, [_dataset(value=-2e-9)])
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] != "available"
     assert transfer.get("value") is None
-    data = _dataset(value=-2e-9)
-    standalone = assess_dataset(
-        data, channel.candidate, ReactionEvidence(overlay_datasets=(data,)), case.conditions
-    )
-    assert standalone.status == "invalid"
 
 
 def _thermal_scope():
@@ -692,7 +707,7 @@ def _thermal_scope():
         "projectile_state": "Ar@ground",
         "target_state": "He@ground",
         "target_temperature_K": 300,
-        "distribution_model": THERMAL_TRANSFER_MODEL,
+        "distribution_model": TWO_MAXWELLIANS_COMMON_BULK_VELOCITY,
     }
 
 
@@ -702,10 +717,55 @@ def _thermal_conditions(**changes):
         "target_state": "He",
         "projectile_temperature_K": 600,
         "target_temperature_K": 300,
-        "distribution_model": THERMAL_TRANSFER_MODEL,
+        "distribution_model": TWO_MAXWELLIANS_COMMON_BULK_VELOCITY,
     }
     values.update(changes)
     return Conditions.from_document(values)
+
+
+def test_thermal_collision_input_reports_scope_without_losing_intrinsic_energy(tmp_path, capsys):
+    registry = Path(__file__).resolve().parents[1] / "registry"
+    thermal = {"distribution_model": "two_maxwellian"}
+    config = {
+        "case": {"gases": ["Ar"], "supplies": ["e"]},
+        "exploration": {
+            "families": ["electron"],
+            "processes": ["ionization"],
+            "limits": {"max_depth": 1, "max_atoms": 1},
+        },
+        "data": {"initial": [str(registry)]},
+        "assessments": {"append": [{"layer": "collision", "thermal": thermal}]},
+    }
+    path = tmp_path / "config.yaml"
+    path.write_text(yamlio.dump(config), encoding="utf-8")
+    assert main(["check", "--config", str(path)]) == 2
+    error = capsys.readouterr().err
+    assert "assessments.append[0].thermal.distribution_model" in error
+    assert TWO_MAXWELLIANS_COMMON_BULK_VELOCITY in error
+
+    thermal["distribution_model"] = TWO_MAXWELLIANS_COMMON_BULK_VELOCITY
+    path.write_text(yamlio.dump(config), encoding="utf-8")
+    out = tmp_path / "result"
+    assert main(["analyze", "--input", str(path), "--out", str(out)]) in (0, 1)
+    saved = export.read(out, verify_views=True)
+    ordinary_ion = RequestedReaction("e + Ar -> Ar+ + 2 e", "ionization").candidate.id
+    reaction = next(row for row in saved["reactions"] if row["id"] == ordinary_ion)
+    intrinsic = reaction["assessments"]["energy"]
+    assert intrinsic["verdict"] == "pass"
+    assert intrinsic["energy_constraint"]["endpoint_lower_eV"] == pytest.approx(15.7596119)
+    conditional = reaction["assessments"]["collision"]
+    assert conditional["verdict"] == "not_applicable"
+    assert not conditional.get("requirements")
+    (margin,) = (
+        row
+        for row in saved["quantity_results"].values()
+        if row["request"]["target"] == ordinary_ion
+        and row["request"]["quantity"] == "collision_energy_margin_eV"
+    )
+    assert margin["request"]["conditions"] == thermal
+    assert margin["status"] == "not_applicable"
+    assert not margin["requirements"]
+    assert "distribution" in margin["reason"]
 
 
 @pytest.mark.parametrize(
@@ -732,11 +792,14 @@ def test_two_thermal_populations_keep_signed_direction_and_equal_temperature_lim
     case, catalog, result = _analysis(
         channel, [source], conditions=_thermal_conditions(projectile_temperature_K=temperature)
     )
-    transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+    transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
     assert (transfer["status"] == "available") == available
     if available:
         assert transfer["value"] == pytest.approx(value * 1e-6, rel=1e-12, abs=0)
-        assert transfer["request"]["conditions"]["distribution_model"] == THERMAL_TRANSFER_MODEL
+        assert (
+            transfer["request"]["conditions"]["distribution_model"]
+            == TWO_MAXWELLIANS_COMMON_BULK_VELOCITY
+        )
         assert transfer["request"]["conditions"]["projectile_temperature_K"] == temperature
     export.write(tmp_path / "out", result)
     export.read(tmp_path / "out", verify_views=True)
@@ -748,7 +811,6 @@ def test_two_thermal_populations_keep_signed_direction_and_equal_temperature_lim
         ("missing_primary", "user_inputs"),
         ("missing_secondary", "user_inputs"),
         ("missing_input_model", "user_inputs"),
-        ("unknown_input_model", "external_models"),
         ("missing_source_model", "source_information"),
         ("unknown_source_model", "external_models"),
         ("missing_source_secondary", "source_information"),
@@ -766,8 +828,6 @@ def test_thermal_transfer_separates_missing_input_source_and_unsupported_models(
         input_changes = {"target_temperature_K": None}
     elif change == "missing_input_model":
         input_changes = {"distribution_model": None}
-    elif change == "unknown_input_model":
-        input_changes = {"distribution_model": "drifting_populations"}
     elif change == "missing_source_secondary":
         del scope["target_temperature_K"]
     else:
@@ -778,7 +838,7 @@ def test_thermal_transfer_separates_missing_input_source_and_unsupported_models(
     case, catalog, result = _analysis(
         channel, [source], conditions=_thermal_conditions(**input_changes)
     )
-    transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+    transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
     assert transfer["status"] != "available"
     assert any(item["responsibility"] == responsibility for item in transfer["requirements"])
     if change == "missing_primary":
@@ -805,7 +865,7 @@ def test_thermal_transfer_does_not_swap_roles_or_interpolate_secondary_temperatu
         case, catalog, result = _analysis(
             channel, [source], conditions=_thermal_conditions(**changes)
         )
-        transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+        transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
         assert transfer["status"] == "out_of_range"
     reverse_scope = _thermal_scope() | {
         "projectile_state": "He",
@@ -819,7 +879,7 @@ def test_thermal_transfer_does_not_swap_roles_or_interpolate_secondary_temperatu
         scope=reverse_scope,
     )
     case, catalog, result = _analysis(channel, [source], conditions=_thermal_conditions(**changes))
-    transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+    transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(-2e-15, rel=1e-12, abs=0)
     export.write(tmp_path / "out", result)
@@ -850,7 +910,7 @@ def test_thermal_primary_temperature_uses_existing_scalar_models(tmp_path, form)
         **changes,
     )
     case, catalog, result = _analysis(channel, [source], conditions=_thermal_conditions())
-    transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+    transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(2e-15, rel=1e-12, abs=0)
     export.write(tmp_path / "out", result)
@@ -863,10 +923,12 @@ def test_thermal_primary_temperature_uses_existing_scalar_models(tmp_path, form)
     )
     row["value"] = -row["value"]
     with pytest.raises(ValueError, match="quantity|energy-transfer"):
-        export.validate(forged)
+        validate_result(forged)
 
 
 def test_thermal_conditions_reject_ambiguous_beam_and_pair_combinations():
+    with pytest.raises(ValueError, match="distribution_model"):
+        _thermal_conditions(distribution_model="drifting_populations")
     with pytest.raises(ValueError, match="cannot be combined"):
         _thermal_conditions(collision_energy_eV=10)
     with pytest.raises(ValueError, match="cannot be combined"):
@@ -914,7 +976,7 @@ def test_thermal_scope_aliases_compare_conflicts_in_common_units_without_mutatio
     )
     for records in ((first, second), (second, first)):
         case, catalog, result = _analysis(channel, records, conditions=_thermal_conditions())
-        transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+        transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
         assert transfer["status"] == ("conflict" if different else "available")
         if not different:
             assert transfer["value"] == pytest.approx(2e-15, rel=1e-12, abs=0)
@@ -954,13 +1016,7 @@ def test_beam_scope_frame_and_role_aliases_share_the_same_conflict_rule(kind):
     )
     for records in ((first, second), (second, first)):
         case, catalog, result = _analysis(channel, records, conditions=conditions)
-        transfer = quantities.resolve(
-            DataRequest(channel.candidate.id, kind),
-            candidates=result.candidates,
-            evaluation=result.evaluation,
-            catalog=catalog,
-            conditions=case.conditions,
-        ).document()
+        transfer = result.query(DataRequest(channel.candidate.id, kind)).document()
         assert transfer["status"] == "conflict"
 
 
@@ -989,7 +1045,7 @@ def test_different_secondary_or_unknown_scopes_are_not_unified_by_role_aliases(c
     )
     for offered in (records, tuple(reversed(records))):
         case, catalog, result = _analysis(channel, offered, conditions=_thermal_conditions())
-        transfer = _request(channel, case, catalog, result, TARGET_ENERGY_TRANSFER)
+        transfer = _request(channel, result, TARGET_ENERGY_TRANSFER)
         assert transfer["status"] == (
             "unavailable" if condition == "unknown_auxiliary" else "available"
         )
@@ -1029,7 +1085,7 @@ def test_transfer_native_and_closed_event_sources_share_the_quantity_policy(
 ):
     policy = QuantitySelection(mode=mode, methods=(method,)) if method else None
     channel, case, catalog, result = _complete_transfer_comparison(policy)
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == ("conflict" if expected is None else "available")
     if expected is not None:
         assert transfer["value"] == pytest.approx(expected, rel=1e-12, abs=0)
@@ -1046,7 +1102,7 @@ def test_transfer_native_and_closed_event_sources_share_the_quantity_policy(
 def test_saved_transfer_source_selection_checks_values_policy_and_alternatives(tmp_path, change):
     policy = QuantitySelection(methods=("calculated",))
     channel, case, catalog, result = _complete_transfer_comparison(policy)
-    _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     export.write(tmp_path / "out", result)
     forged = export.read(tmp_path / "out", verify_views=True)
     row = next(
@@ -1064,12 +1120,12 @@ def test_saved_transfer_source_selection_checks_values_policy_and_alternatives(t
         ] = ["measured"]
         row["selection_policy"]["methods"] = ["measured"]
     with pytest.raises(ValueError, match="quantity|energy-transfer"):
-        export.validate(forged)
+        validate_result(forged)
 
 
 def test_equal_transfer_sources_agree_without_an_absolute_energy_tolerance(tmp_path):
     channel, case, catalog, result = _complete_transfer_comparison(direct_value=0.6e-9)
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(6e-16, rel=1e-12, abs=0)
     assert transfer["selected_record_refs"] == ["native"]
@@ -1082,7 +1138,7 @@ def test_preferred_calculated_transfer_can_supersede_lower_direct_conflicts(tmp_
     channel, case, catalog, result = _complete_transfer_comparison(
         QuantitySelection(methods=("calculated",)), extra=(contradictory,)
     )
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["value"] == pytest.approx(6e-16, rel=1e-12, abs=0)
     assert transfer["alternatives"][0]["status"] == "conflict"
@@ -1100,7 +1156,7 @@ def test_available_native_transfer_keeps_incomplete_lower_models_out_of_its_need
         channel, [_dataset(name="native", method="measured")], policy=policy, layers=()
     )
     before = set(result.evaluation.quantity_results)
-    transfer = _request(channel, case, catalog, result, INTERNAL_ENERGY_TRANSFER)
+    transfer = _request(channel, result, INTERNAL_ENERGY_TRANSFER)
     assert transfer["status"] == "available"
     assert transfer["selected_record_refs"] == ["native"]
     assert transfer["requirements"] == []

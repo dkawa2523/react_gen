@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from math import radians, sin
@@ -14,7 +15,12 @@ from reactgen.model import ELECTRON, StateCandidate
 from reactgen.rdkit_support import RDKitUnavailable, rdkit_modules
 from reactgen.structure import has_declared_stereo
 from reactgen_compute.psi4 import BOHR_ANGSTROM, BackendError, Geometry
-from reactgen_compute.seeds import EMBEDDING_METHOD, MAX_SEED, initial_geometry
+from reactgen_compute.seeds import (
+    EMBEDDING_METHOD,
+    MAX_SEED,
+    initial_geometry,
+    validate_initial_geometry,
+)
 
 
 @dataclass(frozen=True)
@@ -23,6 +29,7 @@ class StateInput:
     geometry: Geometry
     electronic_state: str
     geometry_source: dict[str, str | int] | None = None
+    electronic_state_records: tuple[str, ...] = ()
 
 
 def load_states(value: object) -> dict[str, StateInput]:
@@ -43,20 +50,48 @@ def load_states(value: object) -> dict[str, StateInput]:
     return states
 
 
+def validate_state_fields(identifier: str, document: dict) -> None:
+    """Check declared inputs without requiring an assignment or embedding a molecule."""
+    state = parse_state_id(identifier)
+    if state is None:
+        raise ValueError(f"{identifier!r} must identify a physical state")
+    if "initial_geometry" in document:
+        validate_initial_geometry(identifier, document)
+    Geometry.declared_fields(
+        {key: value for key, value in document.items() if key not in _STATE_METADATA},
+        charge=state.charge,
+        name=identifier,
+    )
+    if "electronic_state" in document:
+        _electronic_state(document["electronic_state"], identifier)
+    if "geometry_source" in document:
+        _geometry_source(document["geometry_source"])
+    if "electronic_state_records" in document:
+        _electronic_state_refs(document["electronic_state_records"], identifier)
+
+
+_STATE_METADATA = {
+    "electronic_state",
+    "geometry_source",
+    "electronic_state_records",
+    "initial_geometry",
+}
+
+
+def _electronic_state(label: object, identifier: str) -> str:
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError(f"{identifier}.electronic_state must state the target electronic state")
+    return label
+
+
 def load_state_input(state: StateCandidate, document: object) -> StateInput:
     """Read geometry and a term assignment for an already selected physical state."""
     if not isinstance(document, dict):
         raise ValueError(f"{state.id} requires a geometry and electronic_state")
     document = cast(dict, initial_geometry(state.id, document))
-    label = document.get("electronic_state")
-    if not isinstance(label, str) or not label.strip():
-        raise ValueError(f"{state.id}.electronic_state must state the target electronic state")
+    label = _electronic_state(document.get("electronic_state"), state.id)
     geometry = Geometry.from_document(
-        {
-            key: value
-            for key, value in document.items()
-            if key not in {"electronic_state", "geometry_source"}
-        },
+        {key: value for key, value in document.items() if key not in _STATE_METADATA},
         charge=state.charge,
         name=state.id,
     )
@@ -64,7 +99,22 @@ def load_state_input(state: StateCandidate, document: object) -> StateInput:
     source = (
         _geometry_source(document["geometry_source"]) if "geometry_source" in document else None
     )
-    return StateInput(state, geometry, label, source)
+    refs = _electronic_state_refs(document.get("electronic_state_records", []), state.id)
+    return StateInput(state, geometry, label, source, refs)
+
+
+def _electronic_state_refs(refs: object, identifier: str) -> tuple[str, ...]:
+    if (
+        not isinstance(refs, list)
+        or not all(
+            isinstance(ref, str) and re.fullmatch(r"record-ref:[0-9a-f]{64}", ref) for ref in refs
+        )
+        or len(refs) != len(set(refs))
+    ):
+        raise ValueError(
+            f"{identifier}: electronic_state_records must identify unique scientific records"
+        )
+    return tuple(refs)
 
 
 def _geometry_source(value: object) -> dict[str, str | int]:

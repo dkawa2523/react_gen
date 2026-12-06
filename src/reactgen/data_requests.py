@@ -14,11 +14,40 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from reactgen.case import Conditions
 
+# State-point records from one gas ideal-rotor/harmonic-oscillator evaluation.
+RRHO_STATE_POINTS = {
+    "rrho_e0_eV": ("e0_eV", "eV"),
+    "rrho_enthalpy_increment_eV": ("enthalpy_increment_eV", "eV"),
+    "rrho_entropy_eV_per_K": ("entropy_eV_per_K", "eV/K"),
+    "rrho_gibbs_increment_eV": ("gibbs_increment_eV", "eV"),
+}
+
 TOTAL_INTERNAL_STATE_DIFFERENCE = "total_internal_state_difference"
 
 _SOURCE_QUANTITIES = {
     "state_energy_difference_eV": "delta_e_eV",
     "delta_g_eV": "delta_g_standard_eV",
+}
+
+_THERMAL_COORDINATES = {
+    "temperature_K": "gas_temperature_K",
+    "standard_pressure_Pa": "thermochemistry_standard_pressure_Pa",
+}
+STANDARD_THERMOCHEMISTRY_PAIR = "standard_thermochemistry_pair"
+_POINT_REFERENCES = frozenset(
+    {
+        *RRHO_STATE_POINTS,
+        "thermochemical_model",
+        "delta_h_standard_eV",
+        "delta_g_eV",
+        STANDARD_THERMOCHEMISTRY_PAIR,
+        "equilibrium_constant_number_density",
+    }
+)
+_THERMAL_POINT_QUANTITIES = _POINT_REFERENCES | {
+    "enthalpy_formation_eV",
+    "proton_affinity_eV",
+    "gas_basicity_eV",
 }
 
 
@@ -139,6 +168,8 @@ class DataRequest:
                     if value is not None
                 },
             )
+            if self.quantity in _THERMAL_POINT_QUANTITIES and self.conditions:
+                _validate_reference_point(self)
         object.__setattr__(self, "conditions", owned_value(self.conditions))
         object.__setattr__(self, "reference", owned_value(self.reference))
 
@@ -155,6 +186,24 @@ class DataRequest:
         return self
 
 
+def _validate_reference_point(request: DataRequest) -> None:
+    """A complete thermal request cannot declare two values for the same coordinate."""
+    from reactgen.case import Conditions
+
+    overlap = {
+        field: request.conditions[field]
+        for name, field in _THERMAL_COORDINATES.items()
+        if name in request.reference and request.conditions.get(field) is not None
+    }
+    if overlap:
+        point = Conditions.from_document(overlap)
+        for name, field in _THERMAL_COORDINATES.items():
+            if field in overlap and getattr(point, field) != request.reference[name]:
+                raise ValueError(
+                    f"inconsistent reference.{name} and conditions.{field} for {request.quantity}"
+                )
+
+
 def normalize_request(request: DataRequest) -> DataRequest:
     """Normalize explicit condition values at the shared input boundary.
 
@@ -164,6 +213,14 @@ def normalize_request(request: DataRequest) -> DataRequest:
     from reactgen.case import Conditions
 
     conditions = Conditions.from_document(deepcopy(request.conditions)).document()
+    if (
+        request.reference
+        and request.quantity in _POINT_REFERENCES
+        and set(request.reference) <= _THERMAL_COORDINATES.keys()
+    ):
+        for name, value in request.reference.items():
+            conditions[_THERMAL_COORDINATES[name]] = value
+        return replace(request, conditions=conditions, reference={})
     return replace(request, conditions=conditions)
 
 
@@ -171,22 +228,23 @@ def bind_request_conditions(request: DataRequest, conditions: Conditions) -> Con
     """Bind explicit request coordinates without changing the analysis's base point."""
     from reactgen.case import Conditions
 
-    effective = conditions.document() | deepcopy(dict(request.conditions))
-    if request.quantity == "thermochemical_model":
-        effective.update(
-            {
-                key: request.reference[field]
-                for key, field in (
-                    ("gas_temperature_K", "temperature_K"),
-                    ("thermochemistry_standard_pressure_Pa", "standard_pressure_Pa"),
-                )
-                if field in request.reference
-            }
-        )
-    return Conditions.from_document(effective)
+    if request.reference and request.quantity in _POINT_REFERENCES:
+        request = normalize_request(request)
+    return Conditions.from_document(
+        _quantity_point(request.quantity, conditions.document())
+        | deepcopy(dict(request.conditions))
+    )
 
 
-_REFERENCE_CONDITIONS = frozenset({"gas_temperature_K", "thermochemistry_standard_pressure_Pa"})
+def _quantity_point(quantity: str, conditions: Mapping) -> dict:
+    """Give the thermal model its requested temperature independently of the gas population."""
+    point = dict(conditions)
+    reference = point.pop("thermochemistry_temperature_K", None)
+    if reference is not None and quantity in _THERMAL_POINT_QUANTITIES:
+        point["gas_temperature_K"] = reference
+    return point
+
+
 _COLLISION_CONDITIONS = frozenset(
     {
         "collision_pairs",
@@ -212,23 +270,16 @@ def condition_fields(quantity: str) -> frozenset[str]:
 
     if quantity == "proton_affinity_eV":
         return frozenset({"gas_temperature_K"})
-    if quantity in {
-        "enthalpy_formation_eV",
-        "gas_basicity_eV",
-        "thermochemical_model",
-        "delta_h_standard_eV",
-        "delta_g_eV",
-        "equilibrium_constant_number_density",
-    }:
-        return _REFERENCE_CONDITIONS
+    if quantity in _THERMAL_POINT_QUANTITIES:
+        return frozenset(_THERMAL_COORDINATES.values())
     if quantity in NUMERICAL_QUANTITIES:
         return (
             _COLLISION_CONDITIONS
             | frozenset(CONDITION_INPUT_FIELDS.values())
-            | ({"distribution_model"} if quantity == "energy_transfer_coefficient" else set())
+            | ({"distribution_model"} if quantity != "cross_section" else set())
         )
     if quantity == "collision_energy_margin_eV" or quantity in DECLARED_COLLISION_MARGINS:
-        return _COLLISION_CONDITIONS
+        return _COLLISION_CONDITIONS | {"distribution_model"}
     return frozenset()
 
 
@@ -236,19 +287,12 @@ def bound_request(request: DataRequest, conditions: Conditions) -> DataRequest:
     """Normalize a complete request and bind only the physical conditions it consumes."""
     request = normalize_request(request)
     fields = condition_fields(request.quantity)
-    explicit = {
-        field
-        for field, name in (
-            ("gas_temperature_K", "temperature_K"),
-            ("thermochemistry_standard_pressure_Pa", "standard_pressure_Pa"),
-        )
-        if name in request.reference
-    }
+    explicit = {field for name, field in _THERMAL_COORDINATES.items() if name in request.reference}
     return replace(
         request,
         conditions={
             name: value
-            for name, value in conditions.document().items()
+            for name, value in _quantity_point(request.quantity, conditions.document()).items()
             if name in fields - explicit
         }
         | deepcopy(dict(request.conditions)),
@@ -260,6 +304,7 @@ def is_baseline(
 ) -> bool:
     """Compare normalized physical coordinates without rebuilding every input object."""
     point = conditions if isinstance(conditions, Mapping) else conditions.document()
+    point = _quantity_point(request.quantity, point)
     return (
         request.related_state is None
         and request.definition == definition
@@ -292,6 +337,13 @@ def baseline_quantity_index(
             raise ValueError("duplicate quantity requests at the case point")
         target[request.quantity] = result
     return indexed
+
+
+def required_operation_satisfied(status: str, route: str | None, judge_by: str | None) -> bool:
+    """Completion of a forced provider for this request, independent of scientific use."""
+    if status == "produced" or (route is None and status == "not_supported"):
+        return True
+    return route == "reference" and status == "not_found" and judge_by != "reference"
 
 
 @dataclass(frozen=True)
@@ -328,14 +380,6 @@ class DataAttempt:
         ):
             raise ValueError("only produced attempts can reference unique snapshot records")
 
-    @property
-    def target(self) -> str:
-        return self.request.target
-
-    @property
-    def quantity(self) -> str:
-        return self.request.quantity
-
     def document(self) -> dict:
         return {
             key: list(value) if key == "records" else value
@@ -355,7 +399,7 @@ class PreparedJob:
 
     operation: str
     _payload_json: str = field(repr=False)
-    _requests_json: str = field(repr=False)
+    requests: tuple[DataRequest, ...] = field(repr=False, hash=False)
     outputs: tuple[str, ...]
     _resources_json: str = field(repr=False)
     input_keys: tuple[str, ...]
@@ -396,11 +440,7 @@ class PreparedJob:
         object.__setattr__(
             self, "_resources_json", json.dumps(resources, sort_keys=True, allow_nan=False)
         )
-        object.__setattr__(
-            self,
-            "_requests_json",
-            json.dumps([item.document() for item in requests], sort_keys=True, allow_nan=False),
-        )
+        object.__setattr__(self, "requests", tuple(requests))
         object.__setattr__(self, "outputs", tuple(outputs))
         object.__setattr__(self, "input_keys", tuple(input_keys))
         object.__setattr__(self, "_key", key)
@@ -413,10 +453,6 @@ class PreparedJob:
     @property
     def resources(self) -> dict:
         return json.loads(self._resources_json)
-
-    @property
-    def requests(self) -> tuple[DataRequest, ...]:
-        return tuple(DataRequest(**item) for item in json.loads(self._requests_json))
 
     @property
     def key(self) -> str:
@@ -442,6 +478,7 @@ class DataResult:
     artifacts: dict[str, Path]
     attempts: tuple[DataAttempt, ...] = ()
     status: str = "completed"
+    failure_reason: str | None = None
 
     def __post_init__(self) -> None:
         if self.status not in {"completed", "failed"}:

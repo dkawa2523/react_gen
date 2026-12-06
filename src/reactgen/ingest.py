@@ -21,7 +21,6 @@ from reactgen.evidence import (
     dataset_for_reaction,
     reaction_record_candidate,
     scientific_states_equivalent,
-    snapshot_reaction,
     snapshot_state_record,
     state_declarations_equivalent,
 )
@@ -45,6 +44,7 @@ from reactgen.records import (
     normalized_dataset,
     normalized_reaction_record,
     numerical_record_id,
+    parse_reaction_record,
     reaction_has_numeric_declaration,
     reaction_record_payload,
     relocated_asset_payload,
@@ -489,7 +489,7 @@ def _matched_reaction_claim(
     dataset: NumericDataset | None,
 ) -> ReactionRecord:
     quantities = (dataset,) if dataset is not None else ()
-    claim = snapshot_reaction(record, source, datasets=quantities)
+    claim = parse_reaction_record(record, source, datasets=quantities)
     if claim is not None and not claim.is_observable and claim.equation_key == target.equation_key:
         return claim
     # The explicit bundle ID is a physical target reference. Keep the original

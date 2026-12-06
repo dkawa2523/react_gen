@@ -14,7 +14,6 @@ from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.model import Term, side_key
 from reactgen.pipeline import analyze
-from reactgen.quantities import resolve
 from reactgen.records import Property, ReactionRecord, RegistryReaction
 
 
@@ -128,10 +127,9 @@ def test_declared_isotope_change_is_not_a_pathway_producer() -> None:
     )
     assert target["assessments"]["conservation"]["verdict"] == "fail"
     assert "isotope" in target["assessments"]["conservation"]["message"]
-    for mode in ("candidate", "conditioned"):
-        pathway = result["pathways"][mode]
-        assert target["id"] in pathway["excluded"]
-        assert target["id"] not in pathway["producer_ids"].get(light.id, ())
+    pathway = result["pathways"]["candidate"]
+    assert target["id"] in pathway["excluded"]
+    assert target["id"] not in pathway["producer_ids"].get(light.id, ())
 
 
 def test_fractional_source_equation_retains_identity_through_result_storage(tmp_path: Path) -> None:
@@ -150,13 +148,8 @@ def test_fractional_source_equation_retains_identity_through_result_storage(tmp_
         for reaction in result.candidates.reactions.values()
         if reaction.equation_key == equation
     )
-    outcome = resolve(
-        DataRequest(target.id, "equilibrium_constant_number_density"),
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=case.conditions,
-        selection=case.data_selection,
+    outcome = result.query(
+        DataRequest(target.id, "equilibrium_constant_number_density"), selection=case.data_selection
     ).document()
     assert outcome["status"] == "available"
     export.write(tmp_path / "result", result)

@@ -52,8 +52,6 @@ class AnalysisResult:
 
     def bind_request(self, request: DataRequest) -> DataRequest:
         """Bind a complete request to retained identities and its explicit physical point."""
-        if self.evaluation.conditions is None:
-            raise ValueError("quantity queries require bound scientific conditions")
         return _bound_quantity_request(request, self.evaluation.conditions, self.target_aliases)
 
     def query(self, request: DataRequest, selection: DataSelection | None = None) -> QuantityResult:
@@ -63,10 +61,7 @@ class AnalysisResult:
         alternative policy is transient and never replaces primary saved results.
         No acquisition, engine execution or candidate generation occurs here.
         """
-        context = self.evaluation.reaction_context
         conditions = self.evaluation.conditions
-        if context is None or conditions is None:
-            raise ValueError("quantity queries require a bound scientific context")
         if selection is not None:
             if not isinstance(selection, DataSelection):
                 raise ValueError("selection must be a validated DataSelection")
@@ -74,9 +69,7 @@ class AnalysisResult:
         with rdkit_usage() as backends:
             result = resolve(
                 self.bind_request(request),
-                candidates=context.candidates,
                 evaluation=self.evaluation,
-                catalog=context.catalog,
                 conditions=conditions,
                 selection=selection,
             )
@@ -99,9 +92,8 @@ def analyze(
 def _analyze(
     case: Case, catalog: EvidenceCatalog, *, pending_selection_targets: bool
 ) -> AnalysisResult:
-    case = replace(case, data_selection=_bound_selection(case.data_selection, {}))
-    original_reactions = case.reactions
-    case, resolutions = resolve_structures(case, catalog)
+    selection = _bound_selection(case.data_selection, {})
+    case, resolutions = resolve_structures(case, catalog, selection)
     supplied, gaps, structure_bindings = case.input_particles()
     source_bindings = {
         target: {"record_refs": outcome["record_refs"]}
@@ -154,21 +146,15 @@ def _analyze(
         for previous, current in zip(case.reactions, reactions, strict=True)
     }
     structures, structure_bindings = _bound_structure_inputs(case, aliases, structure_bindings)
-    case = replace(
-        case,
-        conditions=case.conditions.bound(aliases, molecular_states),
-        reactions=reactions,
-        structures=structures,
-        data_selection=_bound_selection(case.data_selection, selection_aliases),
-    )
-    for state in {state.id: state for item in case.reactions for state in item.states}.values():
+    conditions = case.conditions.bound(aliases, molecular_states)
+    for state in {state.id: state for item in reactions for state in item.states}.values():
         _, unavailable = input_structure(state, None)
         if unavailable:
             gap = {"target": state.id, "operation": "graph_input", "reason": unavailable}
             if gap not in gaps:
                 gaps.append(gap)
     representatives = dict(verified)
-    for state in (*supplied, *(state for item in case.reactions for state in item.states)):
+    for state in (*supplied, *(state for item in reactions for state in item.states)):
         representatives.setdefault(physical_state_id(state.id), state)
     projected = tuple(state for states in molecular_states.values() for state in states)
     for state in projected:
@@ -183,21 +169,22 @@ def _analyze(
                 case.surfaces, representatives=representatives, reactant_filter=generation_state
             )
         ),
-        requested=case.reactions,
+        requested=reactions,
         families=case.screening.families,
         processes=case.screening.processes,
         identify_graph_state=catalog.identified_graph_state,
         state_aliases=verified | declared_graphs,
-        priority_pairs=_priority_pairs(case.conditions),
     )
     _bind_source_reaction_declarations(catalog, combined)
     selection_aliases.update(combined.reaction_aliases)
     selection_aliases = _flatten_aliases(selection_aliases)
     _retain_reaction_declarations(
-        combined, original_reactions, case.reactions, selection_aliases, aliases, molecular_states
+        combined, case.reactions, reactions, selection_aliases, aliases, molecular_states
     )
     aliases.update(combined.reaction_aliases)
-    case = replace(case, data_selection=_bound_selection(case.data_selection, selection_aliases))
+    case = _bound_case(
+        case, conditions, reactions, structures, _bound_selection(selection, selection_aliases)
+    )
     evaluation = evaluate(
         combined,
         catalog,
@@ -211,8 +198,6 @@ def _analyze(
         "mechanical, source-added and reachable requested products share the worklist. "
         "State assignments distinguish levels, electronic terms, defined groups and "
         "undefined internal-state hypotheses; formula identity remains separate. "
-        "Conditioned collision pairs are prioritized within a depth without excluding "
-        "other pairs or prerequisite transformations. "
         "Completion describes this finite grammar, not all chemistry."
     )
     if not case.limits.expand_unresolved_states:
@@ -309,14 +294,6 @@ def _retain_reaction_declarations(
         )
 
 
-def _priority_pairs(conditions: Conditions) -> tuple[tuple[str, str], ...]:
-    """Prioritize declared physical pairs without changing the exploration scope."""
-    pairs = tuple((pair.projectile_state, pair.target_state) for pair in conditions.collision_pairs)
-    if conditions.projectile_state is not None and conditions.target_state is not None:
-        pairs += ((conditions.projectile_state, conditions.target_state),)
-    return pairs
-
-
 def _flatten_aliases(aliases: Mapping[str, str]) -> dict[str, str]:
     """Resolve original→bound→event identities without accepting a correspondence cycle."""
     flattened = {}
@@ -360,6 +337,30 @@ def _generation_scope(
         )
 
     return includes
+
+
+def _bound_case(
+    case: Case,
+    conditions: Conditions,
+    reactions: tuple[RequestedReaction, ...],
+    structures: dict[str, str | StructureReference],
+    selection: DataSelection,
+) -> Case:
+    """Validate changed physical inputs after binding state and generated reaction aliases."""
+    if (conditions, reactions, structures, selection) == (
+        case.conditions,
+        case.reactions,
+        case.structures,
+        case.data_selection,
+    ):
+        return case
+    return replace(
+        case,
+        conditions=conditions,
+        reactions=reactions,
+        structures=structures,
+        data_selection=selection,
+    )
 
 
 def _bound_structure_inputs(
@@ -421,6 +422,8 @@ def _known_states(
 
 
 def _bound_selection(selection: DataSelection, aliases: Mapping[str, str]) -> DataSelection:
+    if not (selection.targets or selection.requests):
+        return selection
     targets: dict[str, dict[str, QuantitySelection]] = {}
     for identifier, policies in selection.targets.items():
         written = aliases.get(identifier, identifier)
@@ -429,9 +432,12 @@ def _bound_selection(selection: DataSelection, aliases: Mapping[str, str]) -> Da
         target = aliases.get(canonical, physical_state_id(canonical))
         offered = targets.setdefault(target, {})
         for quantity, policy in policies.items():
-            if quantity in offered and offered[quantity] != policy:
-                raise ValueError(f"conflicting {quantity} selections for {target}")
-            offered[quantity] = policy
+            try:
+                offered[quantity] = (
+                    offered[quantity].combined_with(policy) if quantity in offered else policy
+                )
+            except ValueError as error:
+                raise ValueError(f"conflicting {quantity} selections for {target}") from error
     return replace(
         selection,
         targets=targets,

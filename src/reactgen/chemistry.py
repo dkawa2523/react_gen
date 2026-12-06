@@ -220,6 +220,10 @@ def parse_state_id(written: str) -> StateCandidate | None:
     parsed = naming.parse(formula_text if separator else written)
     if not parsed.composition:
         return None
+    if separator and (parsed.excited or not state_text.partition(";")[0].strip()):
+        # The left side of a canonical ID declares only formula and charge.
+        # Accepting a named or starred level here would discard its state claim.
+        return None
     if not separator:
         if parsed.state:
             label = naming.normalize_state(parsed.state) or ""
@@ -262,12 +266,15 @@ def declared_state_target(
     """Identify a formula/state declaration without choosing evidence or quantities.
 
     Identity suffixes and separately declared fields must agree. The calling
-    source adapter states its phase scope; an unspecified snapshot phase stays
-    unknown. A source query is not a physical target declaration.
+    source adapter states its phase scope; for material species an unspecified
+    snapshot phase stays unknown. The free electron has its own fixed identity.
     """
     candidate = parse_state_id(written)
     if candidate is None:
         return None
+    if candidate.id == ELECTRON:
+        validate_bound_state_declaration(candidate, declaration)
+        return candidate
     _validate_target_declaration(candidate, declaration)
     phase = declaration.get("phase")
     if phase is None:
@@ -289,6 +296,16 @@ def declared_state_target(
         phase=phase,
         structure=structure,
     )
+
+
+def validate_bound_state_declaration(candidate: StateCandidate, declaration: dict) -> None:
+    """Check explicitly supplied physical axes against an already bound target."""
+    _validate_target_declaration(candidate, declaration)
+    if candidate.id == ELECTRON and declaration.get("molecular_identity") is not None:
+        raise ValueError("a free electron cannot have a molecular identity")
+    for name in ("phase", "structure"):
+        if name in declaration and declaration[name] != getattr(candidate, name):
+            raise ValueError(f"state declaration {name} contradicts its physical target")
 
 
 def _validate_target_declaration(candidate: StateCandidate, declaration: dict) -> None:

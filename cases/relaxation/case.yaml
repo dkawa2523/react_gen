@@ -1,15 +1,11 @@
-name: neutral_relaxation
-gases:
-- Ar
-- NF3
-supplies:
-- NF3@v2%3D1
-screening:
-  families:
-  - neutral
-  processes:
-  - energy_relaxation
-limits:
-  max_atoms: 4
-  max_depth: 1
-  expand_unresolved_states: false
+case:
+  name: neutral_relaxation
+  gases: [Ar, NF3]
+  supplies: [NF3@v2%3D1]
+exploration:
+  families: [neutral]
+  processes: [energy_relaxation]
+  limits:
+    max_atoms: 4
+    max_depth: 1
+    expand_unresolved_states: false

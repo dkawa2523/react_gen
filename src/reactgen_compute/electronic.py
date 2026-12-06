@@ -80,6 +80,11 @@ def _minimum(
     details: dict = {
         "state": item.state.id,
         "electronic_state": item.electronic_state,
+        **(
+            {"electronic_state_records": item.electronic_state_records}
+            if item.electronic_state_records
+            else {}
+        ),
         "options": backend.options(item.geometry),
     }
     point = None
@@ -124,9 +129,12 @@ def _gap(ground: StationaryPoint | None, triplet: StationaryPoint | None) -> dic
     return {**components, "status": "computed", "excitation_energy_eV": electronic + zpe}
 
 
-def _radial_step(value: object, model: Model) -> float:
-    if model.method != "eom-ccsd":
+def _radial_method(method: str) -> None:
+    if method.lower() != "eom-ccsd":
         raise ValueError("lowest_singlet_pi requires model.method eom-ccsd")
+
+
+def _bond_increment(value: object) -> float:
     if (
         not isinstance(value, int | float)
         or isinstance(value, bool)
@@ -138,7 +146,8 @@ def _radial_step(value: object, model: Model) -> float:
 
 
 def _bond_step(value: object, model: Model, ground: StateInput, upper: StateInput) -> float:
-    step = _radial_step(value, model)
+    _radial_method(model.method)
+    step = _bond_increment(value)
     for item in (ground, upper):
         center = diatomic_eom.bond_length(item)
         if center <= step or center - step / 2 >= center or center + step / 2 <= center:
@@ -343,7 +352,13 @@ def outcomes(
     )
 
 
-def _electronic_targets(request: DataRequest) -> tuple[StateCandidate, StateCandidate]:
+def term_gap_targets(request: DataRequest, inputs: dict) -> tuple[StateCandidate, StateCandidate]:
+    if (
+        request.reference
+        or request.definition not in {None, DEFINITION}
+        or (request.conditions and request.conditions != {"gas_temperature_K": 0})
+    ):
+        raise prepare.RequestUnavailable("this electronic model supplies an adiabatic 0 K term gap")
     upper, ground = parse_state_id(request.target), parse_state_id(request.related_state or "")
     for state, is_ground in ((upper, False), (ground, True)):
         if issue := electronic_term_problem(state, ground=is_ground):
@@ -353,37 +368,25 @@ def _electronic_targets(request: DataRequest) -> tuple[StateCandidate, StateCand
         raise prepare.RequestUnavailable(
             "electronic term and reference identify different particles", "identity_unresolved"
         )
+    if inputs.get("state_model") == "lowest_singlet_pi" and not singlet_pi_scope(upper):
+        raise prepare.RequestUnavailable(
+            "the singlet Pi calculation requires a heteronuclear diatomic"
+        )
     return ground, upper
 
 
 def _electronic_job(request: DataRequest, inputs: dict) -> dict:
-    if (
-        request.reference
-        or request.definition not in {None, DEFINITION}
-        or (request.conditions and request.conditions != {"gas_temperature_K": 0})
-    ):
-        raise prepare.RequestUnavailable("this electronic model supplies an adiabatic 0 K term gap")
-    ground, upper = _electronic_targets(request)
+    ground, upper = term_gap_targets(request, inputs)
     role = inputs.get("state_model")
     if role is None:
         raise prepare.RequestUnavailable(
             "specify state_model lowest_triplet or lowest_singlet_pi", "needs_input"
         )
-    if role not in {"lowest_triplet", "lowest_singlet_pi"}:
-        raise ValueError("state_model must be lowest_triplet or lowest_singlet_pi")
-    if role == "lowest_singlet_pi" and not singlet_pi_scope(upper):
-        raise prepare.RequestUnavailable(
-            "the singlet Pi calculation requires a heteronuclear diatomic"
-        )
     prepare.require_model(inputs)
-    if role == "lowest_singlet_pi":
-        if "bond_step_angstrom" not in inputs:
-            raise prepare.RequestUnavailable(
-                "specify bond_step_angstrom for the radial EOM model", "needs_input"
-            )
-        _radial_step(inputs["bond_step_angstrom"], Model.from_document(inputs["model"]))
-    elif "bond_step_angstrom" in inputs:
-        raise ValueError("bond_step_angstrom applies only to lowest_singlet_pi")
+    if role == "lowest_singlet_pi" and "bond_step_angstrom" not in inputs:
+        raise prepare.RequestUnavailable(
+            "specify bond_step_angstrom for the radial EOM model", "needs_input"
+        )
     geometries = prepare.state_inputs(inputs.get("states"), {ground.id, upper.id})
     _require_multiplicity(geometries[ground.id].get("multiplicity"), "ground", 1)
     _require_multiplicity(
@@ -399,19 +402,36 @@ def _electronic_job(request: DataRequest, inputs: dict) -> dict:
     return job
 
 
+def validate_inputs(inputs: dict) -> None:
+    yamlio.mapping(
+        inputs, "electronic inputs", {"model", "states", "state_model", "bond_step_angstrom"}
+    )
+    prepare.validate_molecular_inputs(inputs)
+    if "state_model" in inputs and inputs["state_model"] not in (
+        "lowest_triplet",
+        "lowest_singlet_pi",
+    ):
+        raise ValueError("state_model must be lowest_triplet or lowest_singlet_pi")
+    if inputs.get("state_model") == "lowest_singlet_pi":
+        method = inputs.get("model", {}).get("method")
+        if method is not None:
+            _radial_method(method)
+    if "bond_step_angstrom" in inputs:
+        if inputs.get("state_model") == "lowest_triplet":
+            raise ValueError("bond_step_angstrom applies only to lowest_singlet_pi")
+        _bond_increment(inputs["bond_step_angstrom"])
+
+
 def prepare_jobs(
     requests: tuple[DataRequest, ...],
     inputs: dict,
     resources: dict | None,
     candidates: Mapping[str, ReactionCandidate],
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    declared = yamlio.mapping(
-        inputs, "electronic inputs", {"model", "states", "state_model", "bond_step_angstrom"}
-    )
     jobs, blocked = [], []
     for request in requests:
         try:
-            scientific = _electronic_job(request, declared)
+            scientific = _electronic_job(request, inputs)
         except prepare.RequestUnavailable as error:
             blocked.append(prepare.unavailable(request, "electronic", str(error), error.status))
             continue

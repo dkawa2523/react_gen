@@ -16,6 +16,8 @@ from reactgen import data_requests
 from reactgen.case import Conditions
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import (
+    RRHO_STATE_POINTS,
+    STANDARD_THERMOCHEMISTRY_PAIR,
     TOTAL_INTERNAL_STATE_DIFFERENCE,
     DataRequest,
     bind_request_conditions,
@@ -25,9 +27,6 @@ from reactgen.data_requests import (
 from reactgen.energy import ordinary_charge_partner
 from reactgen.evidence import EvidenceCatalog, ReactionEvidence, StateEvidence
 from reactgen.model import (
-    DECLARED_COLLISION_MARGINS,
-    GROUP_ENERGY_LOWER,
-    GROUP_ENERGY_UPPER,
     CandidateSet,
     QuantityCalculation,
     ReactionCandidate,
@@ -51,10 +50,9 @@ from reactgen.qualification import (
     calculation_requirements,
     calculation_source_axes,
     calculation_source_inputs,
-    collision_properties,
+    collision_property,
     energy_reference_key,
     energy_requirements,
-    nasa_point_inputs,
     paired_property_evidence,
     preferred_property_key,
     preferred_thermo_key,
@@ -63,19 +61,17 @@ from reactgen.qualification import (
     quantity_source_axes,
     reaction_quantity_offers,
     request_reference_matches,
-    screening_inputs,
+    requested_quantity_records,
     state_quantity_policy,
     state_selection_requirement,
     thermal_representation_offer,
     thermo_declarations,
-    thermo_offers,
     thermo_physical_key,
 )
 from reactgen.reaction_quantities import (
     ReactionContext,
     calculated_quantity,
     equilibrium_from_gibbs,
-    quantity_collision,
     relaxation_energy_transfer,
 )
 from reactgen.records import (
@@ -84,70 +80,36 @@ from reactgen.records import (
     ReactionObservable,
     ReactionRecord,
     StateRecord,
+    ThermalStateProperty,
     Thermo,
     calculation_record_reference,
     energy_declarations_agree,
     property_has_point_qualifier,
     records_for_selection,
 )
-from reactgen.screening import calculation_reason
 from reactgen.selection import (
+    CALCULATED_QUANTITIES,
     NUMERICAL_QUANTITIES,
+    REACTION_QUANTITIES,
     REACTION_RECORD_QUANTITIES,
-    STATE_QUANTITIES,
     DataSelection,
+    QuantitySelection,
+    validate_request,
 )
-from reactgen.state_support import assess_state_consistency
 from reactgen.structure import physical_state_id
 from reactgen.structure_inputs import structure_input
-from reactgen.thermo import complete_formation_reference, proton_conjugate
+from reactgen.thermal_pair import pair_component_requests, standard_thermochemistry_pair
+from reactgen.thermo import (
+    complete_formation_reference,
+    nasa_covers_point,
+    proton_conjugate,
+    rrho_endpoint,
+    standard_thermal_point_RT,
+)
 from reactgen.units import energy_eV
 
 if TYPE_CHECKING:
     from reactgen.assessment import Evaluation
-
-
-CALCULATED_QUANTITIES = frozenset(
-    {
-        "state_energy_difference_eV",
-        "delta_h_eV",
-        "delta_h_standard_eV",
-        "delta_g_eV",
-        "equilibrium_constant_number_density",
-        "collision_energy_margin_eV",
-        "level_gap_1_eV",
-        "level_gap_2_eV",
-        GROUP_ENERGY_LOWER,
-        GROUP_ENERGY_UPPER,
-        *DECLARED_COLLISION_MARGINS,
-        "proton_transfer_delta_h_eV",
-        "proton_transfer_delta_g_eV",
-    }
-)
-REACTION_QUANTITIES = NUMERICAL_QUANTITIES | REACTION_RECORD_QUANTITIES | CALCULATED_QUANTITIES
-
-
-def validate_request(
-    request: DataRequest, *, subject: Literal["state", "reaction"] | None = None
-) -> None:
-    """Reject invalid quantity/target combinations before looking for evidence.
-
-    DataRequest also carries acquisition receipts, so the scientific quantity
-    vocabulary belongs to this query boundary. Bound callers supply the actual
-    subject; standalone configuration can use a physical state or reaction ID.
-    Missing records and unimplemented definitions are separate outcomes.
-    """
-    if request.quantity not in STATE_QUANTITIES | REACTION_QUANTITIES:
-        raise ValueError(f"unsupported quantity: {request.quantity}")
-    if subject is None:
-        if fullmatch(r"rxn_[0-9a-f]{12}", request.target):
-            subject = "reaction"
-        elif parse_state_id(request.target) is not None:
-            subject = "state"
-    if subject is not None:
-        supported = STATE_QUANTITIES if subject == "state" else REACTION_QUANTITIES
-        if request.quantity not in supported:
-            raise ValueError(f"quantity {request.quantity!r} does not apply to a {subject} target")
 
 
 @dataclass(frozen=True)
@@ -165,6 +127,8 @@ class QuantityResult:
     record_refs: tuple[str, ...] = ()
     selected_record_refs: tuple[str, ...] = ()
     dependencies: tuple[DataRequest, ...] = ()
+    method_results: Mapping = field(default_factory=dict)
+    selected_method: str | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.payload, Mapping):
@@ -188,6 +152,7 @@ class QuantityResult:
                 ),
             )
         object.__setattr__(self, "selection_policy", owned_value(self.selection_policy))
+        object.__setattr__(self, "method_results", owned_value(self.method_results))
         for name in ("record_refs", "selected_record_refs", "dependencies"):
             object.__setattr__(self, name, tuple(getattr(self, name)))
 
@@ -222,6 +187,9 @@ class QuantityResult:
         )
         if self.dependencies:
             result["dependency_requests"] = [item.document() for item in self.dependencies]
+        if self.method_results:
+            result["method_results"] = deepcopy(self.method_results)
+            result["selected_method"] = self.selected_method
         for dataset in result.get("datasets", ()):
             dataset.update(numerical_outcome(dataset))
         result.update(numerical_outcome(result))
@@ -245,41 +213,72 @@ def energy_quantities(
     evaluation: Evaluation,
     *,
     direction_only: bool = False,
+    collision: bool = False,
 ) -> dict:
     """Publish the energy owner's typed outputs before a proposition consumes them."""
-    if evaluation.conditions is None or evaluation.reaction_context is None:
-        raise ValueError("energy quantities require a bound evaluation")
     inputs = evaluation.reaction_context
-    batch = inputs.energy(reaction, evaluation.conditions)
-    for quantity, calculation in batch.calculations.items():
+    if collision:
+        comparison = inputs.collision(reaction, evaluation.conditions)
+        claims = comparison.claims
+        calculations = comparison.calculations
+    else:
+        endpoints = inputs.endpoints(reaction)
+        claims = {"energy": endpoints.intrinsic}
+        calculations = endpoints.calculations
+        if not direction_only:
+            resolve(
+                DataRequest(
+                    reaction.id,
+                    "state_energy_difference_eV",
+                    definition=TOTAL_INTERNAL_STATE_DIFFERENCE,
+                ),
+                evaluation=evaluation,
+                conditions=evaluation.conditions,
+            )
+    for quantity, calculation in calculations.items():
         if direction_only and quantity != "level_gap_1_eV":
             continue
+        request = DataRequest(reaction.id, quantity)
         if quantity == "state_energy_difference_eV" and calculation.status != "computed":
-            # An omitted optional reference is not a physical prerequisite.
-            # Explicit queries still retain its absence and source work.
-            continue
+            policy = (
+                evaluation.data_selection.for_request(request)
+                if evaluation.data_selection
+                else None
+            )
+            if not (policy and policy.judge_by):
+                # An omitted optional reference is not a physical prerequisite.
+                continue
         resolve(
-            DataRequest(reaction.id, quantity),
-            candidates=inputs.candidates,
+            request,
             evaluation=evaluation,
-            catalog=inputs.catalog,
             conditions=evaluation.conditions,
         )
-    return batch.claims
+    return claims
 
 
 def available_state_properties(evaluation: Evaluation) -> None:
     """Evaluate the point properties actually supplied by the selected local records."""
-    if evaluation.conditions is None or evaluation.reaction_context is None:
-        raise ValueError("state properties require a bound evaluation")
-    inputs = evaluation.reaction_context
     for target, evidence in evaluation.state_evidence.items():
-        for quantity in collision_properties(target, evidence, inputs.values):
+        if evidence.match == "exact":
+            declared = {
+                name
+                for record in evidence.records
+                for name in record.properties
+                if name in COLLISION_PROPERTY_UNITS
+            }
+            for name in sorted(declared):
+                request = DataRequest(target, name)
+                if request.key in evaluation.quantity_results:
+                    continue
+                result = _resolve_one(
+                    request, evaluation, evaluation.conditions, evaluation.data_selection
+                )
+                if result.status in {"available", "conflict"}:
+                    _publish(evaluation, result)
+        if any(record.reviewed_for("electronic_state_assignment") for record in evidence.records):
             resolve(
-                DataRequest(target, quantity),
-                candidates=inputs.candidates,
+                DataRequest(target, "electronic_state_assignment"),
                 evaluation=evaluation,
-                catalog=inputs.catalog,
                 conditions=evaluation.conditions,
             )
 
@@ -287,9 +286,7 @@ def available_state_properties(evaluation: Evaluation) -> None:
 def resolve(
     request: DataRequest,
     *,
-    candidates: CandidateSet,
     evaluation: Evaluation,
-    catalog: EvidenceCatalog,
     conditions: Conditions,
     selection: DataSelection | None = None,
 ) -> QuantityResult:
@@ -298,8 +295,8 @@ def resolve(
     Other source policies are transient queries. This evaluation owns the
     original asset locations; using another catalog requires a new analysis.
     """
-    if evaluation.reaction_context is None or evaluation.reaction_context.catalog is not catalog:
-        raise ValueError("evidence catalog differs from the evaluation; analyze again")
+    context = evaluation.reaction_context
+    candidates = context.candidates
     validate_request(
         request,
         subject="reaction"
@@ -309,6 +306,7 @@ def resolve(
         else None,
     )
     request = data_requests.bound_request(request, conditions)
+    evaluation.record_stage_request(request)
     if selection is None:
         selection = evaluation.data_selection
     if selection is not None:
@@ -317,7 +315,84 @@ def resolve(
         evaluation = _query_evaluation(evaluation, selection)
     if (cached := evaluation.quantity_results.get(request.key)) is not None:
         return cached
-    payload = _assess(
+    policy = selection.for_request(request) if selection else None
+    if selection and policy and policy.judge_by:
+        result = _method_result(request, evaluation, conditions, selection, policy)
+    else:
+        result = _resolve_one(request, evaluation, conditions, selection)
+    _publish(evaluation, result)
+    return result
+
+
+def _publish(evaluation: Evaluation, result: QuantityResult) -> None:
+    _retain_referenced_sources(
+        evaluation, evaluation.reaction_context.catalog, set(result.record_refs)
+    )
+    evaluation._quantity_results[result.request.key] = result
+
+
+def _method_result(
+    request: DataRequest,
+    evaluation: Evaluation,
+    conditions: Conditions,
+    selection: DataSelection,
+    policy: QuantitySelection,
+) -> QuantityResult:
+    """Qualify both sources against the very same physical request and model boundaries."""
+    outcomes = {}
+    summaries = {}
+    branches = {}
+    for method in policy.enabled_methods:
+        branch_policy = replace(policy, judge_by=method)
+        selected = selection.with_request(request, branch_policy)
+        branch = _query_evaluation(evaluation, selected)
+        outcome = _resolve_one(request, branch, conditions, selected)
+        document = outcome.document()
+        summaries[method] = {
+            key: document[key]
+            for key in (
+                "status",
+                "value",
+                "unit",
+                "conditions",
+                "operation",
+                "reason",
+                "selected_record_refs",
+            )
+            if key in document
+        }
+        outcomes[method] = outcome
+        branches[method] = branch
+    chosen = cast(str, policy.judge_by)
+    if chosen == "either":
+        chosen = (
+            "reference"
+            if outcomes["reference"].status == "available"
+            or outcomes["calculation"].status != "available"
+            else "calculation"
+        )
+    owner = branches[chosen]
+    chosen_result = outcomes[chosen]
+    outcome = replace(
+        chosen_result,
+        selection_policy=policy.document(),
+        method_results=summaries,
+        selected_method=chosen if chosen_result.status == "available" else None,
+        record_refs=tuple(sorted({ref for item in outcomes.values() for ref in item.record_refs})),
+    )
+    evaluation._quantity_results.update(owner.quantity_results)
+    return outcome
+
+
+def _resolve_one(
+    request: DataRequest,
+    evaluation: Evaluation,
+    conditions: Conditions,
+    selection: DataSelection | None,
+) -> QuantityResult:
+    context = evaluation.reaction_context
+    candidates, catalog = context.candidates, context.catalog
+    payload, matched_refs = _assess(
         request,
         candidates=candidates,
         evaluation=evaluation,
@@ -336,17 +411,13 @@ def resolve(
     selected_requests = {
         term["request_key"] for term in document.get("inputs", ()) if "request_key" in term
     }
-    if isinstance(payload, QuantityCalculation):
-        _, evidence = catalog.query(request, candidates=candidates)
-        refs.update(_matching_record_refs(request, evidence))
+    refs.update(matched_refs)
     for dependency in dependencies:
         if dependency.key == request.key:
             raise ValueError("a calculation cannot depend on its own quantity request")
         outcome = resolve(
             dependency,
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
             selection=selection,
         )
@@ -355,7 +426,7 @@ def resolve(
             selected.update(outcome.selected_record_refs)
     refs.update(_requirement_references(document, catalog, candidates))
     policy = selection.for_request(request) if selection else None
-    result = QuantityResult(
+    return QuantityResult(
         request,
         payload,
         policy.document() if policy else {},
@@ -363,9 +434,6 @@ def resolve(
         tuple(sorted(selected)),
         dependencies,
     )
-    _retain_referenced_sources(evaluation, catalog, refs)
-    evaluation._quantity_results[request.key] = result
-    return result
 
 
 def _query_evaluation(evaluation: Evaluation, selection: DataSelection | None) -> Evaluation:
@@ -429,12 +497,6 @@ def _requirement_references(
     return refs
 
 
-def _reaction_context(evaluation: Evaluation, selection: DataSelection | None) -> ReactionContext:
-    if evaluation.reaction_context is None:
-        raise ValueError("reaction inputs are not bound to the evaluation; analyze again")
-    return evaluation.reaction_context.for_selection(selection)
-
-
 def _assess(
     request: DataRequest,
     *,
@@ -443,10 +505,12 @@ def _assess(
     catalog: EvidenceCatalog,
     conditions: Conditions,
     selection: DataSelection | None,
-) -> QuantityCalculation | DataUse | dict:
+) -> tuple[QuantityCalculation | DataUse | dict, set[str]]:
     if problem := _request_problem(request):
         responsibility, reason = problem
-        return _request_failure(request, "not_supported", reason, responsibility=responsibility)
+        return _request_failure(
+            request, "not_supported", reason, responsibility=responsibility
+        ), set()
     effective = bind_request_conditions(request, conditions)
     if request.target not in candidates.reactions and fullmatch(
         r"rxn_[0-9a-f]{12}", request.target
@@ -457,9 +521,9 @@ def _assess(
             "not_generated",
             reason,
             (Requirement("identity", request.target, request.quantity, reason),),
-        )
+        ), set()
     if request.quantity == "structure_identity":
-        return structure_input(request, catalog, selection or DataSelection())
+        return structure_input(request, catalog, selection or DataSelection()), set()
     candidate: StateCandidate | ReactionCandidate
     evidence: StateEvidence | ReactionEvidence
     if request.target in candidates.reactions and request.target in evaluation.reaction_evidence:
@@ -485,8 +549,6 @@ def _assess(
             evaluation,
             effective,
             selection,
-            catalog,
-            candidates,
         )
     else:
         if request.quantity in {"ionization_energy_eV", "electron_affinity_eV"}:
@@ -494,15 +556,14 @@ def _assess(
                 request,
                 candidate,
                 cast(StateEvidence, evidence),
-                _reaction_context(evaluation, selection),
+                evaluation.reaction_context.for_selection(selection),
             )
         result = _matched_state_request(
             request,
             candidate,
             cast(StateEvidence, evidence),
-            candidates,
+            evaluation.reaction_context,
             effective,
-            catalog,
             selection,
         )
     if isinstance(result, dict):
@@ -512,7 +573,7 @@ def _assess(
             else []
         )
         result["record_refs"] = sorted(set(result.get("record_refs", ())) | refs)
-    return result
+    return result, refs if isinstance(result, QuantityCalculation) else set()
 
 
 def _charge_request_evidence(
@@ -564,6 +625,7 @@ def _matching_record_refs(
             calculation_record_reference(record)
             for record in (*evidence.records, *evidence.related_records)
             if request.quantity in record.properties
+            or (request.quantity == "electronic_state_assignment" and record.term)
             or (request.quantity == "thermochemical_model" and record.thermo is not None)
         }
     quantity = {
@@ -620,11 +682,11 @@ def _matched_state_request(
     request: DataRequest,
     candidate: StateCandidate,
     evidence: StateEvidence,
-    candidates: CandidateSet,
+    context: ReactionContext,
     effective: Conditions,
-    catalog: EvidenceCatalog,
     selection: DataSelection | None,
 ) -> dict:
+    catalog = context.catalog
     matched = replace(evidence, target=candidate.id, selection=selection)
     aliases = (
         {
@@ -640,7 +702,7 @@ def _matched_state_request(
         return issue
     if issue := _thermal_model_identity_issue(request, candidate):
         return issue
-    representation = assess_state_consistency(candidate)
+    representation = context.representation(candidate)
     if representation.verdict == "fail":
         return _request_failure(
             request,
@@ -676,7 +738,7 @@ def _matched_state_request(
         candidate,
         matched,
         effective,
-        states=candidates.states,
+        states=context.candidates.states,
         related_aliases=aliases,
     )
     related_target = request.related_state or ""
@@ -712,6 +774,8 @@ def _request_problem(
         return "unsupported_inputs", reason
     if request.definition is None:
         return None
+    if request.quantity == "electronic_state_assignment":
+        return "unsupported_inputs", "a state term assignment has no separate quantity definition"
     definitions = {
         "state_energy_difference_eV": {
             "products_minus_reactants",
@@ -728,6 +792,8 @@ def _request_problem(
         request.definition not in ENERGY_TRANSFER_DEFINITIONS
     ):
         return "external_models", "unsupported energy-transfer definition"
+    if request.quantity in RRHO_STATE_POINTS and request.definition != "gas_ideal_rrho":
+        return "external_models", "the requested state-point model differs from gas_ideal_rrho"
     if request.quantity == "thermochemical_model" and request.definition != "NASA7":
         return "external_models", "the requested thermochemical model definition is not implemented"
     return None
@@ -785,13 +851,23 @@ def _reference_problem(request: DataRequest) -> str | None:
     )
 
 
-def data_prerequisites(outcome: dict) -> tuple[DataRequest, ...]:
-    """Read the explicit request references emitted by quantity owners."""
-    return tuple(
-        DataRequest(**item["data_request"])
+def data_prerequisites(outcome: dict, *, include_sources: bool = False) -> tuple[DataRequest, ...]:
+    """Follow complete inputs of computed quantities and unresolved scientific needs."""
+    parents = [*outcome.get("dependency_requests", ())]
+    parents.extend(
+        item["data_request"]
         for item in outcome.get("requirements", ())
         if item.get("data_request") is not None
     )
+    if include_sources:
+        for branch in (outcome, *outcome.get("alternatives", ())):
+            parents.extend(
+                item["source_request"]
+                for item in branch.get("inputs", ())
+                if "source_request" in item
+            )
+    requests = (DataRequest(**parent) for parent in parents)
+    return tuple({request.key: request for request in requests}.values())
 
 
 def _request_failure(
@@ -838,9 +914,16 @@ def _reaction_data_request(
     evaluation: Evaluation,
     conditions: Conditions,
     selection: DataSelection | None,
-    catalog: EvidenceCatalog,
-    candidates: CandidateSet,
 ) -> QuantityCalculation | DataUse | dict:
+    if request.quantity == STANDARD_THERMOCHEMISTRY_PAIR:
+        dependencies = pair_component_requests(request)
+        components = tuple(
+            resolve(item, evaluation=evaluation, conditions=conditions, selection=selection)
+            for item in dependencies
+        )
+        return standard_thermochemistry_pair(
+            request, reaction, components, evaluation.state_evidence, evidence
+        )
     if request.quantity == "rate_coefficient":
         return _coefficient_request(
             request,
@@ -852,14 +935,14 @@ def _reaction_data_request(
         )
     if request.quantity == "energy_transfer_coefficient":
         return _energy_transfer_request(
-            request, reaction, evidence, evaluation, conditions, selection, catalog, candidates
+            request, reaction, evidence, evaluation, conditions, selection
         )
     if request.quantity in NUMERICAL_QUANTITIES:
         return _native_data_request(request, reaction, evidence, conditions, selection)
     if request.quantity in REACTION_RECORD_QUANTITIES:
         return reaction_record_request(request, evidence)
     return _calculated_reaction_request(
-        request, reaction, evidence, evaluation, conditions, selection, catalog, candidates
+        request, reaction, evidence, evaluation, conditions, selection
     )
 
 
@@ -870,8 +953,6 @@ def _calculated_reaction_request(
     evaluation: Evaluation,
     conditions: Conditions,
     selection: DataSelection | None,
-    catalog: EvidenceCatalog,
-    candidates: CandidateSet,
 ) -> QuantityCalculation | dict:
     result = None
     if request.quantity in CALCULATED_QUANTITIES:
@@ -879,9 +960,7 @@ def _calculated_reaction_request(
             dependency_request = equilibrium_gibbs_request(request, conditions)
             dependency = resolve(
                 dependency_request,
-                candidates=candidates,
                 evaluation=evaluation,
-                catalog=catalog,
                 conditions=conditions,
                 selection=selection,
             )
@@ -892,7 +971,7 @@ def _calculated_reaction_request(
             result = calculated_quantity(
                 request,
                 reaction,
-                _reaction_context(evaluation, selection),
+                evaluation.reaction_context.for_selection(selection),
                 conditions,
                 evidence,
             )
@@ -933,18 +1012,14 @@ def _coefficient_request(
                 if dataset.observable == request.definition
             ),
         )
-    inputs = _reaction_context(evaluation, selection)
+    inputs = evaluation.reaction_context.for_selection(selection)
     return data_use(
         reaction,
         evidence,
         conditions,
         selection.for_leaf(request) if selection else None,
         equation_refuted=inputs.facts[reaction.id].conservation.verdict == "fail",
-        collision=quantity_collision(
-            reaction,
-            _reaction_context(evaluation, selection),
-            conditions,
-        ),
+        collision=inputs.incident_condition(reaction, conditions),
     )
 
 
@@ -955,13 +1030,11 @@ def _energy_transfer_request(
     evaluation: Evaluation,
     conditions: Conditions,
     selection: DataSelection | None,
-    catalog: EvidenceCatalog,
-    candidates: CandidateSet,
 ) -> QuantityCalculation | dict:
-    context = _reaction_context(evaluation, selection)
+    context = evaluation.reaction_context.for_selection(selection)
     facts = context.facts[reaction.id]
     consistency = (
-        context.event_consistency(reaction, conditions)
+        context.event_consistency(reaction)
         if facts.conservation.verdict != "fail"
         else facts.consistency
     )
@@ -976,7 +1049,7 @@ def _energy_transfer_request(
     policy = selection.for_request(request) if selection else None
     if (
         request.definition != INTERNAL_ENERGY_TRANSFER
-        or not heavy_level_correspondence(reaction, candidates.states)
+        or not heavy_level_correspondence(reaction, context.candidates.states)
         or (policy is not None and policy.record is not None)
     ):
         return direct
@@ -986,7 +1059,7 @@ def _energy_transfer_request(
         else evaluation
     )
     derived, derived_rank = _derived_energy_transfer_request(
-        request, reaction, evidence, trial, conditions, selection, catalog, candidates
+        request, reaction, evidence, trial, conditions, selection
     )
     if derived.status != "computed":
         return direct if direct["status"] in {"available", "conflict"} else derived
@@ -1038,7 +1111,7 @@ def _energy_transfer_source_result(
                     "source_selection",
                     request.target,
                     request.quantity,
-                    "select between the direct and closed-event sources with data_selection",
+                    "select between the direct and closed-event sources with data.selection",
                 ),
             ),
         ) | {"value": None, "unit": "eV*m3/s", "inputs": [], "alternatives": [direct, calculated]}
@@ -1060,10 +1133,8 @@ def _derived_energy_transfer_request(
     evaluation: Evaluation,
     conditions: Conditions,
     selection: DataSelection | None,
-    catalog: EvidenceCatalog,
-    candidates: CandidateSet,
 ) -> tuple[QuantityCalculation, tuple[int, ...]]:
-    context = _reaction_context(evaluation, selection)
+    context = evaluation.reaction_context.for_selection(selection)
     policy = selection.for_request(request) if selection else None
     dependencies = tuple(
         data_requests.bound_request(
@@ -1086,9 +1157,7 @@ def _derived_energy_transfer_request(
     endpoint, rate = (
         resolve(
             dependency,
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
             selection=selection,
         ).payload
@@ -1121,8 +1190,8 @@ def _derived_energy_transfer_request(
     rank: tuple[int, ...] = ()
     if result.status == "computed" and policy is not None:
         source_records: tuple[StateRecord | ReactionRecord, ...] = (
-            *catalog.state_records,
-            *catalog.reaction_records,
+            *context.catalog.state_records,
+            *context.catalog.reaction_records,
         )
         sources = {calculation_record_reference(record): record for record in source_records}
         source_inputs = calculation_source_inputs(
@@ -1190,7 +1259,7 @@ def reaction_record_request(request: DataRequest, evidence: ReactionEvidence) ->
                         "source_selection",
                         request.target,
                         request.quantity,
-                        "choose an eligible record or relax data_selection",
+                        "choose an eligible record or relax data.selection",
                     ),
                 ),
             )
@@ -1243,13 +1312,13 @@ def reaction_record_request(request: DataRequest, evidence: ReactionEvidence) ->
             request,
             "conflict",
             "qualified reaction quantities differ in value or path reference; review the "
-            "records and use data_selection to choose the intended source or path",
+            "records and use data.selection to choose the intended source or path",
             (
                 Requirement(
                     "source_selection",
                     request.target,
                     request.quantity,
-                    "resolve conflicting values or path references with data_selection",
+                    "resolve conflicting values or path references with data.selection",
                 ),
             ),
         ) | {"record_refs": sorted(calculation_record_reference(record) for record, _ in offers)}
@@ -1345,8 +1414,31 @@ def state_data_request(
         return _request_failure(request, "not_supported", reason, responsibility=responsibility)
     if evidence.selection is not None:
         evidence = replace(evidence, selection=evidence.selection.for_leaf(request))
+    if request.quantity == "electronic_state_assignment":
+        from reactgen.electronic_terms import state_assignment
+
+        return state_assignment(request, state, evidence)
     if request.quantity == "thermochemical_model":
         return _thermal_model_request(request, state, evidence, conditions)
+    scoped = _state_property_evidence(request, state, evidence, states, related_aliases)
+    if isinstance(scoped, dict):
+        return scoped
+    evidence = scoped
+    if request.quantity in RRHO_STATE_POINTS:
+        return _rrho_state_request(request, state, evidence, conditions)
+    if request.quantity in COLLISION_PROPERTY_UNITS:
+        return _collision_property_request(request, state, evidence)
+    return _energy_property_request(request, state, evidence, conditions)
+
+
+def _state_property_evidence(
+    request: DataRequest,
+    state: StateCandidate,
+    evidence: StateEvidence,
+    states: Mapping[str, StateCandidate],
+    related_aliases: Mapping[str, str],
+) -> StateEvidence | dict:
+    """Restrict scalar offers to the requested state pair and definition."""
     if issue := _proton_pair_issue(request, state, related_aliases):
         return issue
     if request.related_state is not None:
@@ -1364,31 +1456,102 @@ def state_data_request(
                 and record.properties[request.quantity].definition == request.definition
             ),
         )
-    if request.quantity in COLLISION_PROPERTY_UNITS:
-        values = screening_inputs({state.id: evidence}, {state.id: state}, quantities=("mass_amu",))
-        result = collision_properties(state.id, evidence, values).get(request.quantity)
-        if result is None:
-            return _request_failure(
-                request,
-                "unavailable",
-                "no qualified selected point property",
-                _state_quantity_work(request, evidence),
-            )
-        return (
-            request.document()
-            | result
-            | {
-                "status": "available" if result["status"] == "qualified" else result["status"],
-                "record_refs": [item["record_ref"] for item in result["records"]],
-                "requirements": [asdict(item) for item in _state_quantity_work(request, evidence)]
-                if result["status"] == "conflict"
-                else [],
-                "reason": "qualified selected point property"
-                if result["status"] == "qualified"
-                else "qualified point properties require source selection",
-            }
+    return evidence
+
+
+def _collision_property_request(
+    request: DataRequest, state: StateCandidate, evidence: StateEvidence
+) -> dict:
+    result = collision_property(state, evidence, request.quantity)
+    if result is None:
+        return _request_failure(
+            request,
+            "unavailable",
+            "no qualified selected point property",
+            _state_quantity_work(request, evidence),
         )
-    return _energy_property_request(request, state, evidence, conditions)
+    return (
+        request.document()
+        | result
+        | {
+            "record_refs": [item["record_ref"] for item in result["records"]],
+            "requirements": [asdict(item) for item in _state_quantity_work(request, evidence)]
+            if result["status"] == "conflict"
+            else [],
+            "reason": "qualified selected point property"
+            if result["status"] == "available"
+            else "qualified point properties require source selection",
+        }
+    )
+
+
+def _rrho_state_request(
+    request: DataRequest, state: StateCandidate, evidence: StateEvidence, conditions: Conditions
+) -> dict:
+    if issue := _thermal_model_identity_issue(request, state):
+        return issue
+    # Select comparable point declarations before applying source preferences.
+    point = {
+        "temperature_K": conditions.gas_temperature_K,
+        "standard_pressure_Pa": conditions.thermochemistry_standard_pressure_Pa,
+    }
+    if None in point.values():
+        return _request_failure(
+            request,
+            "unavailable",
+            "specify temperature and standard pressure",
+            tuple(
+                Requirement(
+                    "user_inputs", request.target, field, "select the thermal evaluation point"
+                )
+                for key, field in (
+                    ("temperature_K", "thermochemistry_temperature_K"),
+                    ("standard_pressure_Pa", "thermochemistry_standard_pressure_Pa"),
+                )
+                if point[key] is None
+            ),
+        )
+    scoped = replace(
+        evidence,
+        records=tuple(
+            record
+            for record in evidence.records
+            if isinstance(prop := record.properties.get(request.quantity), ThermalStateProperty)
+            and asdict(prop.point_conditions) == point
+        ),
+    )
+    offers = [
+        (record, prop)
+        for record, prop in property_offers(scoped, request.quantity)
+        if prop.known and property_has_point_qualifier(prop)
+    ]
+    if not offers:
+        return _request_failure(
+            request,
+            "unavailable",
+            "no qualified RRHO state point at this temperature and standard pressure",
+            _state_quantity_work(request, scoped),
+        )
+    if len({prop.value for _, prop in offers}) != 1:
+        reason = "select a consistent RRHO calculation at the requested point"
+        return _request_failure(
+            request,
+            "conflict",
+            reason,
+            (Requirement("source_selection", request.target, request.quantity, reason),),
+        )
+    record, prop = min(offers, key=preferred_property_key)
+    return request.document() | {
+        "status": "available",
+        "value": prop.value,
+        "unit": prop.unit,
+        "conditions": point,
+        "record_refs": [calculation_record_reference(record)],
+        "numerical_use": "reviewed"
+        if prop.reviewed_for(request.quantity)
+        else "checked_calculation",
+        "reason": "qualified gas ideal RRHO state point",
+    }
 
 
 def _paired_state_evidence(
@@ -1617,7 +1780,7 @@ def _energy_property_request(
                     "source_selection",
                     request.target,
                     request.quantity,
-                    "choose the intended qualified value and reference with data_selection",
+                    "choose the intended qualified value and reference with data.selection",
                     related_state=request.related_state,
                 ),
             ),
@@ -1650,6 +1813,13 @@ def _property_reference_key(request: DataRequest, state: StateCandidate, prop: P
 
 
 def _thermal_model_identity_issue(request: DataRequest, state: StateCandidate) -> dict | None:
+    if request.quantity in RRHO_STATE_POINTS and not rrho_endpoint(state):
+        return _request_failure(
+            request,
+            "not_supported",
+            "RRHO requires one identified gas atom or molecule in its ground electronic state",
+            responsibility="external_models",
+        )
     if request.quantity != "thermochemical_model" or (
         state.identity_scope == "state"
         and state.state.scope != "hypothesis"
@@ -1674,7 +1844,6 @@ def _thermal_model_request(
         (record, thermo)
         for record, thermo in thermo_declarations(evidence)
         if thermal_representation_offer(record) is not None
-        and conditions.thermochemistry_standard_pressure_Pa in {None, thermo.standard_pressure_Pa}
     ]
     if not offers:
         return _request_failure(
@@ -1683,38 +1852,64 @@ def _thermal_model_request(
             "no qualified NASA7 model",
             _state_quantity_work(request, evidence),
         )
-    if conditions.gas_temperature_K is not None:
-        pressures = {
-            cast(float, thermo.standard_pressure_Pa)
-            for _, thermo in offers
-            if conditions.thermochemistry_standard_pressure_Pa
-            in {None, thermo.standard_pressure_Pa}
-        }
-        if not pressures:
+    pressure = conditions.thermochemistry_standard_pressure_Pa
+    temperature = conditions.gas_temperature_K
+    offers = [
+        (record, thermo)
+        for record, thermo in offers
+        if nasa_covers_point(thermo, temperature, pressure)
+    ]
+    if not offers:
+        reason = "obtain a NASA7 model covering the requested temperature and standard pressure"
+        return _request_failure(
+            request,
+            "out_of_range",
+            reason,
+            (
+                Requirement(
+                    "source_information", state.id, request.quantity, reason, data_request=request
+                ),
+            ),
+        )
+    if temperature is not None:
+        offers = [
+            (record, thermo)
+            for record, thermo in offers
+            if all(
+                standard_thermal_point_RT(thermo, temperature, gibbs=gibbs) is not None
+                for gibbs in (False, True)
+            )
+        ]
+        if not offers:
+            reason = f"NASA7 cannot evaluate a finite thermal point at {temperature:g} K"
             return _request_failure(
-                request, "out_of_range", "no NASA7 model covers the requested standard pressure"
+                request,
+                "unavailable",
+                reason,
+                (
+                    Requirement(
+                        "external_models", state.id, "thermochemical_model.numerical_range", reason
+                    ),
+                ),
             )
-        selected: dict[str, StateRecord] = {}
-        for gibbs in (False, True):
-            selected, status, requirements = nasa_point_inputs(
-                state.id,
-                {state.id: evidence},
-                {state.id: offers},
-                pressures,
-                conditions.gas_temperature_K,
-                gibbs=gibbs,
-            )
-            if requirements:
-                return _request_failure(
-                    request, status, calculation_reason(requirements), requirements
-                )
-        record = selected[state.id]
-    else:
-        evidence = replace(evidence, records=tuple(record for record, _ in offers))
-        offers = thermo_offers(evidence)
-        if len({thermo_physical_key(thermo) for _, thermo in offers}) != 1:
-            return _request_failure(request, "conflict", "select a common NASA7 representation")
-        record, _ = min(offers, key=preferred_thermo_key)
+    policy = state_quantity_policy(evidence, request.quantity)
+    if policy and policy.mode == "prefer" and policy.record is None:
+        # Each remaining representation covers this request. A preference can
+        # distinguish two sources even if their full temperature domains differ.
+        offers = requested_quantity_records(evidence.records, request.quantity, policy, offers)
+    if len({thermo_physical_key(thermo) for _, thermo in offers}) != 1:
+        reason = "select a NASA7 representation with the intended coefficients and reference domain"
+        return _request_failure(
+            request,
+            "conflict",
+            reason,
+            (
+                Requirement(
+                    "source_selection", state.id, request.quantity, reason, data_request=request
+                ),
+            ),
+        )
+    record, _ = min(offers, key=preferred_thermo_key)
     return request.document() | {
         "status": "available",
         "model": _document_value(asdict(cast(Thermo, record.thermo))),

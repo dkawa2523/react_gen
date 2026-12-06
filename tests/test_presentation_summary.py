@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from reactgen import export
-from reactgen.case import Case, CollisionPair, Conditions, Limits
+from reactgen.case import Case, CollisionPair, Conditions, Limits, Screening
 from reactgen.cli import main
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
@@ -31,9 +31,10 @@ def test_overview_uses_saved_counts_and_conditions_without_expanding_work() -> N
     energy = saved["summary"]["judgments"]["reactions"]["energy"]
     assert "gas temperature = 298 K" in output
     assert "Supplied particles: Ar, e" in output
-    assert f"Collision-energy check: {energy.get('pass', 0)} pass" in output
+    assert f"Intrinsic energy balance: {energy.get('pass', 0)} pass" in output
+    assert "Collision-energy check:" not in output
     assert f"{energy.get('unknown', 0)} unknown" in output
-    assert "Conditioned pathways:" in output
+    assert "Candidate pathways:" in output
     assert "Unresolved because source data are missing" not in output
     assert saved == before
     saved["states"].reverse()
@@ -44,19 +45,18 @@ def test_overview_uses_saved_counts_and_conditions_without_expanding_work() -> N
 def test_cli_leads_with_targets_and_saved_values_then_next_work_and_files(
     tmp_path: Path, capsys
 ) -> None:
-    assert main(["analyze", "Ar", "--out", str(tmp_path)]) == 0
+    status = main(["analyze", "Ar", "--out", str(tmp_path)])
     output = capsys.readouterr().out
     saved = export.read(tmp_path)
+    assert status == (0 if saved["metadata"]["generation"]["complete"] else 1)
     assert output.startswith("Targets: Ar\nConditions: none supplied\n")
     assert "rate_coefficient" not in saved["summary"]["quantities"]
     assert "Rate coefficient requests available:" not in output
     energy = saved["summary"]["judgments"]["reactions"]["energy"]
-    assert f"Collision-energy check: {energy.get('pass', 0)} pass" in output
-    assert output.index("Results:") < output.index("Optional graphs and source inspection:")
+    assert f"Intrinsic energy balance: {energy.get('pass', 0)} pass" in output
+    assert "Collision-energy check:" not in output
     assert str(tmp_path / "judgments") in output
-    assert "--kind pathway --target STATE_ID" in output
-    assert "--kind judgment --judgment energy" in output
-    assert "--kind energy" not in output
+    assert f'rgen view "{tmp_path}" --kind report' in output
     assert f'rgen needs "{tmp_path}" --detail' in output
     assert all(str(tmp_path / filename) in output for filename in export.PUBLIC_FILES)
 
@@ -73,13 +73,14 @@ def test_overview_reports_absent_collision_state_alongside_evaluated_pair() -> N
                         CollisionPair("e", "Ar^3+", 50, "com"),
                     )
                 ),
+                screening=Screening(layers=("energy", "collision")),
                 limits=Limits(max_depth=1, max_atoms=1),
                 supplies=("e",),
             ),
             EvidenceCatalog(),
         )
     )
-    assert saved["summary"]["judgments"]["reactions"]["energy"]["pass"] > 0
+    assert saved["summary"]["judgments"]["reactions"]["collision"]["pass"] > 0
     output = analysis_overview(saved)
     assert "Collision pair e on Ar^3+@ground has no saved state for Ar^3+@ground." in output
     assert not any("has no saved state" in line and "e on Ar@ground" in line for line in output)

@@ -8,7 +8,7 @@ from dataclasses import replace
 
 import pytest
 
-from reactgen.assessment import _preferred_state, assess_state_thermochemistry, evaluate
+from reactgen.assessment import assess_state_thermochemistry, evaluate
 from reactgen.case import Case, Conditions, Screening
 from reactgen.chemistry import candidate_state, parse_state_id
 from reactgen.data_requests import DataRequest
@@ -175,11 +175,18 @@ def test_property_scope_is_its_quantity_name_and_does_not_qualify_another_proper
         state,
         properties=dict.fromkeys(("ionization_energy_eV", "electron_affinity_eV"), prop),
     )
-    matched = EvidenceCatalog(state_records=(record,)).state(state)
-    selected = _preferred_state(state.id, {state.id: matched})
-    assert selected is not None
-    assert set(selected.properties) == {quantity}
-    assert set(matched.records[0].properties) == {"ionization_energy_eV", "electron_affinity_eV"}
+    analysis = analyze(
+        Case("F properties", ("F",), screening=Screening(families=())),
+        EvidenceCatalog(state_records=(record,)),
+    )
+    for name in record.properties:
+        assert (analysis.query(DataRequest(state.id, name)).status == "available") == (
+            name == quantity
+        )
+    assert set(analysis.evaluation.state_evidence[state.id].records[0].properties) == {
+        "ionization_energy_eV",
+        "electron_affinity_eV",
+    }
 
 
 @pytest.mark.parametrize("status", ["rejected", "conflicting"])
@@ -204,11 +211,14 @@ def test_rejected_property_is_preserved_but_cannot_conflict_with_a_qualified_val
         },
     )
     for records in ((qualified, invalid), (invalid, qualified)):
-        matched = EvidenceCatalog(state_records=records).state(state)
-        selected = _preferred_state(state.id, {state.id: matched})
-        assert selected is not None
-        assert selected.value("ionization_energy_eV") == 1.0
-        assert len(matched.records) == 2
+        analysis = analyze(
+            Case("F properties", ("F",), screening=Screening(families=())),
+            EvidenceCatalog(state_records=records),
+        )
+        assert (
+            analysis.query(DataRequest(state.id, "ionization_energy_eV")).document()["value"] == 1.0
+        )
+        assert len(analysis.evaluation.state_evidence[state.id].records) == 2
     reread = normalized_state_record(state_record_payload(invalid), state)
     assert reread.properties["ionization_energy_eV"].status == status
 
@@ -240,11 +250,14 @@ def test_scoped_property_conflict_only_excludes_its_qualified_quantity() -> None
         },
     )
     for records in ((first, another), (another, first)):
-        evidence = EvidenceCatalog(state_records=records).state(state)
-        selected = _preferred_state(state.id, {state.id: evidence})
-        assert selected is not None
-        assert "ionization_energy_eV" not in selected.properties
-        assert selected.value("electron_affinity_eV") == 2.0
+        analysis = analyze(
+            Case("F properties", ("F",), screening=Screening(families=())),
+            EvidenceCatalog(state_records=records),
+        )
+        assert analysis.query(DataRequest(state.id, "ionization_energy_eV")).status == "conflict"
+        assert (
+            analysis.query(DataRequest(state.id, "electron_affinity_eV")).document()["value"] == 2.0
+        )
 
 
 def thermal_records() -> tuple[ReactionCandidate, tuple[StateRecord, StateRecord]]:
@@ -289,9 +302,7 @@ def thermal_values(reaction: ReactionCandidate, records: tuple[StateRecord, ...]
     values = {
         quantity: resolve(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
         ).document()
         for quantity in ("delta_g_eV", "equilibrium_constant_number_density")
@@ -320,6 +331,24 @@ def test_nasa_availability_and_all_calculated_outputs_share_model_qualification(
     assert (values["equilibrium_constant_number_density"]["status"] == "available") is usable
     if usable:
         assert values["delta_g_eV"]["conditions"]["standard_pressure_Pa"] == 100000
+
+
+def test_thermal_representation_keeps_its_own_source_with_independent_existence_evidence() -> None:
+    reaction, (atom, molecule) = thermal_records()
+    existence = replace(
+        molecule,
+        id="existence",
+        thermo=None,
+        tier="reviewed",
+        review_scope=("state_existence",),
+        existence="confirmed",
+        existence_source="independent existence evidence",
+    )
+    for records in ((atom, molecule, existence), (existence, atom, molecule)):
+        availability, values = thermal_values(reaction, records)
+        assert availability.verdict == "pass"
+        assert availability.basis == (molecule.label,)
+        assert values["delta_g_eV"]["status"] == "available"
 
 
 @pytest.mark.parametrize("status", ["rejected", "conflicting"])

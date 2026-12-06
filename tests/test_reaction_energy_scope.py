@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from reactgen import yamlio
-from reactgen.assessment import assess_reaction_evidence, assess_thermochemistry, evaluate
-from reactgen.case import Conditions
+from reactgen import export, yamlio
+from reactgen.assessment import assess_energy_relation, assess_reaction_evidence, evaluate
+from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import (
@@ -20,6 +20,7 @@ from reactgen.evidence import (
     reaction_record_candidate,
 )
 from reactgen.model import CandidateSet, ReactionCandidate, StateCandidate, Term
+from reactgen.pipeline import analyze
 from reactgen.process import checked_balance, conservation_assessment, equation_assessment
 from reactgen.quantities import resolve
 from reactgen.records import (
@@ -30,6 +31,7 @@ from reactgen.records import (
     Thermo,
     reaction_record_payload,
 )
+from reactgen.selection import DataSelection, QuantitySelection
 
 
 def _state_record(state: StateCandidate, **energies: float) -> StateRecord:
@@ -151,12 +153,11 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
     reaction, candidates, states, record = _case(process)
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    original, original_values = assess_thermochemistry(
+    original, original_values = assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         states,
         ReactionEvidence((record,)),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -174,12 +175,11 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
         evidence = ReactionEvidence(ordered)
         reaction_balance = checked_balance(reaction, candidates.states)
         _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-        result, values = assess_thermochemistry(
+        result, values = assess_energy_relation(
             reaction,
-            candidates,
+            candidates.states,
             states,
             evidence,
-            Conditions(),
             conservation=conservation_assessment(reaction, reaction_balance),
             process=matched_process,
         )
@@ -189,10 +189,44 @@ def test_disagreement_is_local_to_the_relation_that_requires_the_quantity(
         output = "threshold_eV" if quantity == "threshold_eV" else "source_delta_e_eV"
         assert output not in values
         assert values == {name: value for name, value in original_values.items() if name != output}
-        assert output in result.message
+        applicable = (
+            process == "elastic"
+            or (quantity == "threshold_eV" and process == "ionization")
+            or (
+                quantity == "delta_e_eV"
+                and process in {"charge_exchange", "resonant_charge_exchange"}
+            )
+        )
+        if applicable:
+            assert output in result.message
+        else:
+            assert output not in result.message
+            assert all(source.quantity != quantity for source in original.record_inputs)
         assert assess_reaction_evidence(reaction, evidence).verdict == "pass"
         results.append((result, values))
     assert results[0] == results[1]
+
+
+def test_penning_energy_binds_the_configured_excitation_pair() -> None:
+    reaction, candidates, states, record = _case("penning_ionization")
+    donor = reaction.reactants[0].species
+    ground = reaction.products[0].species
+    pair = DataRequest(donor, "excitation_energy_eV", related_state=ground)
+    policy = QuantitySelection(judge_by="calculation", calculation_records=())
+    selection = DataSelection(requests=((pair, policy),))
+    balance = checked_balance(reaction, candidates.states)
+    _, process = equation_assessment(reaction, candidates.states, balance)
+    claim, _ = assess_energy_relation(
+        reaction,
+        candidates.states,
+        {key: replace(value, selection=selection) for key, value in states.items()},
+        ReactionEvidence((record,), selection=selection),
+        conservation=conservation_assessment(reaction, balance),
+        process=process,
+    )
+    assert claim.verdict == "unknown"
+    assert claim.method_verdicts == {"calculation": "unknown"}
+    assert any(work.related_state == ground for work in claim.requirements)
 
 
 def test_charge_defect_compares_only_endpoint_references() -> None:
@@ -213,12 +247,11 @@ def test_charge_defect_compares_only_endpoint_references() -> None:
     def compare(*records):
         reaction_balance = checked_balance(reaction, candidates.states)
         _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-        return assess_thermochemistry(
+        return assess_energy_relation(
             reaction,
-            candidates,
+            candidates.states,
             states,
             ReactionEvidence(records),
-            Conditions(),
             conservation=conservation_assessment(reaction, reaction_balance),
             process=matched_process,
         )
@@ -261,12 +294,11 @@ def test_lifecycle_and_claim_scope_remain_independent_of_other_quantities(
     )
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    result, values = assess_thermochemistry(
+    result, values = assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         states,
         ReactionEvidence((record, another)),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -299,10 +331,24 @@ def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: 
             | {"value": entry["energy_properties"][quantity]["value"] + 1}
         },
     }
+    rate = {
+        **entry,
+        "id": "rate-only",
+        "source": {"citation": "unrelated kinetic study"},
+        "review_scope": ["rate_coefficient"],
+        "energy_properties": {},
+        "kind": "rate_coefficient",
+        "form": "constant",
+        "unit": "m3/s",
+        "parameters": {"value": 1e-15},
+        "reaction_order": 2,
+        "observable": "reaction_rate",
+        "tier": "reviewed",
+    }
     source = tmp_path / "snapshot.yaml"
     source.write_text(
         yamlio.dump(
-            {"records": [entry, other], "snapshot_version": 3, "kind": "scientific_records"}
+            {"records": [entry, other, rate], "snapshot_version": 3, "kind": "scientific_records"}
         ),
         encoding="utf-8",
     )
@@ -313,7 +359,9 @@ def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: 
         yamlio.dump(
             {
                 "reaction_records": {
-                    target.id: [reaction_record_payload(item) for item in direct.reaction_records]
+                    target.id: [
+                        reaction_record_payload(item) for item in reversed(direct.reaction_records)
+                    ]
                 }
             }
         ),
@@ -322,28 +370,52 @@ def test_direct_and_saved_declarations_preserve_quantity_dependencies(tmp_path: 
     staged = EvidenceCatalog.load_paths((overlay,))
     reaction_balance = checked_balance(target, candidates.states)
     _, matched_process = equation_assessment(target, candidates.states, reaction_balance)
-    before = assess_thermochemistry(
+    before = assess_energy_relation(
         target,
-        candidates,
+        candidates.states,
         states,
         direct.reaction(target),
-        Conditions(),
         conservation=conservation_assessment(target, reaction_balance),
         process=matched_process,
     )
     reaction_balance = checked_balance(target, candidates.states)
     _, matched_process = equation_assessment(target, candidates.states, reaction_balance)
-    after = assess_thermochemistry(
+    after = assess_energy_relation(
         target,
-        candidates,
+        candidates.states,
         states,
         staged.reaction(target),
-        Conditions(),
         conservation=conservation_assessment(target, reaction_balance),
         process=matched_process,
     )
     assert before == after
     assert before[0].verdict == ("unknown" if quantity == "threshold_eV" else "pass")
+    assert "unrelated kinetic study" not in before[0].basis
+    for label in ("laboratory first declaration", "laboratory second declaration"):
+        assert label in before[0].basis
+    request = RequestedReaction(entry["reaction"], entry["type"])
+    case = Case(
+        "ionization energy sources",
+        ("Ar",),
+        supplies=("e",),
+        reactions=(request,),
+        limits=Limits(max_depth=1, max_atoms=1),
+        screening=Screening(layers=("energy",), processes=("ionization",), families=("electron",)),
+    )
+    result = analyze(
+        case,
+        EvidenceCatalog(
+            reaction_records=direct.reaction_records,
+            state_records=tuple(
+                record for evidence in states.values() for record in evidence.records
+            ),
+        ),
+    )
+    saved = export.write(tmp_path / "result", result)
+    restored = export.read(tmp_path / "result", verify_views=True)
+    row = next(row for row in restored["reactions"] if row["id"] == request.candidate.id)
+    assert set(row["assessments"]["energy_relation"]["basis"]) == set(before[0].basis)
+    assert saved == restored
 
 
 def test_source_disagreement_preserves_independent_formation_and_gibbs_calculations() -> None:
@@ -403,9 +475,7 @@ def test_source_disagreement_preserves_independent_formation_and_gibbs_calculati
         results = {
             name: resolve(
                 DataRequest(reaction.id, name),
-                candidates=candidates,
                 evaluation=evaluation,
-                catalog=catalog,
                 conditions=conditions,
             ).document()
             for name in (

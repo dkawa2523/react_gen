@@ -30,7 +30,7 @@ def test_only_https_is_fetched():
     from acquire import download
 
     got = download.fetch("http://example.invalid/data.csv", "csv")
-    assert not got.ok
+    assert got.body is None
     assert "https" in (got.error or "")
 
 
@@ -305,7 +305,7 @@ def test_molecular_lookup_rejects_a_formula_alias_for_another_compound():
 def test_cccbdb_cli_does_not_assign_neutral_values_to_ions(tmp_path):
     states = tmp_path / "species.yaml"
     states.write_text(
-        yaml.safe_dump({"states": [{"id": "Ar+@ground", "composition": {"Ar": 1}, "charge": 1}]}),
+        yaml.safe_dump([{"id": "Ar+@ground", "composition": {"Ar": 1}, "charge": 1}]),
         encoding="utf-8",
     )
     page = Path(__file__).parent / "fixtures" / "cccbdb_polarizability.html"

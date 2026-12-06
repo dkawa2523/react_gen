@@ -16,10 +16,10 @@ from urllib.parse import quote
 from acquire import http, snapshot, targets
 from acquire.results import Acquired, http_originals, record_quantities, source_issue
 from reactgen import yamlio
-from reactgen.chemistry import parse_state_id, state_id
+from reactgen.chemistry import state_id
 from reactgen.data_requests import DataRequest
 from reactgen.model import StateCandidate
-from reactgen.naming import parse_formula as parse_formula
+from reactgen.naming import parse_formula
 from reactgen.structure import StructureUnavailable, bind_structure
 
 BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound"
@@ -45,7 +45,7 @@ class Identity:
     mass_amu: float | None = None
     inchikey: str | None = None
     smiles: str | None = None
-    synonyms: list[str] = field(default_factory=list)
+    synonyms: list[str] | None = None
     matches: int = 0
     error: str | None = None
     inchi: str | None = None
@@ -81,12 +81,12 @@ class SourceError(ValueError):
         self.kind = kind
 
 
-def fetch(species: list[str]) -> list[Identity]:
+def fetch(species: list[str], *, include_synonyms: bool = True) -> list[Identity]:
     """Return one identity per query; the shared HTTP boundary limits every request."""
-    return [_one(name) for name in species]
+    return [_one(name, include_synonyms=include_synonyms) for name in species]
 
 
-def _one(name: str) -> Identity:
+def _one(name: str, *, include_synonyms: bool = True) -> Identity:
     transfers: list[http.Response] = []
     response = None
     try:
@@ -130,7 +130,7 @@ def _one(name: str) -> Identity:
         )
     first = records[0]
     try:
-        synonyms = _synonyms(first["CID"], transfers=transfers)
+        synonyms = _synonyms(first["CID"], transfers=transfers) if include_synonyms else None
         synonym_error = None
         auxiliary_kind = None
     except (ValueError, UnicodeError) as problem:
@@ -257,41 +257,16 @@ def _number(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
-# PubChem rounds molecular weight to a few significant figures.
-MASS_TOLERANCE = 5e-3
-
-
-def compare(
-    identity: Identity,
-    composition: dict[str, int] | None = None,
-    registered_mass: float | None = None,
-) -> str:
-    """Whether the fetched entry is the compound the registry meant.
-
-    Composition is checked before mass, because a name lookup can silently
-    return a different compound: PubChem reads ``CO`` as cobalt, whose mass
-    would otherwise just look like a disagreement.
-    """
-
-    if not identity.resolved:
-        return "unresolved"
-    if composition and parse_formula(identity.formula) != composition:
-        return "wrong_compound"
-    if registered_mass is None:
-        return "fills_gap"
-    if identity.mass_amu is None:
-        return "no_mass"
-    return (
-        "agrees"
-        if abs(identity.mass_amu - registered_mass) / registered_mass < MASS_TOLERANCE
-        else "differs"
-    )
-
-
 def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acquired:
     wanted, report = _identity_queries(targets.items(inputs, requests))
     queries = list(dict.fromkeys(query for _, _, query in wanted))
-    found = dict(zip(queries, fetch(queries), strict=True))
+    # A formula-to-graph request consumes the compound's full SMILES. Only a
+    # name-constrained structure or a broader identity search needs aliases.
+    graph_only = bool(requests) and all(r.quantity == "structure_identity" for r in requests)
+    include_synonyms = not graph_only or any(
+        request is None or request.target.structure is not None for _, request, _ in wanted
+    )
+    found = dict(zip(queries, fetch(queries, include_synonyms=include_synonyms), strict=True))
     data = Acquired(
         source={
             "provider": "pubchem",
@@ -355,7 +330,9 @@ def _pubchem_acquisition(
     identity: Identity, records: list[dict], summary: dict
 ) -> tuple[tuple[snapshot.RawInput, ...], list[dict]]:
     primary = _pubchem_page(identity.response) if identity.response is not None else None
-    originals, attempts = http_originals(identity.transfers, "pubchem", primary)
+    originals, attempts = http_originals(
+        identity.transfers, "pubchem", (primary,) if primary else ()
+    )
     if primary is not None:
         summary["acquisition"] = primary[1]
         originals = (primary, *originals)
@@ -400,15 +377,15 @@ def _identity_queries(items: list) -> tuple[list, list[dict]]:
         if requested:
             request = requested[0]
             queries.append((entry, request, request.query))
-        elif parse_state_id(str(entry["id"])) is None:
+            continue
+        target, status, reason = reasons[0]
+        if status == "identity_unresolved":
             query = entry.get("query") or entry["id"]
             if not isinstance(query, str) or not query.strip():
                 raise ValueError("PubChem query must be nonempty text")
             queries.append((entry, None, query))
         else:
-            excluded.append(
-                {"species": entry["id"], "verdict": "not_applicable", "error": reasons[0][1]}
-            )
+            excluded.append({"species": target, "verdict": "not_applicable", "error": reason})
     return queries, excluded
 
 
@@ -432,22 +409,28 @@ def identity_result(
         "smiles": identity.smiles,
         "connectivity_smiles": identity.connectivity_smiles,
         "other_names": identity.synonyms,
-        "name": next(iter(identity.synonyms), None),
+        "name": next(iter(identity.synonyms or ()), None),
     }
-    verdict = compare(identity, request.target.composition, entry.get("mass_amu"))
     if not identity.resolved:
-        return summary | {"verdict": verdict}, []
+        return summary | {"verdict": "unresolved"}, []
+    composition = parse_formula(identity.formula)
+    if not composition:
+        return summary | {
+            "verdict": "unresolved",
+            "error": "source composition is unidentified",
+        }, []
+    if composition != request.target.composition:
+        return summary | {
+            "verdict": "wrong_compound",
+            "error": "source composition differs from the requested target",
+        }, []
     try:
         graph = _pubchem_graph(identity, request.target, summary)
-        records = _pubchem_records(identity, request, source_identity, graph, verdict)
+        records = _pubchem_records(identity, request, source_identity, graph)
     except ValueError as error:
-        # Auxiliary mass never identifies a mismatched chemical target.
-        return summary | {
-            "verdict": "wrong_compound" if verdict == "wrong_compound" else "unresolved",
-            "error": str(error),
-        }, []
+        return summary | {"verdict": "unresolved", "error": str(error)}, []
 
-    summary["verdict"] = verdict
+    summary["verdict"] = "records_staged" if records else "identity_only"
     if records:
         summary["identified_target"] = graph.id if graph is not None else records[0]["species"]
     return summary, records
@@ -475,7 +458,6 @@ def _pubchem_records(
     request: targets.GroundRequest,
     source_identity: dict,
     graph: StateCandidate | None,
-    verdict: str,
 ) -> list[dict]:
     source_fields: dict = {
         "status": "imported",
@@ -485,7 +467,7 @@ def _pubchem_records(
         "source_declaration": identity.declaration(),
     }
     records = []
-    if verdict in {"fills_gap", "agrees", "differs"} and identity.mass_amu is not None:
+    if identity.mass_amu is not None:
         records.append(
             source_fields
             | {

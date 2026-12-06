@@ -1,0 +1,32 @@
+case: {gases: [Ar], supplies: [e]}
+exploration:
+  families: [electron]
+  processes: [ionization]
+  limits: {max_depth: 1, max_atoms: 1}
+assessments:
+  - layer: state
+  - layer: energy
+    methods:
+      - quantity: ionization_energy_eV
+        target: Ar
+        related_state: Ar+
+        judge_by: calculation
+        reference: {acquire: argon_nist}
+        calculation:
+          operation: endpoints
+          inputs: {model: {method: hf, basis: aug-cc-pvdz}}
+data:
+  initial: [../../registry]
+  selection:
+    quantities:
+      ionization_energy_eV: {mode: prefer, methods: [evaluated]}
+  operations:
+    - id: argon_nist
+      operation: acquire
+      source: webbook
+      inputs: {species: [{id: Ar, query: C7440371}]}
+delivery:
+  quantities:
+    targets:
+      argon_ionization: {target: Ar, related_state: Ar+, quantity: ionization_energy_eV}
+output: {directory: work/ar_method_comparison}

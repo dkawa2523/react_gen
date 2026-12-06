@@ -7,7 +7,7 @@ import pytest
 from reactgen.case import Conditions
 from reactgen.evidence import ReactionEvidence
 from reactgen.model import ReactionCandidate, Term
-from reactgen.numeric import assess_dataset
+from reactgen.numeric import data_use
 from reactgen.records import (
     Property,
     ReactionRecord,
@@ -72,12 +72,12 @@ def check(
         },
         base=tmp_path,
     )
-    return assess_dataset(
-        dataset,
+    (native,) = data_use(
         REACTION,
-        ReactionEvidence(tuple(records), related, selection=selection),
+        ReactionEvidence(tuple(records), related, overlay_datasets=(dataset,), selection=selection),
         Conditions(),
-    )
+    ).datasets
+    return native
 
 
 def threshold(**changes) -> Property:

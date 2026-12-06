@@ -32,7 +32,7 @@ from reactgen.records import normalized_properties
 from reactgen.registry import Registry
 
 
-def write(path: Path, document: dict) -> Path:
+def write(path: Path, document: dict | list) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yamlio.dump(document), encoding="utf-8")
     return path
@@ -226,8 +226,10 @@ def test_full_smiles_match_does_not_remove_nuclides_declared_only_by_source_inch
 
 def test_source_metadata_cannot_be_replaced_by_requested_identity():
     request = targets.requests([{"id": "C2H6O", "structure": "ethanol"}])[0][0]
-    with pytest.raises(ValueError, match="composition"):
-        targets.records_for(request, [{"property": "mass_amu", "value": 46}])
+    with pytest.raises(ValueError, match="independent identity"):
+        targets.records_for(
+            request, [{"species": request.target.id, "property": "mass_amu", "value": 46}]
+        )
     identity = {"molecularFormula": "C2H6O", "name": "ethanol"}
     with pytest.raises(ValueError, match="contradicts its independent identity"):
         targets.records_for(request, [{"structure": "dimethyl ether"}], identity=identity)
@@ -240,11 +242,8 @@ def test_machine_structure_identifiers_remain_case_sensitive():
         targets.source_structure(identity, request)
 
 
-@pytest.mark.parametrize("registered_mass", [None, 46, 100])
-def test_pubchem_formula_agreement_does_not_confirm_an_explicit_isomer(registered_mass):
+def test_pubchem_formula_agreement_does_not_confirm_an_explicit_isomer():
     entry = {"id": "C2H6O", "structure": "ethanol", "query": "dimethyl ether"}
-    if registered_mass is not None:
-        entry["mass_amu"] = registered_mass
     request = targets.requests([entry])[0][0]
     identity = pubchem.Identity(
         "dimethyl ether",
@@ -294,7 +293,7 @@ def test_pubchem_full_and_connectivity_smiles_keep_their_identity_scope(
     entry = {"id": "C2H5FO", "structure": "SMILES=C[C@H](F)O"}
     request = targets.requests([entry])[0][0]
     summary, records = pubchem.identity_result(entry, request, identity)
-    assert summary["verdict"] == ("fills_gap" if full_smiles else "unresolved")
+    assert summary["verdict"] == ("records_staged" if full_smiles else "unresolved")
     assert bool(records) == bool(full_smiles)
     if records:
         source = records[0]["source_identity"]
@@ -318,12 +317,10 @@ def test_cccbdb_cli_keeps_multiple_requested_structures_of_the_same_formula(tmp_
     )
     request = write(
         tmp_path / "request.yaml",
-        {
-            "states": [
-                {"id": "C2H6O@ground;structure=ethanol"},
-                {"id": "C2H6O@ground;structure=dimethyl%20ether"},
-            ]
-        },
+        [
+            {"id": "C2H6O@ground;structure=ethanol"},
+            {"id": "C2H6O@ground;structure=dimethyl%20ether"},
+        ],
     )
     out = tmp_path / "out"
     assert cli.main(["cccbdb", str(request), "--out", str(out)]) == 0
@@ -345,12 +342,10 @@ def test_ground_adapter_cli_excludes_other_phases_and_states_before_lookup(tmp_p
     monkeypatch.setattr(chemicals, "fetch", empty_lookup)
     requested = write(
         tmp_path / "states.yaml",
-        {
-            "states": [
-                {"id": "O2@ground;phase=solid", "composition": {"O": 2}, "phase": "solid"},
-                {"id": "O2@electronic", "composition": {"O": 2}},
-            ]
-        },
+        [
+            {"id": "O2@ground;phase=solid", "composition": {"O": 2}, "phase": "solid"},
+            {"id": "O2@electronic", "composition": {"O": 2}},
+        ],
     )
     out = tmp_path / "out"
     assert cli.main(["chemicals", str(requested), "--out", str(out)]) in {0, 1}
@@ -372,7 +367,7 @@ def test_chemicals_cli_emits_the_requested_target_and_preserves_the_query(tmp_pa
     monkeypatch.setattr(chemicals, "fetch", found)
     request = write(
         tmp_path / "request.yaml",
-        {"states": [{"id": "O2@ground", "phase": "gas", "query": "molecular oxygen"}]},
+        [{"id": "O2@ground", "phase": "gas", "query": "molecular oxygen"}],
     )
     out = tmp_path / "out"
     assert cli.main(["chemicals", str(request), "--out", str(out)]) == 0
@@ -508,21 +503,20 @@ def test_optional_synonym_failure_does_not_erase_known_identity_or_mass(monkeypa
     identity = pubchem._one("Ar")
     assert identity.resolved
     assert identity.mass_amu == 40
-    assert pubchem.compare(identity) == "fills_gap"
     assert "synonyms request failed" in identity.error
 
 
 def test_pubchem_cli_preserves_alias_queries_without_creating_an_unidentified_property(
     tmp_path, monkeypatch
 ):
-    def fetch(names):
+    def fetch(names, **kwargs):
         assert names == ["argon"]
         return [pubchem.Identity("argon", cid=1, formula="Ar", mass_amu=40)]
 
     monkeypatch.setattr(pubchem, "fetch", fetch)
     path = write(
         tmp_path / "request.yaml",
-        {"states": [{"id": "Ar@ground", "query": "argon"}, "argon", "Ar@electronic"]},
+        [{"id": "Ar@ground", "query": "argon"}, "argon", "Ar@electronic"],
     )
     out = tmp_path / "out"
     assert cli.main(["pubchem", str(path), "--out", str(out)]) == 0
@@ -533,14 +527,14 @@ def test_pubchem_cli_preserves_alias_queries_without_creating_an_unidentified_pr
     assert records[0]["source_declaration"]["acquisition"]["request"]["query"] == "argon"
     report = yamlio.load((out / "identity.yaml").read_text(encoding="utf-8"))["identity"]
     assert {entry["verdict"] for entry in report} == {
-        "fills_gap",
+        "records_staged",
         "identity_only",
         "not_applicable",
     }
 
 
 @pytest.mark.parametrize("query", ["ethanol", None])
-def test_pubchem_stages_verified_structure_with_existing_mass_and_archives_original(
+def test_pubchem_stages_source_mass_and_checked_structure_and_archives_original(
     tmp_path, monkeypatch, query
 ):
     pytest.importorskip("rdkit.Chem")
@@ -570,7 +564,7 @@ def test_pubchem_stages_verified_structure_with_existing_mass_and_archives_origi
     monkeypatch.setattr(pubchem, "_synonyms", lambda cid, **_kwargs: [])
     request = write(
         tmp_path / "request.yaml",
-        [{"id": "C2H6O", "query": query, "structure": "smiles:CCO", "mass_amu": 46.07}],
+        [{"id": "C2H6O", "structure": "smiles:CCO"} | ({"query": query} if query else {})],
     )
     out = tmp_path / "out"
     assert cli.main(["pubchem", str(request), "--out", str(out)]) == 0
@@ -622,16 +616,14 @@ def test_pubchem_ambiguous_query_preserves_alternatives_without_selecting(monkey
     assert not records
 
 
-def test_atomic_cli_reports_a_nominal_sign_without_repeating_the_binding_judgment(
-    tmp_path, monkeypatch, capsys
-):
-    monkeypatch.setattr(atoms, "available", lambda: True)
-    monkeypatch.setattr(atoms, "fetch", lambda names: [atoms.Atom("F", affinity_eV=1)])
-    assert cli.main(["atoms", "F", "--out", str(tmp_path)]) == 0
-    output = capsys.readouterr().out
-    assert "nominal EA > 0" in output
-    assert "binds an electron" not in output
-
-
-def test_nonfinite_atomic_ea_has_no_nominal_sign():
-    assert atoms.Atom("F", affinity_eV=float("nan")).nominal_ea_positive is None
+def test_atomic_cli_rejects_a_nonfinite_ea_and_preserves_the_finite_ie(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        atoms, "fetch", lambda names: [atoms.Atom("F", ionization_eV=17, affinity_eV=float("nan"))]
+    )
+    assert cli.main(["atoms", "F", "--out", str(tmp_path)]) == 1
+    attempts = yamlio.load((tmp_path / "attempts.yaml").read_bytes())["attempts"]
+    statuses = {item["request"]["quantity"]: item["status"] for item in attempts}
+    assert statuses["electron_affinity_eV"] == "failed"
+    assert statuses["ionization_energy_eV"] == "produced"
+    (record,) = EvidenceCatalog.load_paths((tmp_path / "snapshot.yaml",)).state_records
+    assert set(record.properties) == {"ionization_energy_eV"}

@@ -54,6 +54,8 @@ from reactgen.records import (
     zero_kelvin_reference_compatible,
 )
 from reactgen.selection import (
+    STATE_QUANTITIES,
+    DataSelection,
     QuantitySelection,
     ranked_candidates,
 )
@@ -422,6 +424,7 @@ def nasa_point_inputs(
     temperature_K: float,
     *,
     gibbs: bool,
+    reaction_sources: QuantitySelection | None,
 ) -> tuple[dict[str, StateRecord], str, tuple[Requirement, ...]]:
     fits: dict[float, dict[str, list[tuple[StateRecord, Thermo]]]] = {}
     out_of_range: set[str] = set()
@@ -500,12 +503,16 @@ def nasa_point_inputs(
                     reaction_id,
                     "thermochemical_model.standard_pressure_Pa",
                     "multiple complete NASA7 standard pressures cover the specified temperature; "
-                    "use data_selection to choose the intended common reference",
+                    "use data.selection to choose the intended common reference",
                 ),
             ),
         )
     selected, requirements = select_nasa_point_records(
-        next(iter(fits.values())), evidence, temperature_K, gibbs=gibbs
+        next(iter(fits.values())),
+        evidence,
+        temperature_K,
+        gibbs=gibbs,
+        reaction_sources=reaction_sources,
     )
     return selected, "unavailable", requirements
 
@@ -516,6 +523,7 @@ def select_nasa_point_records(
     temperature_K: float,
     *,
     gibbs: bool,
+    reaction_sources: QuantitySelection | None,
 ) -> tuple[dict[str, StateRecord], tuple[Requirement, ...]]:
     selected = {}
     requirements = []
@@ -525,6 +533,19 @@ def select_nasa_point_records(
         if policy is not None and policy.record is None and policy.mode == "prefer":
             choices = requested_quantity_records(
                 matched.records, "thermochemical_model", policy, choices
+            )
+        if reaction_sources and reaction_sources.mode == "prefer":
+            choices = ranked_candidates(
+                (
+                    (
+                        item,
+                        reaction_sources.rank(
+                            "calculated", item[1].provenance.provider, item[1].provenance.collection
+                        ),
+                    )
+                    for item in choices
+                ),
+                prefer=True,
             )
         values = {
             standard_thermal_point_RT(thermo, temperature_K, gibbs=gibbs) for _, thermo in choices
@@ -562,7 +583,8 @@ def usable_property_records(
     return [
         (record, prop)
         for record, prop in _compatible_property_records(evidence, name)
-        if property_use_policy_allows(
+        if (policy is None or policy.accepts_record(record, name))
+        and property_use_policy_allows(
             record,
             name,
             allow_checked_calculation=checked_use(policy),
@@ -841,6 +863,64 @@ def reaction_quantity_offers(
     return offers
 
 
+def validate_fixed_state_records(
+    selection: DataSelection, evidence: Mapping[str, StateEvidence]
+) -> None:
+    """Check explicit record bindings even when a reaction does not consume the value."""
+    declared = [
+        (target, name, policy)
+        for target, policies in ((None, selection.quantities), *selection.targets.items())
+        for name, policy in policies.items()
+    ]
+    declared.extend((req.target, req.quantity, policy) for req, policy in selection.requests)
+    for target, quantity, declared_policy in declared:
+        policy = declared_policy.source_policy
+        if (
+            policy is None
+            or policy.record is None
+            or quantity not in STATE_QUANTITIES
+            or quantity in {"structure_identity", "electronic_state_assignment"}
+        ):
+            continue
+        targets = (
+            (
+                name
+                for name in evidence
+                if (override := selection.targets.get(name, {}).get(quantity)) is None
+                or override.source_policy is None
+            )
+            if target is None
+            else (target,)
+        )
+        for name in targets:
+            if (matched := evidence.get(name)) is not None and matched.match == "exact":
+                _fixed_quantity_records(matched.records, quantity, policy, policy.record)
+
+
+def _fixed_quantity_records(
+    records: Iterable[SelectableRecord], quantity: str, policy: QuantitySelection, selector: str
+) -> tuple[SelectableRecord, ...]:
+    offered = records_for_selection(records, selector)
+    for record in offered:
+        if isinstance(record, StateRecord):
+            value = (
+                record.thermo
+                if quantity == "thermochemical_model"
+                else record.properties.get(quantity)
+            )
+        else:
+            value = record.energy_properties.get(quantity)
+        if value is None:
+            raise ValueError(
+                f"data.selection {quantity}: record {selector!r} describes another quantity"
+            )
+        if not policy.allows(*quantity_source_axes(value)):
+            raise ValueError(
+                f"data.selection {quantity}: record {selector!r} contradicts only restrictions"
+            )
+    return offered
+
+
 def requested_quantity_records(
     records: Iterable[SelectableRecord],
     quantity: str,
@@ -848,30 +928,27 @@ def requested_quantity_records(
     eligible: list[tuple[SelectableRecord, SelectedQuantity]],
 ) -> list[tuple[SelectableRecord, SelectedQuantity]]:
     """Rank already qualified alternatives; raw declarations remain untouched."""
-    if policy.record is not None:
-        offered = records_for_selection(records, policy.record)
-        values: list[Property | Thermo | None] = []
-        for record in offered:
-            if isinstance(record, StateRecord):
-                value = (
-                    record.thermo
-                    if quantity == "thermochemical_model"
-                    else record.properties.get(quantity)
-                )
-            else:
-                value = record.energy_properties.get(quantity)
-            values.append(value)
-        if any(value is None for value in values):
-            raise ValueError(
-                f"data_selection {quantity}: record {policy.record!r} describes another quantity"
+    if policy.judge_by is not None:
+        reference = [
+            item for item in eligible if policy.record_method(item[0], quantity) == "reference"
+        ]
+        if policy.reference_selection and policy.judge_by != "calculation":
+            reference = requested_quantity_records(
+                records, quantity, policy.reference_selection, reference
             )
-        if any(
-            value is not None and not policy.allows(*quantity_source_axes(value))
-            for value in values
+        if policy.judge_by == "reference":
+            return reference
+        calculated = [
+            item for item in eligible if policy.record_method(item[0], quantity) == "calculation"
+        ]
+        points: list[Property] = [value for _, value in reference if isinstance(value, Property)]
+        if policy.judge_by == "calculation" or (
+            calculated and (not reference or property_declarations_conflict(quantity, points))
         ):
-            raise ValueError(
-                f"data_selection {quantity}: record {policy.record!r} contradicts only restrictions"
-            )
+            return calculated
+        return reference
+    if policy.record is not None:
+        offered = _fixed_quantity_records(records, quantity, policy, policy.record)
         return [(record, value) for record, value in eligible if record in offered]
     return ranked_candidates(
         (
@@ -896,6 +973,13 @@ def competing_reaction_records(
     """
     if policy is None:
         return tuple(records)
+    if policy.reference_selection is not None and policy.judge_by == "reference":
+        return competing_reaction_records(
+            (record for record in records if policy.accepts_record(record, quantity)),
+            quantity,
+            policy.reference_selection,
+            selected,
+        )
     if policy.record is not None:
         return records_for_selection(records, policy.record)
     ranks = {policy.rank(*quantity_source_axes(prop)) for _, prop in selected}
@@ -903,6 +987,7 @@ def competing_reaction_records(
         record
         for record in records
         if (prop := record.energy_properties.get(quantity)) is not None
+        and policy.accepts_record(record, quantity)
         and policy.allows(*quantity_source_axes(prop))
         and (policy.mode == "only" or policy.rank(*quantity_source_axes(prop)) in ranks)
     )
@@ -1134,7 +1219,7 @@ def state_selection_requirement(
             "source_selection",
             target,
             quantity,
-            "choose an eligible record or relax data_selection; qualified declarations "
+            "choose an eligible record or relax data.selection; qualified declarations "
             "are present but excluded by the requested record or only restrictions",
         ),
     )
@@ -1396,50 +1481,46 @@ def same_screening_value(
     )
 
 
-def collision_properties(
-    state_id: str,
-    evidence: StateEvidence,
-    screening_values: Mapping[tuple[str, str], tuple[EnergyInput, ...]],
-) -> dict[str, dict]:
-    """Select scoped point properties for downstream ion-neutral models."""
+def collision_property(state: StateCandidate, evidence: StateEvidence, name: str) -> dict | None:
+    """Select one transport property of the specified target."""
     if evidence.match != "exact":
-        return {}
-    selected = {}
-    for name, unit in COLLISION_PROPERTY_UNITS.items():
-        if name == "mass_amu":
-            points = {
-                (item.value, item.record_id, item.record_ref)
-                for item in screening_values.get((state_id, name), ())
-            }
-        else:
-            offers = [
-                (record, prop)
-                for record, prop in usable_property_records(evidence, name)
-                if collision_point_value(prop, name, record.candidate) is not None
-            ]
-            policy = state_quantity_policy(evidence, name)
-            if policy is not None:
-                offers = requested_quantity_records(evidence.records, name, policy, offers)
-            points = {
-                (
-                    cast(float, prop.value),
-                    selectable_state_record_id(record),
-                    calculation_record_reference(record),
-                )
-                for record, prop in offers
-            }
-        values = {value for value, _, _ in points}
-        if values:
-            selected[name] = {
-                "unit": unit,
-                "value": next(iter(values)) if len(values) == 1 else None,
-                "status": "qualified" if len(values) == 1 else "conflict",
-                "records": [
-                    {"record_id": record_id, "record_ref": ref}
-                    for record_id, ref in sorted({(record_id, ref) for _, record_id, ref in points})
-                ],
-            }
-    return selected
+        return None
+    if name == "mass_amu":
+        points = {
+            (item.value, item.record_id, item.record_ref)
+            for item in screening_property_inputs(
+                state.id, evidence, name, True, None, {state.id: state}
+            )
+        }
+    else:
+        offers = [
+            (record, prop)
+            for record, prop in usable_property_records(evidence, name)
+            if collision_point_value(prop, name, record.candidate) is not None
+        ]
+        policy = state_quantity_policy(evidence, name)
+        if policy is not None:
+            offers = requested_quantity_records(evidence.records, name, policy, offers)
+        points = {
+            (
+                cast(float, prop.value),
+                selectable_state_record_id(record),
+                calculation_record_reference(record),
+            )
+            for record, prop in offers
+        }
+    if not points:
+        return None
+    values = {value for value, _, _ in points}
+    return {
+        "unit": COLLISION_PROPERTY_UNITS[name],
+        "value": next(iter(values)) if len(values) == 1 else None,
+        "status": "available" if len(values) == 1 else "conflict",
+        "records": [
+            {"record_id": record_id, "record_ref": ref}
+            for record_id, ref in sorted({(record_id, ref) for _, record_id, ref in points})
+        ],
+    }
 
 
 def screening_value(prop: Property, quantity: str, state: StateCandidate) -> float | None:

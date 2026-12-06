@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from reactgen import yamlio
 from reactgen.chemistry import parse_state_id
 
 
@@ -34,15 +35,21 @@ class Model:
 
     @classmethod
     def from_document(cls, value: object) -> Model:
-        if not isinstance(value, dict) or set(value) != {"method", "basis"}:
+        fields = cls.declared_fields(value)
+        if set(fields) != {"method", "basis"}:
             raise ValueError("model needs method and basis")
+        return cls(**fields)
+
+    @staticmethod
+    def declared_fields(value: object) -> dict[str, str]:
+        """Validate supplied choices even when the other model field is still needed."""
+        options = yamlio.mapping(value, "model", {"method", "basis"})
         fields = {}
-        for key in ("method", "basis"):
-            item = value[key]
+        for key, item in options.items():
             if not isinstance(item, str) or not item.strip() or any(c.isspace() for c in item):
                 raise ValueError(f"model.{key} must be a nonempty calculation name")
             fields[key] = item.lower()
-        return cls(**fields)
+        return fields
 
 
 def model_matches(declared: object, reported: object) -> bool:

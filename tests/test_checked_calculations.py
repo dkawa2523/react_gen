@@ -20,16 +20,20 @@ from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataRequest
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
-from reactgen.quantities import resolve
+from reactgen.presentation import registered_records
 from reactgen.records import (
     Property,
+    ReactionRecord,
     SourceRef,
+    StateRecord,
     Thermo,
     calculation_record_reference,
     normalized_dataset,
     state_record_payload,
 )
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection, QuantitySelection
+from reactgen.text_output import records_text
 from reactgen.units import energy_eV
 from reactgen_compute import endpoints, levels, thermal
 from reactgen_compute.archive import asset_reference
@@ -155,14 +159,174 @@ def _query(case, catalog, quantity):
     result = analyze(case, catalog)
     bound = Case.from_document(result.input)
     request = DataRequest(bound.reactions[0].candidate.id, quantity)
-    return resolve(
-        request,
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=bound.conditions,
-        selection=case.data_selection,
-    ).document(), result
+    return result.query(request, selection=case.data_selection).document(), result
+
+
+def test_energy_relation_compares_both_methods_before_applying_user_decision(tmp_path, monkeypatch):
+    archive = EvidenceCatalog.load_paths((_endpoint_run(tmp_path, monkeypatch),))
+    calc = archive.state_records[0]
+    observable = archive.reaction_records[0]
+    ionization = "ionization_energy_eV"
+    reference = StateRecord(
+        "independent-ie",
+        calc.candidate,
+        properties={
+            ionization: Property(
+                16.0,
+                "eV",
+                tier="reviewed",
+                review_scope=(ionization,),
+                method="calculated",
+                provenance=SourceRef(provider="NIST", collection="SRD 69"),
+            )
+        },
+    )
+    threshold = ReactionRecord(
+        "appearance",
+        observable.equation_key,
+        observable.family,
+        observable.process,
+        observable.states,
+        energy_properties={
+            "threshold_eV": Property(15.0, "eV", tier="reviewed", review_scope=("threshold_eV",))
+        },
+    )
+    catalog = EvidenceCatalog(
+        state_records=(reference, calc), reaction_records=(threshold, observable)
+    )
+    request = DataRequest("H@ground", ionization, related_state="H+@ground")
+    for decision, expected in (("reference", "fail"), ("calculation", "pass"), ("either", "pass")):
+        policy = QuantitySelection(
+            judge_by=decision,
+            enabled_methods=("reference", "calculation"),
+            reference_providers=("nist_webbook",),
+            calculation_records=(calculation_record_reference(calc),),
+        )
+        case = _case(DataSelection(requests=((request, policy),)))
+        result = analyze(case, catalog)
+        point = result.query(request).document()
+        assert point["method_results"]["reference"]["value"] == 16
+        assert point["method_results"]["calculation"]["value"] == pytest.approx(
+            energy_eV(0.5, "Hartree")
+        )
+        assert point["selected_method"] == (
+            "calculation" if decision == "calculation" else "reference"
+        )
+        claim = result.evaluation.reaction_assessments[case.reactions[0].candidate.id][
+            "energy_relation"
+        ]
+        assert claim.method_verdicts == {"reference": "fail", "calculation": "pass"}
+        assert claim.verdict == expected
+        assert claim.selected_method == ("reference" if decision == "reference" else "calculation")
+    independent_measurement = replace(
+        reference,
+        id="measured-ie",
+        properties={
+            ionization: replace(reference.properties[ionization], value=12, method="measured")
+        },
+    )
+    catalog = EvidenceCatalog(
+        state_records=(reference, independent_measurement, calc),
+        reaction_records=(threshold, observable),
+    )
+    scoped = DataSelection(
+        quantities={ionization: QuantitySelection(methods=("measured",))},
+        requests=((request, replace(policy, judge_by="either")),),
+    )
+    preferred = analyze(_case(scoped), catalog).query(request).document()
+    assert preferred["selected_method"] == "reference"
+    assert preferred["value"] == 12
+    assert preferred["method_results"]["calculation"]["value"] == pytest.approx(
+        energy_eV(0.5, "Hartree")
+    )
+    source = QuantitySelection(mode="only", providers=("other_db",))
+    scoped = DataSelection(
+        quantities={ionization: source}, requests=((request, replace(policy, judge_by="either")),)
+    )
+    fallback = analyze(_case(scoped), catalog).query(request).document()
+    assert fallback["method_results"]["reference"]["status"] != "available"
+    assert fallback["selected_method"] == "calculation"
+    assert fallback["value"] == pytest.approx(energy_eV(0.5, "Hartree"))
+    assert fallback["selection_policy"]["reference_selection"] == source.document()
+    missing = replace(
+        policy, judge_by="either", calculation_records=(), reference_providers=("other_db",)
+    )
+    result = analyze(_case(DataSelection(requests=((request, missing),))), catalog)
+    denied = result.query(request).document()
+    assert denied["status"] != "available"
+    assert denied["selected_method"] is None
+    assert all(item["status"] != "available" for item in denied["method_results"].values())
+    assert result.query(replace(request, definition="atomic")).status != "available"
+    # The separate checked reaction archive is not authorized by a state-only method.
+    for records, expected in (((), False), ((calculation_record_reference(observable),), True)):
+        endpoint = QuantitySelection(judge_by="calculation", calculation_records=records)
+        endpoint_case = _case(DataSelection(quantities={"state_energy_difference_eV": endpoint}))
+        value, _ = _query(endpoint_case, catalog, "state_energy_difference_eV")
+        assert (value["status"] == "available") is expected
+        assert set(value["method_results"]) == {"calculation"}
+
+
+def test_charge_exchange_can_use_calculated_donor_and_tabulated_acceptor(tmp_path, monkeypatch):
+    archive = EvidenceCatalog.load_paths((_endpoint_run(tmp_path, monkeypatch),))
+    hydrogen = archive.state_records[0]
+    ie = "ionization_energy_eV"
+    helium = parse_state_id("He")
+    he_ie = StateRecord(
+        "test-he-ie",
+        helium,
+        properties={ie: Property(24.6, "eV", tier="reviewed", review_scope=(ie,))},
+    )
+    hypothesis = RequestedReaction("H+ + He -> H + He+", "charge_exchange")
+    exchange = hypothesis.candidate
+    difference = 24.6 - energy_eV(0.5, "Hartree")
+    channel = ReactionRecord(
+        "test-defect",
+        exchange.equation_key,
+        exchange.family,
+        exchange.process,
+        hypothesis.states,
+        energy_properties={
+            "delta_e_eV": Property(difference, "eV", tier="reviewed", review_scope=("delta_e_eV",))
+        },
+    )
+    policy = QuantitySelection(
+        judge_by="either", calculation_records=(calculation_record_reference(hydrogen),)
+    )
+    case = replace(
+        _case(DataSelection(quantities={ie: policy})),
+        gases=("H", "He"),
+        supplies=("H+",),
+        reactions=(hypothesis,),
+    )
+    catalog = EvidenceCatalog(state_records=(hydrogen, he_ie), reaction_records=(channel,))
+    result = analyze(case, catalog)
+    claim = result.evaluation.reaction_assessments[exchange.id]["energy_relation"]
+    assert claim.verdict == "pass"
+    (selected,) = (item for item in claim.method_comparisons if item["selected"])
+    assert {part["request"]["target"]: part["method"] for part in selected["inputs"]} == {
+        "H@ground": "calculation",
+        "He@ground": "reference",
+    }
+    assert all(
+        item["verdict"] != "pass" for item in claim.method_comparisons if not item["selected"]
+    )
+    saved = export.write(tmp_path / "saved", result)
+    assert export.read(tmp_path / "saved", verify_views=True) == saved
+    row = next(reaction for reaction in saved["reactions"] if reaction["id"] == exchange.id)
+    listing = registered_records(saved, exchange.id)
+    assert row["assessments"]["energy_relation"] in listing["assessment_method_results"]
+    text = records_text(listing)
+    assert "H@ground ionization_energy_eV=calculation" in text
+    assert "He@ground ionization_energy_eV=reference" in text
+    assert "(selected): pass" in text
+    chosen = next(
+        c for c in row["assessments"]["energy_relation"]["method_comparisons"] if c["selected"]
+    )
+    chosen["inputs"][0]["method"] = (
+        "reference" if chosen["inputs"][0]["method"] == "calculation" else "calculation"
+    )
+    with pytest.raises(ValueError, match="method verdict"):
+        validate_result(saved)
 
 
 def _replace_original(snapshot, name, report, document):
@@ -255,7 +419,7 @@ def test_checked_numerical_use_preserves_review_and_channel_support(
         for prop in record.properties.values()
     )
     saved = export.document(result)
-    export.validate(saved)
+    validate_result(saved)
     declaration = raw.source_declaration
     assert set(saved["calculation_reports"]) == {
         declaration[role]["sha256"] for role in ("report", "input")
@@ -276,28 +440,11 @@ def test_checked_numerical_use_preserves_review_and_channel_support(
     state_request = DataRequest("H@ground", "ionization_energy_eV", related_state="H+@ground")
     allowed = DataSelection(quantities=denied.quantities)
     evaluated = analyze(_case(allowed), catalog)
-    point = resolve(
-        state_request,
-        candidates=evaluated.candidates,
-        evaluation=evaluated.evaluation,
-        catalog=catalog,
-        conditions=Case.from_document(evaluated.input).conditions,
-        selection=allowed,
-    ).document()
+    point = evaluated.query(state_request, selection=allowed).document()
     assert point["status"] == "available"
     assert point["numerical_use"] == "checked_calculation"
     evaluated = analyze(_case(denied), catalog)
-    assert (
-        resolve(
-            state_request,
-            candidates=evaluated.candidates,
-            evaluation=evaluated.evaluation,
-            catalog=catalog,
-            conditions=Case.from_document(evaluated.input).conditions,
-            selection=denied,
-        ).document()["status"]
-        != "available"
-    )
+    assert evaluated.query(state_request, selection=denied).document()["status"] != "available"
     only_other = DataSelection(
         quantities={
             "state_energy_difference_eV": QuantitySelection(
@@ -311,9 +458,8 @@ def test_checked_numerical_use_preserves_review_and_channel_support(
 
 
 @pytest.mark.parametrize("source_kind", ["state", "reaction"])
-@pytest.mark.parametrize("update", ["constructor", "replace"])
 def test_catalog_update_rechecks_changed_typed_calculation_values(
-    tmp_path, monkeypatch, source_kind, update
+    tmp_path, monkeypatch, source_kind
 ):
     snapshot = _endpoint_run(tmp_path, monkeypatch)
     loaded = EvidenceCatalog.load_paths((snapshot,))
@@ -337,7 +483,7 @@ def test_catalog_update_rechecks_changed_typed_calculation_values(
     assert normal["value"] == pytest.approx(energy_eV(0.5, "Hartree"))
 
     records[f"{source_kind}_records"] = (changed,)
-    updated = EvidenceCatalog(**records) if update == "constructor" else replace(catalog, **records)
+    updated = EvidenceCatalog(**records)
     outcome, _ = _query(_case(policy), updated, "state_energy_difference_eV")
     assert outcome["status"] != "available"
     assert outcome.get("value") is None
@@ -391,22 +537,16 @@ def test_checked_catalog_clone_uses_retained_originals_without_reopening_files(
 
     monkeypatch.setattr(Path, "read_bytes", no_read)
     monkeypatch.setattr(Path, "read_text", no_read)
-    for cloned in (
-        replace(catalog),
-        EvidenceCatalog(
-            state_records=catalog.state_records,
-            reaction_records=catalog.reaction_records,
-        ),
-    ):
-        assert (
-            record_for_use(cloned, cloned.state_records[0]).checked_quantities
-            == record_for_use(catalog, catalog.state_records[0]).checked_quantities
-        )
-        assert (
-            record_for_use(cloned, cloned.reaction_records[0]).checked_quantities
-            == record_for_use(catalog, catalog.reaction_records[0]).checked_quantities
-        )
-    assert replace(catalog).fingerprint == catalog.fingerprint
+    cloned = EvidenceCatalog.combine((catalog,))
+    assert (
+        record_for_use(cloned, cloned.state_records[0]).checked_quantities
+        == record_for_use(catalog, catalog.state_records[0]).checked_quantities
+    )
+    assert (
+        record_for_use(cloned, cloned.reaction_records[0]).checked_quantities
+        == record_for_use(catalog, catalog.reaction_records[0]).checked_quantities
+    )
+    assert cloned.fingerprint == catalog.fingerprint
 
 
 @pytest.mark.parametrize("entry", ["typed", "file"])
@@ -876,8 +1016,8 @@ def test_harmonic_level_and_thermal_record_require_original_endpoint_checks(
             thermal_snapshot.write_bytes(original_snapshot)
             thermal_report_path.write_bytes(original_report)
             input_path.write_bytes(original_input)
-    without_originals = replace(
-        thermal_catalog,
+    without_originals = EvidenceCatalog(
+        state_records=thermal_catalog.state_records,
         reaction_records=tuple(
             replace(record, calculation_reports={}) for record in thermal_catalog.reaction_records
         ),
@@ -897,14 +1037,13 @@ def test_harmonic_level_and_thermal_record_require_original_endpoint_checks(
     )
     outcome, analysis = _query(case, thermal_catalog, "delta_h_standard_eV")
     assert outcome["status"] == "available"
-    with pytest.raises(ValueError, match="evidence catalog differs"):
-        resolve(
-            DataRequest(reaction.candidate.id, "delta_h_standard_eV"),
-            candidates=analysis.candidates,
-            evaluation=analysis.evaluation,
-            catalog=without_originals,
-            conditions=case.conditions,
-        )
+    missing, _ = _query(case, without_originals, "delta_h_standard_eV")
+    assert missing["status"] != "available"
+    assert missing.get("value") is None
+    assert (
+        analysis.query(DataRequest(reaction.candidate.id, "delta_h_standard_eV")).document()
+        == outcome
+    )
     originals = tmp_path / "thermal"
     moved = tmp_path / "moved-thermal"
     originals.rename(moved)
@@ -939,7 +1078,7 @@ def test_harmonic_level_and_thermal_record_require_original_endpoint_checks(
         with pytest.raises(
             ValueError, match="qualified|selection|checksum|source policy|calculated quantity"
         ):
-            export.validate(changed)
+            validate_result(changed)
     assert _query(case, thermal_catalog, "delta_g_eV")[0]["status"] != "available"
     assert (
         _query(
@@ -1166,13 +1305,13 @@ def test_calculated_graph_aliases_keep_their_proof_in_a_cold_reader(
     required_source = original_state.id if original_state.id != target else declared_state.id
     del missing["metadata"]["molecular_source_bindings"][reference][required_source]
     with pytest.raises(ValueError, match="binding"):
-        export.validate(missing)
+        validate_result(missing)
     invalid = deepcopy(saved)
     invalid["metadata"]["molecular_source_bindings"][reference][required_source]["target"] = (
         "F@ground"
     )
     with pytest.raises(ValueError, match="binding"):
-        export.validate(invalid)
+        validate_result(invalid)
     script = """
 import json, sys
 from pathlib import Path

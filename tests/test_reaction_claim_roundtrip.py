@@ -8,10 +8,13 @@ import pytest
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.case import Case, Limits, Screening
 from reactgen.data_requests import DataRequest
-from reactgen.evidence import EvidenceCatalog, reaction_record_candidate, snapshot_reaction
+from reactgen.evidence import EvidenceCatalog, reaction_record_candidate
 from reactgen.pipeline import analyze
-from reactgen.quantities import resolve
-from reactgen.records import reaction_record_payload, scientific_reaction_content
+from reactgen.records import (
+    parse_reaction_record,
+    reaction_record_payload,
+    scientific_reaction_content,
+)
 
 
 def declaration(**changes) -> dict:
@@ -98,33 +101,21 @@ def test_claim_and_energy_have_the_same_judgment_after_portable_roundtrip(tmp_pa
         == (direct.evaluation.reaction_assessments[reaction.id]["reaction_evidence"])
     )
     for quantity in ("threshold_eV", "state_energy_difference_eV"):
-        direct_quantity = resolve(
-            DataRequest(reaction.id, quantity),
-            candidates=direct.candidates,
-            evaluation=direct.evaluation,
-            catalog=direct_catalog,
-            conditions=case.conditions,
-        )
-        staged_quantity = resolve(
-            DataRequest(reaction.id, quantity),
-            candidates=staged.candidates,
-            evaluation=staged.evaluation,
-            catalog=staged_catalog,
-            conditions=case.conditions,
-        )
+        direct_quantity = direct.query(DataRequest(reaction.id, quantity))
+        staged_quantity = staged.query(DataRequest(reaction.id, quantity))
         assert staged_quantity == direct_quantity
 
 
 def test_channel_records_preserve_independent_sources_and_same_id_disagreements(tmp_path):
-    first = snapshot_reaction(declaration(), datasets=())
-    changed = snapshot_reaction(
+    first = parse_reaction_record(declaration(), datasets=())
+    changed = parse_reaction_record(
         declaration(
             energy_properties=declaration()["energy_properties"]
             | {"threshold_eV": declaration()["energy_properties"]["threshold_eV"] | {"value": 17.0}}
         ),
         datasets=(),
     )
-    other = snapshot_reaction(
+    other = parse_reaction_record(
         declaration(source={"provider": "other", "collection": "channels", "release": "1"}),
         datasets=(),
     )
@@ -166,8 +157,8 @@ def test_acquisition_changes_do_not_change_reaction_identity_or_scientific_conte
     second = deepcopy(first)
     first["source"]["acquisition"] = {"retrieved_at": "2026-01-01"}
     second["source"]["acquisition"] = {"retrieved_at": "2026-02-01"}
-    a = snapshot_reaction(first, datasets=())
-    b = snapshot_reaction(second, datasets=())
+    a = parse_reaction_record(first, datasets=())
+    b = parse_reaction_record(second, datasets=())
     assert a is not None
     assert b is not None
     assert a.id == b.id
@@ -177,7 +168,7 @@ def test_acquisition_changes_do_not_change_reaction_identity_or_scientific_conte
 
 @pytest.mark.parametrize("changes", [{"surface": "different"}, {"type": "elastic"}])
 def test_overlay_rejects_a_declaration_for_a_different_target(tmp_path, changes):
-    record = snapshot_reaction(declaration(), datasets=())
+    record = parse_reaction_record(declaration(), datasets=())
     assert record is not None
     target = reaction_record_candidate(record)
     payload = reaction_record_payload(record) | changes
@@ -187,7 +178,7 @@ def test_overlay_rejects_a_declaration_for_a_different_target(tmp_path, changes)
 
 
 def test_numeric_only_review_does_not_become_channel_review_when_saved():
-    record = snapshot_reaction(
+    record = parse_reaction_record(
         declaration(
             review_scope=["rate_coefficient"],
             form="constant",
@@ -197,7 +188,7 @@ def test_numeric_only_review_does_not_become_channel_review_when_saved():
         )
     )
     assert record is not None
-    saved = snapshot_reaction(reaction_record_payload(record), preserved_record_id=True)
+    saved = parse_reaction_record(reaction_record_payload(record), preserved_record_id=True)
     assert saved is not None
     assert saved.review_scope == record.review_scope == ("rate_coefficient",)
     assert not saved.reviewed_for("channel_assertion")
@@ -206,7 +197,7 @@ def test_numeric_only_review_does_not_become_channel_review_when_saved():
 
 @pytest.mark.parametrize("source_format", ["overlay", "snapshot"])
 def test_record_inputs_reject_embedded_numbers_instead_of_discarding_them(tmp_path, source_format):
-    record = snapshot_reaction(declaration(), datasets=())
+    record = parse_reaction_record(declaration(), datasets=())
     assert record is not None
     target = reaction_record_candidate(record)
     payload = reaction_record_payload(record) | {"datasets": [{"id": "embedded"}]}
@@ -222,7 +213,7 @@ def test_record_inputs_reject_embedded_numbers_instead_of_discarding_them(tmp_pa
 
 
 def test_surface_claim_target_retains_its_physical_family():
-    record = snapshot_reaction(
+    record = parse_reaction_record(
         declaration(reaction="F -> F", type="sticking", surface="Si"), datasets=()
     )
     assert record is not None
@@ -325,25 +316,13 @@ def test_snapshot_ingest_adopt_share_channel_claims_and_energy_qualification(tmp
     assert saved_record.provenance == original_record.provenance
     assert saved_record.review_scope == original_record.review_scope
     assert saved_record.method == original_record.method
-    for analysis, catalog in ((staged, staged_catalog), (adopted, adopted_catalog)):
+    for analysis in (staged, adopted):
         assert analysis.evaluation.reaction_assessments[reaction.id][
             "reaction_evidence"
         ].verdict == (
             direct.evaluation.reaction_assessments[reaction.id]["reaction_evidence"].verdict
         )
         for quantity in ("threshold_eV", "state_energy_difference_eV"):
-            original_quantity = resolve(
-                DataRequest(reaction.id, quantity),
-                candidates=direct.candidates,
-                evaluation=direct.evaluation,
-                catalog=direct_catalog,
-                conditions=case.conditions,
-            )
-            saved_quantity = resolve(
-                DataRequest(reaction.id, quantity),
-                candidates=analysis.candidates,
-                evaluation=analysis.evaluation,
-                catalog=catalog,
-                conditions=case.conditions,
-            )
+            original_quantity = direct.query(DataRequest(reaction.id, quantity))
+            saved_quantity = analysis.query(DataRequest(reaction.id, quantity))
             assert saved_quantity == original_quantity

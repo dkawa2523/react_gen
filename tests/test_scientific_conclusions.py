@@ -9,8 +9,8 @@ from dataclasses import replace
 import pytest
 
 from reactgen.assessment import (
+    assess_energy_relation,
     assess_reaction_evidence,
-    assess_thermochemistry,
     evaluate,
 )
 from reactgen.case import Conditions
@@ -86,12 +86,11 @@ def _ionization(
     evidence = ReactionEvidence(records)
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    result, values = assess_thermochemistry(
+    result, values = assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         states,
         evidence,
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -266,7 +265,7 @@ def test_participant_aggregate_references_distinct_existence_and_binding_claims(
     assert aggregate.verdict == "unknown"
     assert set(aggregate.dependencies) == {(neutral.id, "state"), (anion.id, "state")}
     assert aggregate.requirements == ()
-    binding = result.reaction_assessments[reaction.id]["thermochemistry"]
+    binding = result.reaction_assessments[reaction.id]["energy_relation"]
     assert binding.verdict == "pass"
     assert "stabilization" in binding.scope
     assert all(
@@ -333,12 +332,10 @@ def test_calculable_delta_h_does_not_supply_an_unimplemented_occurrence_judgment
     evaluation = evaluate(candidates, catalog, conditions)
     quantity = resolve(
         DataRequest(reaction.id, "delta_h_eV"),
-        candidates=candidates,
         evaluation=evaluation,
-        catalog=catalog,
         conditions=conditions,
     ).document()
-    result = evaluation.reaction_assessments[reaction.id]["thermochemistry"]
+    result = evaluation.reaction_assessments[reaction.id]["energy_relation"]
     assert quantity["status"] == "available"
     assert quantity["value"] == 2
     assert result.verdict == "not_applicable"
@@ -416,12 +413,11 @@ def test_charge_transfer_compares_declared_defect_ranges_without_a_fixed_energy_
     )
     reaction_balance = checked_balance(reaction, relation_candidates.states)
     _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
-    result, _ = assess_thermochemistry(
+    result, _ = assess_energy_relation(
         reaction,
-        relation_candidates,
+        relation_candidates.states,
         states,
         ReactionEvidence((record,)),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -495,12 +491,11 @@ def test_charge_transfer_model_mismatch_does_not_request_more_ground_ie(product_
     )
     reaction_balance = checked_balance(reaction, relation_candidates.states)
     _, matched_process = equation_assessment(reaction, relation_candidates.states, reaction_balance)
-    result, values = assess_thermochemistry(
+    result, values = assess_energy_relation(
         reaction,
-        relation_candidates,
+        relation_candidates.states,
         states,
         ReactionEvidence((record,)),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -669,12 +664,11 @@ def test_solid_affinity_requires_a_phase_model_instead_of_a_repeated_definition(
     }
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    result, _ = assess_thermochemistry(
+    result, _ = assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         states,
         ReactionEvidence(),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )

@@ -164,7 +164,9 @@ def test_known_scope_conflict_survives_result_storage_without_becoming_applicabl
         "known source conflict",
         ("Ar",),
         Conditions(gas_temperature_K=350),
-        screening=Screening(families=("neutral",), processes=("elastic",), layers=("kinetics",)),
+        screening=Screening(
+            families=("neutral",), processes=("elastic",), layers=("rate_coefficient",)
+        ),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     export.write(tmp_path / "saved", analyze(case, catalog))

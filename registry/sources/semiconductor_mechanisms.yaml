@@ -1,7 +1,6 @@
 schema_version: 1
 mechanisms:
 - id: son_2014_cf4_o2_volume
-  required_seed_gases: [CF4, O2]
   source:
     source_id: doi:10.1007/s11090-013-9513-1
     citation: J. Son et al., Plasma Chemistry and Plasma Processing 34, 239-257 (2014).
@@ -12,9 +11,7 @@ mechanisms:
     expected_record_ranges: [R1-R60]
     excluded_records: [R61-R67]
     exclusion_reason: Surface and wall reactions require explicit material and surface-state semantics.
-  equivalent_reaction_ids: {}
 - id: pateau_2014_sf6_volume
-  required_seed_gases: [SF6]
   source:
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303 (2014).
@@ -39,7 +36,6 @@ mechanisms:
     R30: e_SF6_attachment_SF5m_F
     R34: e_SF6_attachment_Fm_SF5
 - id: pateau_2014_sf6_o2_cross_chemistry
-  required_seed_gases: [SF6, O2]
   source:
     source_id: doi:10.1116/1.4853675
     citation: A. Pateau et al., Journal of Vacuum Science & Technology A 32, 021303 (2014).
@@ -47,6 +43,6 @@ mechanisms:
   scope:
     phase: gas
     description: Table VII, R119-R138 cross-chemistry between SF6 and O2 fragments.
+      R138 is retained as a channel reference. Its rate coefficient is withheld because
+      the reported units do not establish a first-order rate for the unimolecular channel.
     expected_record_ranges: [R119-R138]
-    excluded_records: []
-  equivalent_reaction_ids: {}

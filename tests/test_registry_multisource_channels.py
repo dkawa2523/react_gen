@@ -8,7 +8,7 @@ import pytest
 from reactgen import yamlio
 from reactgen.case import Conditions, RequestedReaction
 from reactgen.evidence import EvidenceCatalog
-from reactgen.numeric import assess_dataset, data_use
+from reactgen.numeric import data_use
 from reactgen.registry import Registry, registry_reaction_candidate
 
 PAIR = {"family": "neutral", "projectile": "Ar", "target": "O2"}
@@ -160,19 +160,17 @@ def test_cid_ion_pair_registry_binds_records_and_coefficients_to_one_branch(tmp_
     }
     assert stored.datasets[0].reaction_target == declared.id
     assert stored.datasets[0].declared_target["type"] == "collision_induced_dissociation"
-    assert data_use(candidate, evidence, Conditions(gas_temperature_K=350)).value == 1e-16
-    direct = assess_dataset(
-        stored.datasets[0], candidate, evidence, Conditions(gas_temperature_K=350)
-    )
-    assert direct.status == "valid"
-    assert direct.value == 1e-16
+    use = data_use(candidate, evidence, Conditions(gas_temperature_K=350))
+    assert use.value == 1e-16
     assert stored.datasets[0].reaction_target == declared.id
     assert stored.datasets[0].declared_target["type"] == "collision_induced_dissociation"
     with pytest.raises(ValueError, match="physical reaction target"):
-        assess_dataset(
-            replace(stored.datasets[0], parameters={"value": 2e-16}),
+        data_use(
             candidate,
-            evidence,
+            replace(
+                evidence,
+                overlay_datasets=(replace(stored.datasets[0], parameters={"value": 2e-16}),),
+            ),
             Conditions(gas_temperature_K=350),
         )
 

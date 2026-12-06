@@ -274,7 +274,7 @@ def test_declared_checksum_failure_survives_serialization_and_adoption(tmp_path)
 
 
 def test_known_additions_obey_combined_limits_and_record_the_scope():
-    limits = Limits(max_atoms=1)
+    limits = Limits(max_atoms=1, max_depth=12)
     mechanical = analyze(Case("limited", ("Ar",), limits=limits), EvidenceCatalog()).candidates
     ground = mechanical.states["Ar@ground"]
     levels = tuple(

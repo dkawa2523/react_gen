@@ -27,9 +27,8 @@ from reactgen.records import (
 from reactgen.registry import Registry, registry_state_candidate
 from reactgen.structure import physical_state_id
 from reactgen.thermo import complete_formation_reference
+from reactgen.units import ELECTRON_MASS_U
 from reactgen.units import energy_eV as energy_in_eV
-
-ELECTRON_MASS_AMU = 0.000548579909
 
 
 def _atomic_mass_inputs(registry: Registry) -> dict[str, list[tuple[str, Property]]]:
@@ -73,7 +72,7 @@ def mass_of(composition: dict[str, int], charge: int, elements: dict[str, float]
     ):
         raise ValueError("mass calculation requires finite positive atomic point masses")
     total = sum(count * elements[element] for element, count in composition.items())
-    mass = total - charge * ELECTRON_MASS_AMU
+    mass = total - charge * ELECTRON_MASS_U
     return mass if isfinite(mass) and mass > 0 else None
 
 
@@ -285,7 +284,7 @@ def overlay(registry: Registry) -> dict:
                     "composition": dict(species.composition),
                     "mass_inventory": inventory,
                     "charge": species.charge,
-                    "electron_mass_amu": ELECTRON_MASS_AMU,
+                    "electron_mass_amu": ELECTRON_MASS_U,
                     "atomic_mass_inputs": {
                         element: [
                             {"species": species_id, "property": asdict(point)}

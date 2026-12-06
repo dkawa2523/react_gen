@@ -340,7 +340,9 @@ def test_saved_derived_level_offset_does_not_change_endpoint_admission(tmp_path)
         ),
         supplies=("e",),
         reactions=(request,),
-        screening=Screening(layers=("state", "energy"), processes=("electron:excitation",)),
+        screening=Screening(
+            layers=("state", "energy", "collision"), processes=("electron:excitation",)
+        ),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     target = request.candidate.id
@@ -355,10 +357,8 @@ def test_saved_derived_level_offset_does_not_change_endpoint_admission(tmp_path)
         export.write(path, result)
         saved = export.read(path, verify_views=True)
         reaction = next(row for row in saved["reactions"] if row["id"] == target)
-        assert reaction["assessments"]["energy"]["verdict"] == verdict
-        assert (target in saved["pathways"]["conditioned"]["reaction_layers"]) == (
-            verdict == "unknown"
-        )
+        assert reaction["assessments"]["collision"]["verdict"] == verdict
+        assert target in saved["pathways"]["candidate"]["reaction_layers"]
         calculations = saved_quantities(saved, reaction["id"])
         delta = calculations["state_energy_difference_eV"]
         if verdict == "fail":
@@ -455,7 +455,8 @@ def test_composition_mass_retains_atomic_input_declarations():
 
 
 def test_mass_arithmetic_has_no_source_selection_or_excitation_dependency():
-    assert derive.mass_of({"Ar": 1}, 1, {"Ar": 40}) == 40 - derive.ELECTRON_MASS_AMU
+    # Charge correction in u from CODATA 2022 (Table XXXIII).
+    assert derive.mass_of({"Ar": 1}, 1, {"Ar": 40}) == 40 - 0.0005485799090441
     assert derive.mass_of({"Ar": 1}, 0, {}) is None
     with pytest.raises(ValueError, match="positive atom counts"):
         derive.mass_of({"Ar": 1.5}, 0, {"Ar": 40})

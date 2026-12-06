@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -10,8 +11,10 @@ from collections.abc import Sequence
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+ELASTIC_EXAMPLE = ROOT / "cases/elastic"
 
 
 class QualityFailure(RuntimeError):
@@ -27,14 +30,15 @@ def _run(
 ) -> int:
     print("+ " + " ".join(command))
     result = subprocess.run(
-        list(command), cwd=cwd, check=False, capture_output=capture or allow_partial, text=True
+        list(command), cwd=cwd, check=False, capture_output=capture or allow_partial
     )
     accepted = result.returncode == 0 or (
         allow_partial and result.returncode == 1 and not result.stderr
     )
-    if allow_partial or (capture and not accepted):
-        print(result.stdout, end="")
-        print(result.stderr, end="", file=sys.stderr)
+    if (allow_partial or capture) and not accepted:
+        sys.stdout.flush()
+        sys.stdout.buffer.write(result.stdout)
+        sys.stderr.buffer.write(result.stderr)
     if not accepted:
         raise QualityFailure(
             f"command failed with exit code {result.returncode}: {' '.join(command)}"
@@ -48,65 +52,35 @@ def quality_smoke() -> None:
 
     with TemporaryDirectory(prefix="reactgen-smoke-") as workspace:
         directory = Path(workspace)
-        case = directory / "case.yaml"
-        case.write_text(
-            "gases: [Ar]\nsupplies: [e]\n"
-            "screening: {families: [electron], processes: [elastic], layers: []}\n"
-            "limits: {max_atoms: 1, max_depth: 1}\n",
-            encoding="utf-8",
-        )
+        case = ELASTIC_EXAMPLE / "config.yaml"
         result = directory / "result"
         csv = directory / "csv"
-        network = directory / "network"
+        run = directory / "run"
         command = [sys.executable, "-m", "reactgen.cli"]
         _run([*command, "analyze", "--input", str(case), "--out", str(result)], capture=True)
         canonical = result / "result.yaml"
         original = canonical.read_bytes()
         _run([*command, "needs", str(result), "--data-missing"], capture=True)
-        for kind, destination in (("csv", csv), ("network", network)):
-            _run(
-                [*command, "view", str(result), "--kind", kind, "--out", str(destination)],
-                capture=True,
-            )
+        _run([*command, "view", str(result), "--kind", "csv", "--out", str(csv)], capture=True)
         payload = export.read(result, verify_views=True)
         if export.stale_views(payload, csv):
             raise QualityFailure("regenerated CSV views differ from the saved canonical result")
         if canonical.read_bytes() != original:
             raise QualityFailure("saved-result inspection or display changed the canonical result")
-        config = directory / "config.yaml"
-        config.write_text(
-            "case: case.yaml\nrequirements: {}\noutput: {directory: run}\n", encoding="utf-8"
-        )
-        _run([*command, "run", "--config", str(config)], capture=True)
-        configured = export.read(directory / "run/result", verify_views=True)
+        _run([*command, "run", "--config", str(case), "--out", str(run)], capture=True)
+        configured = export.read(run, verify_views=True)
         if {key: value for key, value in configured.items() if key != "delivery"} != payload:
             raise QualityFailure("config execution and direct analysis differ for the same case")
-        _run([*command, "needs", str(directory / "run"), "--format", "text"], capture=True)
-        network_file = network / "network.html"
-        if not network_file.is_file() or network_file.stat().st_size == 0:
-            raise QualityFailure("network view did not produce a nonempty HTML file")
-        _quantity_query_smoke(case)
+        _run([*command, "needs", str(run), "--format", "text"], capture=True)
+        figures = run / "figures"
+        if not (figures / "index.html").is_file() or not (figures / "assets/viz.js").is_file():
+            raise QualityFailure("offline report is missing its index or Graphviz engine")
         _required_quantity_smoke(directory, command)
     print("Smoke passed: candidate and required-quantity delivery, saved inspection, CSV and HTML.")
 
 
-def _quantity_query_smoke(case: Path) -> None:
-    """Inspect the same source-free elastic endpoint through the ordinary Python API."""
-    from reactgen.case import Case
-    from reactgen.data_requests import DataRequest
-    from reactgen.evidence import EvidenceCatalog
-    from reactgen.pipeline import analyze
-
-    result = analyze(Case.load(case), EvidenceCatalog())
-    reaction = next(iter(result.candidates.reactions.values()))
-    quantity = result.query(DataRequest(reaction.id, "state_energy_difference_eV"))
-    saved = quantity.document()
-    if (saved["status"], saved["value"], saved["unit"]) != ("available", 0, "eV"):
-        raise QualityFailure("the public quantity query lost the elastic identity limit")
-
-
 def _required_quantity_smoke(directory: Path, command: list[str]) -> None:
-    """Check the product path with a local coefficient and optional propositions Off."""
+    """Deliver a local coefficient without enabling the optional rate assessment."""
     from acquire.snapshot import write
     from reactgen import delivery, export, yamlio
     from reactgen.case import RequestedReaction
@@ -147,13 +121,15 @@ def _required_quantity_smoke(directory: Path, command: list[str]) -> None:
                 "case": {
                     "gases": ["Ar"],
                     "supplies": ["e"],
-                    "conditions": {"gas_temperature_K": 300},
-                    "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
-                    "limits": {"max_atoms": 1, "max_depth": 1},
-                    "reactions": [reaction.document()],
+                    "environment": {"gas_temperature_K": 300},
                 },
-                "evidence": [str(source)],
-                "requirements": {"reactions": ["rate_coefficient"]},
+                "exploration": {
+                    "families": ["electron"],
+                    "processes": ["elastic"],
+                    "limits": {"max_atoms": 1, "max_depth": 1},
+                },
+                "data": {"initial": [str(ELASTIC_EXAMPLE / "argon_state.yaml"), str(source)]},
+                "delivery": {"quantities": {"per_reaction": ["rate_coefficient"]}},
                 "output": {"directory": "required-result"},
             }
         ),
@@ -216,6 +192,31 @@ def quality_pr() -> None:
     )
 
 
+def _check_distribution_sources(source: Path) -> None:
+    for name in (
+        "registry",
+        "tests",
+        "external_data",
+        "README.md",
+        "docs/records",
+        "docs/quality.md",
+        "docs/core_design.md",
+    ):
+        if (source / name).exists():
+            raise QualityFailure(f"source distribution contains development material: {name}")
+    for name in ("docs/input_reference.md", "docs/output_reference.md"):
+        if not (source / name).is_file():
+            raise QualityFailure(f"source distribution is missing the public reference: {name}")
+    for doc in (source / "docs").rglob("*.md"):
+        for link in re.findall(r"\]\((<[^>\n]+>|[^\s)]+)\)", doc.read_text(encoding="utf-8")):
+            url = urlsplit(link.strip("<>"))
+            if url.scheme or url.netloc or not url.path:
+                continue
+            target = (doc.parent / unquote(url.path)).resolve()
+            if not target.is_relative_to(source) or not target.exists():
+                raise QualityFailure(f"unpackaged path in {doc.relative_to(source)}: {link}")
+
+
 def quality_distribution() -> None:
     """Use the code distribution and its standalone example outside the checkout."""
     if not hasattr(tarfile, "data_filter"):
@@ -233,9 +234,7 @@ def quality_distribution() -> None:
         with tarfile.open(sources[0]) as archive:
             archive.extractall(directory / "source", filter="data")
         source = next((directory / "source").iterdir())
-        for name in ("registry", "tests", "external_data"):
-            if (source / name).exists():
-                raise QualityFailure(f"code distribution contains checkout data: {name}")
+        _check_distribution_sources(source)
         environment = directory / "environment"
         _run([sys.executable, "-m", "venv", str(environment)], capture=True)
         scripts = environment / ("Scripts" if sys.platform == "win32" else "bin")
@@ -267,7 +266,8 @@ def quality_distribution() -> None:
             cwd=outside,
         )
         _run([*command, "needs", str(result), "--format", "text"], capture=True, cwd=outside)
-        _run([*command, "view", str(result), "--kind", "network"], capture=True, cwd=outside)
+        if not (result / "figures/index.html").is_file():
+            raise QualityFailure("the packaged example did not produce its requested HTML report")
         handoff = outside / "handoff"
         _run([*command, "export", str(result), "--out", str(handoff)], capture=True, cwd=outside)
         _run(
@@ -275,13 +275,15 @@ def quality_distribution() -> None:
                 str(python),
                 "-I",
                 "-c",
-                "import sys; from importlib.util import find_spec; "
+                "import sys; from importlib.metadata import metadata; "
+                "from importlib.util import find_spec; "
                 "from pathlib import Path; from reactgen import export; "
                 "from reactgen.delivery import read_delivery; "
                 "d=export.read(Path(sys.argv[1]), verify_views=True); "
                 "delivery = d['delivery']; "
                 "handed_off = read_delivery(Path(sys.argv[2])); "
                 "assert find_spec('rdkit') is None; "
+                "assert metadata('plasma-reactgen')['Description-Content-Type'] == 'text/plain'; "
                 "assert d['metadata']['generation']['complete']; "
                 "assert delivery['reaction_ids']; "
                 "assert all(delivery['completion'].values()); "
@@ -334,12 +336,10 @@ def quality_nightly() -> None:
                 raise QualityFailure(
                     f"nightly exit status contradicts generation for {case.parent.name}"
                 )
-            out = destination / case.parent.name
-            out.mkdir(exist_ok=True)
-            for name in ("result.yaml", *result["helper_views"]):
-                path = out / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                (stage / name).replace(path)
+            published = destination / case.parent.name
+            stage.rename(published)
+            coverage = "complete" if expected == 0 else "partial"
+            print(f"{published} ({len(result['reactions'])} reactions, {coverage})")
 
 
 COMMANDS = {

@@ -17,32 +17,38 @@ from reactgen.chemistry import parse_state_id
 from reactgen.cli import main
 from reactgen.evidence import _checked_endpoint_record
 from reactgen.records import calculation_record_reference, normalized_state_record
+from reactgen.result_validation import validate_result
 from reactgen_workflow.config import Config
 from reactgen_workflow.runner import run
 from reactgen_workflow.work import evaluate
 
 
-@pytest.mark.parametrize("change", ["reaction_ids", "coverage", "requirements", "selection"])
+@pytest.mark.parametrize(
+    "change",
+    ["reaction_ids", "coverage", "requirements", "selection", "missing_selection", "scope"],
+)
 def test_saved_delivery_ids_coverage_and_completion_describe_one_decision(tmp_path, change):
     path = tmp_path / "config.yaml"
     path.write_text(
         yamlio.dump(
             {
-                "case": {
-                    "gases": ["Ar"],
-                    "supplies": ["e"],
-                    "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
+                "case": {"gases": ["Ar"], "supplies": ["e"]},
+                "data": {"initial": [str(Path("registry").resolve())]},
+                "exploration": {
+                    "families": ["electron"],
+                    "processes": ["elastic"],
                     "limits": {"max_atoms": 1, "max_depth": 1},
                 },
-                "requirements": {},
+                "assessments": [{"layer": "state"}, {"layer": "energy"}],
                 "output": {"directory": "out"},
+                "delivery": {"quantities": {}},
             }
         ),
         encoding="utf-8",
     )
     result = run(Config.load(path))
     assert result.complete
-    original = export.read(result.directory / "result", verify_views=True)
+    original = export.read(result.directory / "candidates", verify_views=True)
     assert original["delivery"]["reaction_ids"]
     changed = deepcopy(original)
     delivery = changed["delivery"]
@@ -50,10 +56,14 @@ def test_saved_delivery_ids_coverage_and_completion_describe_one_decision(tmp_pa
         delivery["reaction_ids"] = []
     elif change == "coverage":
         delivery["coverage"][0]["disposition"] = "excluded"
+    elif change == "missing_selection":
+        del delivery["selection"]
+    elif change == "scope":
+        delivery["selection"]["family"] = "ion"
     else:
         delivery["completion"][change] = False
     with pytest.raises(ValueError, match="delivery"):
-        export.validate(changed)
+        validate_result(changed)
 
 
 def test_unbound_selection_target_remains_a_saved_delivery_completion_reason(tmp_path, capsys):
@@ -61,19 +71,18 @@ def test_unbound_selection_target_remains_a_saved_delivery_completion_reason(tmp
     path.write_text(
         yamlio.dump(
             {
-                "case": {
-                    "gases": ["Ar"],
-                    "screening": {"families": [], "layers": []},
-                    "data_selection": {"targets": {"He": {"mass_amu": {"providers": ["local"]}}}},
-                },
-                "requirements": {},
+                "case": {"gases": ["Ar"]},
+                "exploration": {"families": []},
+                "assessments": [],
+                "data": {"selection": {"targets": {"He": {"mass_amu": {"providers": ["local"]}}}}},
                 "output": {"directory": "out"},
+                "delivery": {"quantities": {}},
             }
         ),
         encoding="utf-8",
     )
     result = run(Config.load(path))
-    saved = export.read(result.directory / "result", verify_views=True)
+    saved = export.read(result.directory / "candidates", verify_views=True)
     assert not result.complete
     assert saved["delivery"]["selection_pending"] == [
         {"target": "He@ground", "reason": "selection_target_not_generated"}
@@ -90,28 +99,30 @@ def test_unbound_selection_target_remains_a_saved_delivery_completion_reason(tmp
         assert not backlog["delivery"]["completion"]["selection"]
         assert backlog["work"] == []
         assert backlog["data_completion"] == []
-    assert main(["needs", str(result.directory / "result"), "--data-missing", "--detail"]) == 0
+    assert main(["needs", str(result.directory / "candidates"), "--data-missing", "--detail"]) == 0
     displayed = yamlio.load(capsys.readouterr().out)
     assert displayed["delivery"]["selection_pending"] == saved["delivery"]["selection_pending"]
     saved["delivery"]["selection_pending"] = []
     with pytest.raises(ValueError, match="source policies|delivery completion"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def _config(tmp_path, evidence, *, target="He", quantity="mass_amu", policy=None, related=None):
     request = {"target": target, "quantity": quantity}
     if related:
         request["related_state"] = related
-    case = {"gases": ["Ar"], "screening": {"families": [], "layers": []}}
+    data = {"initial": [str(evidence)]}
     if policy:
-        case["data_selection"] = {"targets": {target: {quantity: policy}}}
+        data["selection"] = {"targets": {target: {quantity: policy}}}
     path = tmp_path / "config.yaml"
     path.write_text(
         yamlio.dump(
             {
-                "case": case,
-                "evidence": [str(evidence)],
-                "requirements": {"targets": {"point": request}},
+                "case": {"gases": ["Ar"]},
+                "exploration": {"families": []},
+                "assessments": [],
+                "data": data,
+                "delivery": {"quantities": {"targets": {"point": request}}},
                 "output": {"directory": "out"},
             }
         ),
@@ -153,7 +164,7 @@ def test_explicit_foreign_quantity_keeps_policy_and_source_reference(tmp_path, a
     result = run(_config(tmp_path, source, policy={"mode": "only", "providers": [provider]}))
     assert result.complete == allowed
     assert export.read(result.directory)["delivery"]["selection_pending"] == []
-    canonical = export.read(result.directory / "result")
+    canonical = export.read(result.directory / "candidates")
     assert "He@ground" not in {row["id"] for row in canonical["states"]}
     assert canonical["metadata"]["supply_state_ids"] == ["Ar@ground"]
     assert "He@ground" not in canonical["metadata"].get("calculation_reference_state_ids", ())
@@ -201,7 +212,7 @@ def test_candidate_quantity_reuses_canonical_source_without_duplication(tmp_path
     )
     result = run(_config(tmp_path, source, target="Ar"))
     assert result.complete
-    canonical = export.read(result.directory / "result")
+    canonical = export.read(result.directory / "candidates")
     (value,) = required_run_quantities(result).values()
     (ref,) = value["selected_record_refs"]
     assert any(
@@ -250,25 +261,27 @@ def test_independent_reaction_quantity_does_not_require_a_delivered_population(t
             {
                 "case": {
                     "gases": ["Ar"],
-                    "conditions": {"gas_temperature_K": 300},
-                    "reactions": [reaction.document()],
-                    "screening": {
-                        "families": ["electron"],
-                        "processes": ["elastic"],
-                        "layers": [],
-                    },
+                    "environment": {"gas_temperature_K": 300},
+                    "explicit_reactions": [reaction.document()],
+                },
+                "exploration": {
+                    "families": ["electron"],
+                    "processes": ["elastic"],
                     "limits": {"max_atoms": 1, "max_depth": 1},
                 },
-                "evidence": [str(source)],
-                "requirements": {
-                    "targets": {
-                        "coefficient": {
-                            "target": reaction.candidate.id,
-                            "quantity": "rate_coefficient",
+                "assessments": [{"layer": "state"}, {"layer": "energy"}],
+                "data": {"initial": [str(source)]},
+                "output": {"directory": "out"},
+                "delivery": {
+                    "quantities": {
+                        "targets": {
+                            "coefficient": {
+                                "target": reaction.candidate.id,
+                                "quantity": "rate_coefficient",
+                            }
                         }
                     }
                 },
-                "output": {"directory": "out"},
             }
         ),
         encoding="utf-8",
@@ -279,9 +292,9 @@ def test_independent_reaction_quantity_does_not_require_a_delivered_population(t
     (value,) = required_run_quantities(result).values()
     assert value["status"] == "available"
     assert value["value"] == 1e-15
-    saved = export.read(result.directory / "result")
+    saved = export.read(result.directory / "candidates")
     assert "e" not in saved["metadata"]["supply_state_ids"]
-    assert "kinetics" not in saved["reactions"][0]["assessments"]
+    assert "rate_coefficient" not in saved["reactions"][0]["assessments"]
 
 
 def test_equivalent_related_state_requests_share_one_physical_goal(tmp_path):
@@ -291,15 +304,19 @@ def test_equivalent_related_state_requests_share_one_physical_goal(tmp_path):
     path.write_text(
         yamlio.dump(
             {
-                "case": {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
-                "requirements": {
-                    "targets": {
-                        name: {
-                            "target": "Ar",
-                            "quantity": "ionization_energy_eV",
-                            "related_state": partner,
+                "case": {"gases": ["Ar"]},
+                "exploration": {"families": []},
+                "assessments": [],
+                "delivery": {
+                    "quantities": {
+                        "targets": {
+                            name: {
+                                "target": "Ar",
+                                "quantity": "ionization_energy_eV",
+                                "related_state": partner,
+                            }
+                            for name, partner in (("short", "Ar+"), ("canonical", "Ar+@ground"))
                         }
-                        for name, partner in (("short", "Ar+"), ("canonical", "Ar+@ground"))
                     }
                 },
             }
@@ -307,9 +324,8 @@ def test_equivalent_related_state_requests_share_one_physical_goal(tmp_path):
         encoding="utf-8",
     )
     current = evaluate(Config.load(path), EvidenceCatalog())
-    assert len(current.goals) == 1
-    (goal,) = current.goals.values()
-    assert goal.related_state == "Ar+@ground"
+    (key,) = current.delivery.required_keys
+    assert current.analysis.quantity_results[key].request.related_state == "Ar+@ground"
 
 
 def test_foreign_checked_quantity_preserves_original_report_without_promoting_review(
@@ -373,7 +389,7 @@ def test_foreign_checked_quantity_preserves_original_report_without_promoting_re
     )
     assert result.complete
     computed.rename(tmp_path / "moved-originals")
-    canonical = export.read(result.directory / "result")
+    canonical = export.read(result.directory / "candidates")
     destination = tmp_path / "delivery"
     delivery.write_delivery(result.directory, destination)
     data = delivery.read_delivery(destination)

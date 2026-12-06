@@ -40,6 +40,8 @@ from reactgen.process import (
     reaction_declaration_matches,
     retained_event_equivalence,
 )
+from reactgen.record_codec import saved_scientific_record
+from reactgen.record_index import reaction_dataset_records
 from reactgen.records import (
     STRUCTURE_IDENTITY,
     TIER_RANK,
@@ -52,8 +54,8 @@ from reactgen.records import (
     dataset_payload,
     evidence_tier,
     normalized_dataset,
-    normalized_reaction_record,
     normalized_state_record,
+    parse_reaction_record,
     reaction_has_numeric_declaration,
     review_scope_covers,
     scientific_dataset_content,
@@ -244,31 +246,21 @@ class EvidenceCatalog:
 
     def __init__(
         self,
-        state_records: tuple[StateRecord, ...] | None = None,
-        reaction_records: tuple[ReactionRecord, ...] | None = None,
+        state_records: tuple[StateRecord, ...] = (),
+        reaction_records: tuple[ReactionRecord, ...] = (),
         overlay_datasets: Mapping[str, tuple[NumericDataset, ...]] | None = None,
         materials: frozenset[str] = frozenset(),
         *,
         input_files: tuple[EvidenceInput, ...] = (),
-        state_definitions: tuple[StateCandidate, ...] | None = None,
-        _state_records: tuple[StateRecord, ...] = (),
-        _reaction_records: tuple[ReactionRecord, ...] = (),
-        _state_definitions: tuple[StateCandidate, ...] = (),
-        _overlay_datasets: Mapping[str, tuple[NumericDataset, ...]] | None = None,
+        state_definitions: tuple[StateCandidate, ...] = (),
     ) -> None:
         """Construct one scientific snapshot from typed declarations."""
-        # dataclasses.replace supplies stored fields; explicit public inputs
-        # override them and rebuild the snapshot and both physical indexes.
-        states_input = _state_records if state_records is None else state_records
-        reactions_input = _reaction_records if reaction_records is None else reaction_records
-        definitions_input = _state_definitions if state_definitions is None else state_definitions
-        datasets_input = _overlay_datasets if overlay_datasets is None else overlay_datasets
         copied = deepcopy(
             (
-                tuple(states_input),
-                tuple(reactions_input),
-                {target: tuple(records) for target, records in (datasets_input or {}).items()},
-                tuple(definitions_input),
+                tuple(state_records),
+                tuple(reaction_records),
+                {target: tuple(records) for target, records in (overlay_datasets or {}).items()},
+                tuple(state_definitions),
             )
         )
         copied_states = _unique_declarations(
@@ -366,6 +358,22 @@ class EvidenceCatalog:
                 for key, records in reactions.items()
             },
         )
+
+    def provider_origins(self) -> set[tuple[str, str | None]]:
+        """Scientific provenance labels present in the loaded declarations, before selection."""
+        origins = []
+        for state in self._state_records:
+            origins.append(state.provenance)
+            origins.extend(value.provenance for value in state.properties.values())
+            if state.thermo is not None:
+                origins.append(state.thermo.provenance)
+        for reaction in self._reaction_records:
+            origins.append(reaction.provenance)
+            origins.extend(value.provenance for value in reaction.energy_properties.values())
+            origins.extend(dataset.provenance for dataset in reaction.datasets)
+        for datasets in self._overlay_datasets.values():
+            origins.extend(dataset.provenance for dataset in datasets)
+        return {(source.provider, source.collection) for source in origins if source.provider}
 
     @property
     def state_records(self) -> tuple[StateRecord, ...]:
@@ -794,19 +802,6 @@ class EvidenceCatalog:
         return cls(tuple(states), tuple(reactions), datasets)
 
     @classmethod
-    def from_snapshot(
-        cls, document: dict, base: Path, *, source: EvidenceInput | None = None
-    ) -> EvidenceCatalog:
-        """Normalize an already-read snapshot and verify its original inputs."""
-        states, reactions = snapshot_records(document, base)
-        originals = _CalculationInputs()
-        return cls(
-            tuple(_verified_calculation_records(states, base, originals)),
-            tuple(_verified_calculation_records(reactions, base, originals)),
-            input_files=(*((source,) if source is not None else ()), *originals.input_files),
-        )
-
-    @classmethod
     def combine(cls, catalogs: tuple[EvidenceCatalog, ...]) -> EvidenceCatalog:
         """Combine typed evidence and its already observed inputs without reloading files."""
         datasets: dict[str, list[NumericDataset]] = {}
@@ -835,8 +830,6 @@ class EvidenceCatalog:
         originals = _CalculationInputs()
         for path in sources:
             if path.is_dir():
-                if not (path / "species").is_dir():
-                    raise ValueError(f"not a Registry directory: {path}")
                 registry = Registry.load(path)
                 definitions.extend(
                     _registry.registry_state_candidate(species)
@@ -902,7 +895,7 @@ class EvidenceCatalog:
             surface = record.equation_key[1]
             if surface is not None and surface not in surfaces:
                 continue
-            reaction, states = _source_candidate(record, representatives or {})
+            reaction, states, _ = _source_candidate(record, representatives or {})
             unresolved_alias = any(
                 (representative := (representatives or {}).get(name)) is not None
                 and representative.id != name
@@ -1034,7 +1027,7 @@ class EvidenceCatalog:
                 for record in self._reaction_records:
                     if _declared_reaction_candidate(record).id != reference:
                         continue
-                    event, _ = _source_candidate(
+                    event, _, _ = _source_candidate(
                         record,
                         {
                             term.species: state
@@ -1102,7 +1095,7 @@ class EvidenceCatalog:
                     for term in (*target.reactants, *target.products)
                     if (state := parse_state_id(term.species)) is not None
                 }
-                event, _ = _source_candidate(record, representatives)
+                event, _, _ = _source_candidate(record, representatives)
                 if event.key != target.key:
                     continue
                 projected = bound_molecular_participants(record, representatives)
@@ -1279,7 +1272,7 @@ def dataset_for_reaction(
         bound = dataset_for_reaction(dataset, declaration.reaction)
         if not reaction_declaration_projects_to(declaration, target):
             raise ValueError(f"dataset {dataset.id} declares a different physical reaction target")
-        dataset = _runtime_dataset_target(bound, target)
+        dataset = _runtime_dataset_target(bound, target, declaration.state_aliases)
     elif source is not None:
         raw_target = _declared_reaction_candidate(source)
         bound = dataset_for_reaction(dataset, raw_target)
@@ -1290,7 +1283,7 @@ def dataset_for_reaction(
             for term in (*target.reactants, *target.products)
             if (state := parse_state_id(term.species)) is not None
         }
-        event, _ = _source_candidate(source, representatives)
+        event, _, aliases = _source_candidate(source, representatives)
         projected = molecular_equation(
             raw_target.equation_key, source.molecular_identities, target.equation_key
         )
@@ -1298,19 +1291,81 @@ def dataset_for_reaction(
             projected
         ) != physical_equation_key(target.equation_key):
             raise ValueError(f"dataset {dataset.id} declares a different physical reaction target")
-        dataset = _runtime_dataset_target(bound, target)
+        dataset = _runtime_dataset_target(bound, target, aliases)
     if not reaction_declaration_matches(dataset.declared_target, target):
         raise ValueError(f"dataset {dataset.id} declares a different physical reaction target")
     return bind_dataset_target(dataset, reaction_id(target.key))
 
 
-def _runtime_dataset_target(dataset: NumericDataset, target: ReactionCandidate) -> NumericDataset:
+def _runtime_dataset_target(
+    dataset: NumericDataset, target: ReactionCandidate, aliases: Mapping[str, str]
+) -> NumericDataset:
+    """Project a record's entrance roles through its own proven reaction correspondence."""
     declaration = dataset.declared_target.copy()
     if "reaction" in declaration:
         declaration["reaction"] = target.equation
     if "reaction_id" in declaration:
         declaration["reaction_id"] = reaction_id(target.key)
-    return replace(dataset, reaction_target=None, declared_target=declaration)
+    validity = dataset.validity
+    if validity is not None and (
+        updates := bound_dataset_roles(validity.unresolved_conditions, aliases)
+    ):
+        validity = replace(validity, unresolved_conditions=validity.unresolved_conditions | updates)
+    return replace(dataset, reaction_target=None, declared_target=declaration, validity=validity)
+
+
+def bound_dataset_roles(scope: Mapping[str, object], aliases: Mapping[str, str]) -> dict[str, str]:
+    """Project only source-declared roles whose participant correspondence is established."""
+    roles = {}
+    for role in ("projectile_state", "target_state"):
+        value = scope.get(role)
+        state = parse_state_id(value) if isinstance(value, str) else None
+        if state is not None and state.id in aliases:
+            roles[role] = aliases[state.id]
+    return roles
+
+
+def bound_reaction_dataset_records(
+    reaction: dict, source_bindings: Mapping
+) -> dict[str, list[dict]]:
+    """Read the original records using their saved, record-local participant correspondence."""
+    evidence = reaction["evidence"]
+    projected = []
+    for record in evidence.get("records", []):
+        datasets = record.get("datasets", [])
+        if any(
+            isinstance(row, dict)
+            and row.get("reaction_target") != reaction["id"]
+            and {"projectile_state", "target_state"}
+            & ((row.get("validity") or {}).get("unresolved_conditions") or {}).keys()
+            for row in datasets
+        ):
+            parent = saved_scientific_record(record | {"datasets": []})
+            if not isinstance(parent, ReactionRecord):
+                raise ValueError("numerical record must belong to a reaction")
+            representatives = {
+                state.id: state
+                for term in (*reaction["reactants"], *reaction["products"])
+                if (state := parse_state_id(term["species"])) is not None
+            }
+            states = source_participants(
+                parent,
+                representatives,
+                saved_bindings=source_bindings.get(calculation_record_reference(record), {}),
+            )
+            aliases = {name: state.id for name, state in states.items() if name != state.id}
+            datasets = [_saved_dataset_roles(row, aliases) for row in datasets]
+            record = record | {"datasets": datasets}
+        projected.append(record)
+    return reaction_dataset_records(reaction | {"evidence": evidence | {"records": projected}})
+
+
+def _saved_dataset_roles(row: dict, aliases: Mapping[str, str]) -> dict:
+    validity = row.get("validity") or {}
+    scope = validity.get("unresolved_conditions") or {}
+    if updates := bound_dataset_roles(scope, aliases):
+        return row | {"validity": validity | {"unresolved_conditions": scope | updates}}
+    return row
 
 
 def reaction_declaration_projects_to(
@@ -1546,6 +1601,21 @@ class _CalculationInputs:
     @property
     def input_files(self) -> tuple[EvidenceInput, ...]:
         return tuple(EvidenceInput(path, digest) for path, digest in self.observed.items())
+
+
+class SnapshotReader:
+    """Verify originals once while reading successive projections of one captured snapshot."""
+
+    def __init__(self) -> None:
+        self._originals = _CalculationInputs()
+
+    def read(self, document: dict, base: Path) -> EvidenceCatalog:
+        states, reactions = snapshot_records(document, base)
+        return EvidenceCatalog(
+            tuple(_verified_calculation_records(states, base, self._originals)),
+            tuple(_verified_calculation_records(reactions, base, self._originals)),
+            input_files=self._originals.input_files,
+        )
 
 
 def _verified_calculation_records(
@@ -1835,7 +1905,7 @@ def snapshot_records(document: dict, base: Path) -> tuple[list[StateRecord], lis
             if reaction_has_numeric_declaration(record)
             else ()
         )
-        reaction = snapshot_reaction(record, source_data, datasets=datasets)
+        reaction = parse_reaction_record(record, source_data, datasets=datasets)
         if reaction is None:
             raise ValueError(
                 f"snapshot record {index} has an unidentified reaction target; "
@@ -1843,34 +1913,6 @@ def snapshot_records(document: dict, base: Path) -> tuple[list[StateRecord], lis
             )
         reactions.append(reaction)
     return states, reactions
-
-
-def snapshot_reaction(
-    record: dict,
-    default_source: dict | None = None,
-    *,
-    origin: str = "snapshot",
-    datasets: tuple[NumericDataset, ...] = (),
-    preserved_record_id: bool = False,
-) -> ReactionRecord | None:
-    """Normalize the same physical reaction claim at every local data boundary."""
-    parsed = chemistry.parse_equation(str(record.get("reaction") or ""))
-    if parsed is None:
-        return None
-    equation, states = parsed
-    stated_third = record.get("third_body")
-    if stated_third is not None and stated_third != equation[0]:
-        raise ValueError("reaction record third_body contradicts its equation")
-    equation = equation[0], record.get("surface"), equation[2], equation[3]
-    return normalized_reaction_record(
-        record,
-        equation,
-        states,
-        default_source,
-        origin=origin,
-        datasets=datasets,
-        preserved_record_id=preserved_record_id,
-    )
 
 
 def reaction_record_candidate(record: ReactionRecord) -> ReactionCandidate:
@@ -1903,13 +1945,9 @@ def _declared_reaction_candidate(record: ReactionRecord) -> ReactionCandidate:
 
 def _source_candidate(
     record: ReactionRecord, representatives: Mapping[str, StateCandidate]
-) -> tuple[ReactionCandidate, dict[str, StateCandidate]]:
+) -> tuple[ReactionCandidate, dict[str, StateCandidate], dict[str, str]]:
     candidate = reaction_record_candidate(record)
-    bound = bound_molecular_participants(record, representatives)
-    states = {
-        state.id: bind_physical_state(bound.get(state.id, state), representatives)
-        for state in record.states
-    }
+    states = source_participants(record, representatives)
     aliases = {name: state.id for name, state in states.items() if state.id != name}
     if aliases:
         _, _, reactants, products = bind_equation_key(record.equation_key, aliases)
@@ -1922,7 +1960,21 @@ def _source_candidate(
         candidate = replace(candidate, id=reaction_id(candidate.key))
     states = {state.id: state for state in states.values()}
     candidate = canonical_event_reaction(candidate, states)
-    return replace(candidate, id=reaction_id(candidate.key)), states
+    return replace(candidate, id=reaction_id(candidate.key)), states, aliases
+
+
+def source_participants(
+    record: ReactionRecord,
+    representatives: Mapping[str, StateCandidate],
+    *,
+    saved_bindings: Mapping[str, Mapping[str, str]] | None = None,
+) -> dict[str, StateCandidate]:
+    """Resolve each participant of this original record to its analysis representative."""
+    bound = bound_molecular_participants(record, representatives, saved_bindings=saved_bindings)
+    return {
+        state.id: bind_physical_state(bound.get(state.id, state), representatives)
+        for state in record.states
+    }
 
 
 def _record_process_matches(record: ReactionRecord, target: ReactionCandidate) -> bool:
@@ -1934,7 +1986,7 @@ def _record_process_matches(record: ReactionRecord, target: ReactionCandidate) -
         for term in (*target.reactants, *target.products)
         if (state := parse_state_id(term.species)) is not None
     }
-    offered, _ = _source_candidate(record, representatives)
+    offered, _, _ = _source_candidate(record, representatives)
     return offered.process == target.process
 
 
@@ -2254,7 +2306,7 @@ def _overlay_reactions(overlay: dict) -> list[ReactionRecord]:
         for entry in entries:
             if "datasets" in entry:
                 raise ValueError("reaction_records use overlay.datasets for numerical records")
-            record = snapshot_reaction(entry, origin="overlay", preserved_record_id=True)
+            record = parse_reaction_record(entry, origin="overlay", preserved_record_id=True)
             if record is None or _declared_reaction_candidate(record).id != target:
                 raise ValueError("overlay reaction record contradicts its target ID")
             found.append(record)

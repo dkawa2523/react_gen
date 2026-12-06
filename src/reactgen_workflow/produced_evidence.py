@@ -10,12 +10,20 @@ from acquire.results import record_quantities
 from reactgen import SNAPSHOT_VERSION, yamlio
 from reactgen.chemistry import declared_state_target, parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult, source_quantity
-from reactgen.evidence import reaction_record_candidate, snapshot_reaction
+from reactgen.evidence import (
+    EvidenceCatalog,
+    SnapshotReader,
+    reaction_record_candidate,
+    snapshot_state,
+)
 from reactgen.records import (
     STANDARD_REACTION_DEFINITIONS,
     Property,
+    calculation_record_reference,
     normalized_formation_reference,
     normalized_number,
+    parse_reaction_record,
+    remove_reaction_dataset,
     snapshot_content,
     source_information,
 )
@@ -29,6 +37,8 @@ class _Snapshot:
     source: dict
     sha256: str
     selected: dict[int, set[str]] = field(default_factory=dict)
+    catalog: EvidenceCatalog | None = None
+    reader: SnapshotReader = field(default_factory=SnapshotReader)
 
 
 class ProducedEvidence:
@@ -38,39 +48,40 @@ class ProducedEvidence:
         self.directory = directory.resolve()
         self._snapshots: dict[Path, _Snapshot] = {}
         self._verified_assets: dict[Path, str] = {}
+        self._calculation_outputs: dict[str, tuple[DataRequest, tuple[tuple[Path, int], ...]]] = {}
 
-    def add(self, result: DataResult, expected_sha256: str | None) -> bool:
+    def add(
+        self, result: DataResult, expected_sha256: str | None, *, bind_calculation: bool = False
+    ) -> bool:
+        changed = False
+        if bind_calculation:
+            for attempt in result.attempts:
+                if attempt.status != "produced":
+                    changed |= self._calculation_outputs.pop(attempt.request.key, None) is not None
         attempts = tuple(
             attempt
             for attempt in result.attempts
-            if attempt.status == "produced" and attempt.quantity != "identity"
+            if attempt.status == "produced" and attempt.request.quantity != "identity"
         )
         if not attempts:
-            return False
+            return changed
         if "snapshot" not in result.artifacts or not expected_sha256:
             raise ValueError("a produced quantity requires a published snapshot")
         path = result.artifacts["snapshot"].resolve()
         captured = self._capture(path, expected_sha256)
-        changed = False
         for attempt in attempts:
-            quantity = source_quantity(attempt.quantity)
-            if not attempt.records or any(
-                index >= len(captured.records) for index in attempt.records
-            ):
-                raise ValueError(
-                    f"produced output has no declared snapshot record: {attempt.output}"
-                )
-            for index in attempt.records:
-                record = captured.records[index]
-                if not _bound_target(record, attempt):
-                    raise ValueError(
-                        f"produced snapshot record identifies a different target: {attempt.target}"
-                    )
-                if not _bound_quantity(record, quantity, attempt.request):
-                    continue
+            quantity = source_quantity(attempt.request.quantity)
+            indices = _matching_records(captured, quantity, attempt)
+            for index in indices:
                 selected = captured.selected.setdefault(index, set())
-                changed |= quantity not in selected
-                selected.add(quantity)
+                if quantity not in selected:
+                    selected.add(quantity)
+                    captured.catalog = None
+                    changed = True
+            if bind_calculation:
+                binding = attempt.request, tuple((path, index) for index in indices)
+                changed |= self._calculation_outputs.get(attempt.request.key) != binding
+                self._calculation_outputs[attempt.request.key] = binding
         return changed
 
     def _capture(self, path: Path, expected_sha256: str) -> _Snapshot:
@@ -91,42 +102,108 @@ class ProducedEvidence:
     def has_records(self) -> bool:
         return any(snapshot.selected for snapshot in self._snapshots.values())
 
-    def document(self, *, recheck_originals: bool = False) -> dict:
-        checked = {} if recheck_originals else self._verified_assets
+    def calculation_records(self) -> dict[str, tuple[DataRequest, tuple[str, ...]]]:
+        """Bind each requested calculation to the declarations emitted by its own job.
+
+        A source may put multiple quantities in one record. Compute its reference
+        after projection, so that it identifies the declaration the analysis read.
+        """
+        refs: dict[tuple[Path, int], str] = {}
+        for _, locations in self._calculation_outputs.values():
+            for path, index in locations:
+                if (path, index) not in refs:
+                    snapshot = self._snapshots[path]
+                    entry = _project(
+                        snapshot.records[index], snapshot.source, snapshot.selected[index]
+                    )
+                    record = (
+                        parse_reaction_record(entry)
+                        if entry.get("reaction")
+                        else snapshot_state(entry, {})
+                    )
+                    if record is None:
+                        raise ValueError("calculation output has an unidentified physical target")
+                    refs[path, index] = calculation_record_reference(record)
+        return {
+            key: (request, tuple(sorted({refs[location] for location in locations})))
+            for key, (request, locations) in self._calculation_outputs.items()
+        }
+
+    def _records(self, path: Path, snapshot: _Snapshot, checked: dict[Path, str]) -> list[dict]:
+        return [
+            rebase_scientific_record(
+                _project(snapshot.records[index], snapshot.source, quantities),
+                path.parent,
+                self.directory,
+                checked,
+            )
+            for index, quantities in sorted(snapshot.selected.items())
+        ]
+
+    @staticmethod
+    def _document(records: list[dict]) -> dict:
         return {
             "snapshot_version": SNAPSHOT_VERSION,
             "kind": "provided_quantities",
             "candidate_scope": "reference_only",
-            "records": [
-                rebase_scientific_record(
-                    _project(snapshot.records[index], snapshot.source, quantities),
-                    path.parent,
-                    self.directory,
-                    checked,
-                )
-                for path, snapshot in self._snapshots.items()
-                for index, quantities in sorted(snapshot.selected.items())
-            ],
+            "records": records,
         }
+
+    def catalog_with(self, initial: EvidenceCatalog) -> EvidenceCatalog:
+        """Combine only current projections, retaining verified, unchanged job catalogs."""
+        catalogs = [initial]
+        for path, snapshot in self._snapshots.items():
+            if snapshot.selected:
+                if snapshot.catalog is None:
+                    records = self._records(path, snapshot, self._verified_assets)
+                    snapshot.catalog = snapshot.reader.read(self._document(records), self.directory)
+                catalogs.append(snapshot.catalog)
+        return EvidenceCatalog.combine(tuple(catalogs))
+
+    def document(self) -> dict:
+        """Verify each selected original again before publishing the combined snapshot."""
+        checked: dict[Path, str] = {}
+        return self._document(
+            [
+                record
+                for path, snapshot in self._snapshots.items()
+                for record in self._records(path, snapshot, checked)
+            ]
+        )
+
+
+def _matching_records(snapshot: _Snapshot, quantity: str, attempt: DataAttempt) -> list[int]:
+    if not attempt.records or any(index >= len(snapshot.records) for index in attempt.records):
+        raise ValueError(f"produced output has no declared snapshot record: {attempt.output}")
+    indices = []
+    for index in attempt.records:
+        record = snapshot.records[index]
+        if not _bound_target(record, attempt):
+            raise ValueError(
+                f"produced snapshot record identifies a different target: {attempt.request.target}"
+            )
+        if _bound_quantity(record, quantity, attempt.request):
+            indices.append(index)
+    return indices
 
 
 def _declared_target(record: dict) -> str | None:
     if record.get("reaction"):
-        reaction = snapshot_reaction(record)
+        reaction = parse_reaction_record(record)
         return reaction_record_candidate(reaction).id if reaction is not None else None
     state = declared_state_target(str(record.get("species", "")), record)
     return physical_state_id(state.id) if state is not None else None
 
 
 def _bound_target(record: dict, attempt: DataAttempt) -> bool:
-    identified = physical_state_id(attempt.identified_target or attempt.target)
+    identified = physical_state_id(attempt.identified_target or attempt.request.target)
     if _declared_target(record) != identified:
         return False
-    if identified == physical_state_id(attempt.target):
+    if identified == physical_state_id(attempt.request.target):
         return True
     # A provider can identify the requested physical state's graph. The
     # association may only refine its unassigned structure.
-    target = parse_state_id(attempt.target)
+    target = parse_state_id(attempt.request.target)
     resolved = parse_state_id(identified)
     if target is None or resolved is None:
         return False
@@ -203,6 +280,8 @@ def _project(original: dict, source: dict, quantities: set[str]) -> dict:
         "candidate_scope": "reference_only",
         "review_scope": sorted(quantities.intersection(original.get("review_scope", ()))),
     }
+    if original.get("reaction"):
+        remove_reaction_dataset(record)
     for section in ("properties", "energy_properties"):
         if section in original:
             record[section] = {

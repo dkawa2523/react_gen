@@ -99,6 +99,7 @@ records:
   record_id: local-state:3b5e0e95fb55519c14ae
   review_scope:
   - state_existence
+  - electronic_state_assignment
   source:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, O I level table, MG93.

@@ -1,7 +1,7 @@
 """The exported reaction set keeps physical comparisons and a chosen level resolution."""
 
+import json
 from csv import DictReader
-from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -21,17 +21,19 @@ from reactgen.records import FormationReference, Property, ReactionRecord, Sourc
 
 _REGISTRY = Path(__file__).resolve().parents[1] / "registry"
 _GROUP = "O@3P;scope=group"
-_SVG = "{http://www.w3.org/2000/svg}"
 
 
-def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
+def test_dnt_preserves_competing_margins_and_shares_figure_selection(tmp_path):
     case = Case.from_document(
         {
             "gases": ["He"],
             "supplies": ["Ar+"],
             "limits": {"max_atoms": 1, "max_depth": 1},
             "conditions": {"collision_energy_eV": 4.5, "collision_energy_frame": "com"},
-            "screening": {"processes": ["ion:charge_exchange"], "layers": ["state", "energy"]},
+            "screening": {
+                "processes": ["ion:charge_exchange"],
+                "layers": ["state", "energy", "collision"],
+            },
             "reactions": [{"equation": "Ar+ + He -> Ar + He+", "process": "charge_exchange"}],
         }
     )
@@ -65,14 +67,14 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
     analysis.query(DataRequest(request.id, "state_energy_difference_eV"))
     saved = export.write(tmp_path, analysis)
     assert main(["view", str(tmp_path), "--kind", "dnt"]) == 0
-    assert main(["view", str(tmp_path), "--kind", "energy"]) == 0
     dnt = yamlio.load((tmp_path / "dnt/dnt_inputs.yaml").read_text(encoding="utf-8"))
     channel = next(
         row for pair in dnt["pairs"] for row in pair["channels"] if row["reaction_id"] == request.id
     )
     original = next(row for row in saved["reactions"] if row["id"] == request.id)
-    assert channel["judgments"]["energy"] == "unknown"
-    assert channel["judgments"]["energy_comparison"] == "unknown"
+    assert channel["judgments"]["energy"] == "pass"
+    assert channel["judgments"]["collision"] == "unknown"
+    assert channel["judgments"]["collision_comparison"] == "unknown"
     for key, field in (
         ("state_energy_difference_eV", "endpoint_difference"),
         ("collision_energy_margin_eV", "collision_energy_margin"),
@@ -86,23 +88,6 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
         offer["value"]: dnt["energy_records"][offer["inputs"][0]["record_ref"]]["id"]
         for offer in offers
     } == {-0.5: "model_b", 0.5: "model_a"}
-
-    (svg,) = (tmp_path / "graphs").glob("energy-*.svg")
-    figure = ElementTree.parse(svg).getroot()  # noqa: S314 - generated SVG.
-    zero = float(figure.find(f"{_SVG}line[@class='zero']").attrib["x1"])
-    points = [
-        mark
-        for mark in figure.iter(f"{_SVG}g")
-        if mark.get("class") == "residual" and request.id in mark.find(f"{_SVG}title").text
-    ]
-    positions = [float(mark.find(f"{_SVG}rect").attrib["x"]) + 4 for mark in points]
-    assert len(positions) == 2
-    assert min(positions) < zero < max(positions)
-    assert "Ar+ + He → Ar + He+" in svg.read_text(encoding="utf-8")
-    (interval,) = [
-        mark for mark in figure.iter(f"{_SVG}path") if mark.get("class") == "declared-range"
-    ]
-    assert interval.find(f"{_SVG}title").text == "Source-declared COM residual: -0.5 to +1.5 eV"
 
     one_record = tmp_path / "one"
     export.write(one_record, analyze(case, EvidenceCatalog(reaction_records=records[:1])))
@@ -128,11 +113,16 @@ def test_dnt_and_svg_retain_competing_collision_margins(tmp_path):
         "--require",
         "collision_energy_condition_across_compared_evidence=unknown",
     )
-    for kind in ("dnt", "csv", "pathway"):
+    for kind in ("dnt", "csv", "reaction-network"):
         assert main(["view", str(one_record), "--kind", kind, *filters]) == 0
+    (diagram,) = (one_record / "figures/queries").glob("*.svg")
+    svg = ElementTree.parse(diagram).getroot()  # noqa: S314 - locally generated figure
+    metadata = svg.find("{http://www.w3.org/2000/svg}metadata")
+    assert json.loads(metadata.text)["reaction_ids"] == [request.id]
     with (one_record / "selection/reactions.filtered.csv").open(encoding="utf-8") as source:
         assert {row["id"] for row in DictReader(source)} == {request.id}
-    projected = yamlio.load((one_record / "selection/dnt/dnt_inputs.yaml").read_text("utf-8"))
+    (dnt_input,) = (one_record / "selection").glob("dnt-*/dnt_inputs.yaml")
+    projected = yamlio.load(dnt_input.read_text("utf-8"))
     assert {
         branch["reaction_id"] for pair in projected["pairs"] for branch in pair["channels"]
     } == {request.id}
@@ -153,7 +143,13 @@ def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(t
             ],
         }
     )
-    catalog = replace(EvidenceCatalog.load_paths((_REGISTRY,)), reaction_records=())
+    registry = EvidenceCatalog.load_paths((_REGISTRY,))
+    catalog = EvidenceCatalog(
+        state_records=registry.state_records,
+        state_definitions=registry.state_definitions,
+        materials=registry.materials,
+        input_files=registry.input_files,
+    )
     saved = export.write(tmp_path, analyze(case, catalog))
     group_state = next(row for row in saved["states"] if row["id"] == _GROUP)
     assert group_state["complete_membership_record"] in {
@@ -194,10 +190,12 @@ def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(t
             "--level-resolution",
             resolution,
         ]
-        for kind in ("dnt", "csv"):
-            assert main(["view", str(tmp_path), "--kind", kind, *options]) == 0
-        selected = read_dnt(tmp_path / "selection/dnt")
-        csv_path = tmp_path / "selection/reactions.filtered.csv"
+        capsys.readouterr()
+        assert main(["view", str(tmp_path), "--kind", "dnt", *options]) == 0
+        dnt_path = Path(capsys.readouterr().out.split(" (", 1)[0])
+        selected = read_dnt(dnt_path.parent)
+        assert main(["view", str(tmp_path), "--kind", "csv", *options]) == 0
+        csv_path = tmp_path / "selection/reactions.filtered.ion.csv"
         with csv_path.open(encoding="utf-8", newline="") as stream:
             ids = {row["id"] for row in DictReader(stream)}
         assert {included} <= ids & selected.keys()
@@ -225,7 +223,7 @@ def test_dnt_and_reaction_list_select_the_same_nonoverlapping_level_resolution(t
                 "--target",
                 "Ar@ground",
                 "--require",
-                "collision_energy_necessary_condition=pass",
+                "intrinsic_energy_balance=pass",
                 "--require-available",
                 "state_energy_difference_eV",
             ]
@@ -290,6 +288,7 @@ def test_repeated_group_products_require_every_integer_member_combination():
         return {
             "id": identifier,
             "family": "neutral",
+            "depth": 1,
             "process": "dissociation",
             "reactants": [{"species": "parent", "n": 1}, {"species": "collider", "n": 1}],
             "products": [{"species": state, "n": 1} for state in (*fragments, "collider")],
@@ -311,6 +310,11 @@ def test_repeated_group_products_require_every_integer_member_combination():
     only_a = reaction("aa", "a", "a")
     split = reaction("ab", "b", "a")
     only_b = reaction("bb", "b", "b")
+    capped = {"states": states, "reactions": [group, only_a, split, only_b | {"depth": 0}]}
+    (fallback,) = selected_reactions(capped, level_resolution="resolved")
+    assert fallback["id"] == group["id"]
+    assert fallback["level_resolution"][0]["represented_combinations"] == 2
+
     unresolved_role = only_b | {"transformation": {}}
     mismatch = reaction("mismatch", "b", "b", parent="collider")
     payload = {"states": states, "reactions": [group, only_a, split, unresolved_role, mismatch]}
@@ -376,6 +380,7 @@ def test_level_overlap_uses_the_same_particle_allocation_for_equation_and_roles(
         return {
             "id": identifier,
             "family": "neutral",
+            "depth": 1,
             "process": "association",
             "reactants": [{"species": state, "n": 1} for state in left],
             "products": [{"species": "X", "n": 1}],

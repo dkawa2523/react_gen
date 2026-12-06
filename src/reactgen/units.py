@@ -7,6 +7,7 @@ conversions never infer an EEDF or interchange gas and electron temperatures.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from math import isfinite
 
 JOULE_PER_EV = 1.602176634e-19
@@ -15,6 +16,7 @@ AVOGADRO = 6.02214076e23
 PLANCK_J_S = 6.62607015e-34
 BOHR_M = 5.29177210544e-11
 ATOMIC_MASS_KG = 1.66053906892e-27
+ELECTRON_MASS_U = 0.0005485799090441  # CODATA 2022, Rev. Mod. Phys. 97, 025002, Table XXXIII.
 EV_PER_K = BOLTZMANN / JOULE_PER_EV
 TEMPERATURE_QUANTITIES = frozenset(
     {
@@ -26,6 +28,7 @@ TEMPERATURE_QUANTITIES = frozenset(
         "target_temperature",
     }
 )
+DIMENSIONLESS_UNITS = ("1", "dimensionless")
 
 
 def energy_eV(value: float, unit: str | None) -> float | None:
@@ -73,6 +76,8 @@ def quantity_value(value: float, quantity: str, source_unit: str, target_unit: s
         return None
     if source_unit not in units or target_unit not in units:
         return None
+    if source_unit == target_unit:
+        return value
     converted = value * units[source_unit] / units[target_unit]
     return converted if isfinite(converted) else None
 
@@ -85,6 +90,11 @@ def canonical_axis_unit(quantity: str | None) -> str | None:
     if quantity in {"gas_pressure", "pressure"}:
         return "Pa"
     return "Td" if quantity == "reduced_field" else None
+
+
+def table_axis_unit(parameter_units: Mapping[str, str], validity_unit: str | None) -> str | None:
+    """The explicit abscissa unit takes precedence over the applicability range's unit."""
+    return parameter_units.get("x", validity_unit)
 
 
 def numerical_unit(unit: str | None, kind: str, order: float | None) -> tuple[str, float] | None:
@@ -100,6 +110,14 @@ def numerical_unit(unit: str | None, kind: str, order: float | None) -> tuple[st
     return basis if abs(exponent - 3 * (order - 1)) <= 1e-9 else None
 
 
+def same_numerical_unit(first: object, second: object, kind: str) -> bool:
+    """Compare both dimension and scale of explicit coefficient or cross-section units."""
+    if not isinstance(first, str) or not isinstance(second, str):
+        return False
+    basis = numerical_unit_basis(first, kind)
+    return basis is not None and basis == numerical_unit_basis(second, kind)
+
+
 def numerical_unit_basis(unit: str | None, kind: str) -> tuple[str, float] | None:
     """Return a quantity's dimension and scale without assigning a kinetic order.
 
@@ -110,7 +128,7 @@ def numerical_unit_basis(unit: str | None, kind: str) -> tuple[str, float] | Non
     if kind == "cross_section":
         return {"m2": ("m2", 1.0), "cm2": ("m2", 1e-4)}.get(written)
     if kind == "sticking_coefficient":
-        return ("1", 1.0) if written in {"1", "dimensionless"} else None
+        return ("1", 1.0) if written in DIMENSIONLESS_UNITS else None
     if kind == "energy_transfer_coefficient":
         match = re.fullmatch(r"(ev|j)\*?(m|cm)3/s", written)
         if match is None:

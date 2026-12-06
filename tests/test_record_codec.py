@@ -29,6 +29,7 @@ from reactgen.records import (
     Uncertainty,
     Validity,
 )
+from reactgen.result_validation import validate_result
 from reactgen.scientific_assets import ScientificAsset
 
 
@@ -51,7 +52,7 @@ def _mass_document(target="He"):
     )
     result.query(DataRequest(target, "mass_amu"))
     document = export.document(result)
-    export.validate(document)
+    validate_result(document)
     return document
 
 
@@ -79,7 +80,7 @@ def test_public_saved_validation_rejects_incomplete_or_malformed_typed_records(d
         saved["properties"] = []
     expected = "source_declaration" if damage == "property_declaration" else damage
     with pytest.raises(ValueError, match=expected):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize(
@@ -98,7 +99,7 @@ def test_public_saved_validation_rejects_malformed_calculation_asset_references(
     saved = next(iter(document["scientific_records"].values()))
     saved["calculation_assets"] = [asset]
     with pytest.raises(ValueError, match=field):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize("identifier", [None, "not-a-physical-state", "He@ground"])
@@ -107,7 +108,7 @@ def test_evidence_record_identity_is_checked_before_using_source_records(identif
     state = next(item for item in document["states"] if item["id"] == "Ar@ground")
     state["evidence"]["records"][0]["candidate"]["id"] = identifier
     with pytest.raises(ValueError, match="candidate.id|state identity"):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize("original", [None, "source/report.log"])
@@ -125,9 +126,9 @@ def test_saved_bound_calculation_asset_references_survive_public_read(tmp_path, 
             "original_path": original,
         }
     ]
-    export.validate(document)
+    validate_result(document)
     result = tmp_path / "result"
-    export.rebuild_views(document, result)
+    export.write_candidate_tables(result, document)
     (result / "result.yaml").write_text(yamlio.dump(document), encoding="utf-8")
     assert export.read(result, verify_views=True) == document
 

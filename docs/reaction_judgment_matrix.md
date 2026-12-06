@@ -1,21 +1,24 @@
 # 気相反応の対応範囲と科学的根拠
 
-指定した供給粒子・状態・衝突条件で、どの反応候補を調べられ、式・役割・エネルギーのどこまで判断できるかを説明します。中心となる対象は電子衝突、自由電子を反応物に含まないイオン衝突、中性粒子衝突です。各過程名は保存反応の `process` に対応します。実装の担当は[現行設計](core_design.md)、正規結果と表の項目は[公開出力仕様](output_reference.md)を参照してください。
+反応表の一行をモデルに用いる前に、その式と状態・エネルギーについて、どの物理条件が確認できたかを調べます。本書は共通の判定式と適用条件を示し、電子・イオン・中性粒子の各衝突で過程名（`process`）が保証する範囲を整理します。個別の反応を実験が支持するか、速度や断面積が分かるかは、それぞれ対応する資料で確認します。[判定レイヤー別の入力](input_reference.md#判定レイヤー別の入力)
+
+一つの枝を読むときは、まず[共通の判定](#保存則状態対応端点差と衝突条件)を確認し、入射側から[電子衝突](#電子衝突)、[イオン衝突](#イオン衝突)、[中性粒子衝突](#中性粒子衝突)を選びます。イオン・中性粒子の双方に現れる変換には[共通する過程](#イオン衝突と中性粒子衝突に共通する過程)と[結合編集](#イオン中性に共通する結合編集)を併用します。[実行例](#実行例)のArでは、同じ端点資料から入射条件ごとに異なる結論が得られる理由をたどれます。
 
 ## 共通の計算・判定と表の読み方
 
-各表の「式 / 結合 / 準位」は、その過程で確認できる範囲です。「式」は参加する粒子、電子数、化学量論、親・断片・衝突相手の役割を扱います。「結合」は、対応する明示構造で原子・結合・形式電荷・ラジカルの編集を再生できる範囲です。「準位」は、粒子の初終対応と、方向を宣言する枝での準位昇降を扱います。
-
-| 記号 | 実装範囲 |
-|:---:|---|
-| ○ | 対応する入力・資料で、その過程の項目を評価できます。 |
-| △ | 対応する構造編集や適用モデルがある枝など、一部の条件で評価できます。 |
-| × | その過程に専用の判定処理がありません。 |
-| ― | その過程の判定対象外の項目です。 |
-
-記号は個別結果の判定値とは別です。対象・科学参照、資料の不足や競合、入射対への適用により、同じ過程でも結果は異なります。端点差と重心系の入射条件は次節の共通式で照合します。保存する命題と各結果の読み方は[判定と数値利用](output_reference.md#判定と数値利用)を参照してください。
-
 ### 保存則、状態対応、端点差と衝突条件
+
+| 判定 | 入力から答える問い |
+|---|---|
+| 状態整合 | 参加する状態を識別できるか、その状態を支持する資料があるか。基底陰イオンでは電子束縛も独立に調べる。 |
+| 保存則・反応式 | 元素、電荷、明示核種の収支、過程が宣言する粒子と状態の役割、準位変化の方向が整合するか。 |
+| 熱力学 | 共通の形成量基準で反応エンタルピーを求められるか。温度を指定した場合は、その点で標準反応エンタルピーと標準反応ギブズエネルギーを個別に求められるか。符号で候補を除外しない。 |
+| 固有エネルギー | 識別した端点と出口モデルで、収支を満たす非負の入射重心エネルギーがあり得るか。閾値、符号、許容条件を記録する。 |
+| 反応資料の支持 | 入出射状態・化学量論・過程と一致する資料が、どの範囲で当該チャネルを支持するか。観測できた断片だけを記載した資料はその主張範囲で使う。 |
+| 指定衝突条件（任意） | 単一入射点では、粒子対と座標系を照合し、そのエネルギーが必要条件を満たすかを評価する。熱分布を指定した場合、この点比較は対象外となる。固有閾値や分布に対応する移行係数は各量の結果で確認できる。 |
+| 断面積・速度係数（個別に任意） | 対応するチャネル・条件で指定の量を利用できるか。各数値と適用範囲を取得できる。 |
+
+吸熱でも十分な入射エネルギーを持つ二体衝突は運動学的に許容される。例えば基底原子の電子衝突電離の端点差が 15 eV なら、複数粒子出口の固有条件は $E_{\mathrm{COM}}\ge15\,\mathrm{eV}$ である。10 eV と 17 eV では指定衝突条件の判定だけが変わる。一定温度・標準圧の反応ギブズエネルギーは、個々の衝突がこの閾値を越えるかを決めるための量ではない。[電離エネルギーと熱化学の定義](#r8)
 
 反応の符号付き量論係数を $\nu_s=n_{s,\mathrm{out}}-n_{s,\mathrm{in}}$、粒子 $s$ の元素在庫ベクトルを $\mathbf a(s)$、素電荷単位の電荷を $q(s)$ とする。自由電子は $\mathbf a(e)=\mathbf 0$、$q(e)=-1$ と数える。$N_h$ は電子以外の粒子数、$N_e$ は自由電子数。数の対 $(N_h,N_e)_{\mathrm{in}}\to(N_h,N_e)_{\mathrm{out}}$ は量論係数の合計で、$2\mathrm O$ は二粒子として数える。$S$ は量論係数を含む状態の多重集合、$C$ は重粒子の組成ベクトルの多重集合を表す。
 
@@ -47,11 +50,11 @@ $$
 E_{\mathrm{COM}} = \frac{m_t}{m_p+m_t}E_{\mathrm{lab}},\qquad M=E_{\mathrm{COM}}-\Delta E .
 $$
 
-出口が二粒子以上なら $M\ge0$、放射安定化を明示した一生成物なら $M>0$、`isolated` と明示した固定一生成物なら $M=0$ を調べる。浮動小数点上で同値か隣接する入射・端点エネルギーの差は数値計算上のゼロとする。衝突対の不一致、必要量・同定の不足、外部とのエネルギー交換モデルの不足は区別する。入射値が省略された複数出口では、他の適用条件が揃い $\Delta E\le0$ であれば非負の入射エネルギーで必要条件が成立する。このとき数値の $M$ は返さない。反応の資料支持は、式、過程、状態、出典の主張範囲から別途判定する。[公開仕様](output_reference.md#判定と数値利用)
+出口が二粒子以上なら $M\ge0$、放射安定化を明示した一生成物なら $M>0$、`isolated` と明示した固定一生成物なら $M=0$ を調べる。浮動小数点上で同値か隣接する入射・端点エネルギーの差は数値計算上のゼロとする。衝突対の不一致、必要量・同定の不足、外部とのエネルギー交換モデルの不足は区別する。入射値を指定しない場合でも、固有エネルギー判定は端点と出口条件から許容される重心系エネルギーの集合を調べられる。例えば、複数粒子出口で ΔE > 0 なら入射は少なくとも ΔE 必要であり、ΔE ≤ 0 なら全ての非負の入射点で必要条件を満たす。固定一生成物で ΔE < 0 なら、孤立系の条件を満たす非負の入射点は存在しない。実際の余裕 M の数値には具体的な入射点が必要である。[公開仕様](output_reference.md#判定と数値利用)
 
 準位差は比較する定義を指定します。0 K参照差は共通参照を持つ項が相殺できます。衝突での全内部差には、固定した準位や、その粒子の内部状態保持を確認した対応と個数を使います。分子の帯起源が確認できても、帰属のない振動・回転は残ります。該当する全内部差、適格な完全準位、または比較できる全成分の範囲を使って必要条件を評価します。[端点差と計算の出力](output_reference.md#計算と経路)
 
-数値資料の役割も区別します。例えば CF₄の電子解離で報告されたCF₃生成の出現値は観測した生成物への資料です。完全な出口状態への支持や、同じ出口を表す0 K端点差には、それぞれ対応する記録を使います。相手と量の定義が適用する限り、反応群の包括的な断面積や係数もその範囲で利用できます。[CF₄分解の一次資料](#r15)・[反応数値の出典と適用範囲](source_license_policy.md#反応数値の出典と適用条件)
+数値資料の役割も区別します。例えば CF₄の電子解離で報告されたCF₃生成の出現値は観測した生成物への資料です。完全な出口状態への支持や、同じ出口を表す0 K端点差には、それぞれ対応する記録を使います。相手と量の定義が適用する限り、反応群の包括的な断面積や係数もその範囲で利用できます。[CF₄分解の一次資料](#r15)
 
 ### エネルギー移行係数の物理モデル
 
@@ -62,9 +65,22 @@ L_T = -\Delta E_{\mathrm{internal}} k
 \quad [\mathrm{eV\,m^3/s}] .
 $$
 
-導出の範囲は $\Delta E_{\mathrm{internal}}\le 0$ です。方向を指定しない等エネルギーの極限と $k=0$ では0になります。昇降を宣言した過程の成立と、全内部差を使う移行量はそれぞれの条件で確認します。この量は二体の全相対並進に対する係数です。各粒子への配分、粒子人口や温度の発展を評価する用途では、分布・密度と別の収支モデルが必要です。[モデルの実装](../src/reactgen/reaction_quantities.py)・[次元と極限の確認](../tests/test_energy_transfer.py)・[状態間遷移と振動エネルギーのモデル化](https://pubs.acs.org/doi/10.1021/acs.jpca.2c06042)
+導出の範囲は $\Delta E_{\mathrm{internal}}\le 0$ です。方向を指定しない等エネルギーの極限と $k=0$ では0になります。昇降を宣言した過程の成立と、全内部差を使う移行量はそれぞれの条件で確認します。この量は二体の全相対並進に対する係数です。各粒子への配分、粒子人口や温度の発展を評価する用途では、分布・密度と別の収支モデルが必要です。[モデルの実装](../src/reactgen/reaction_quantities.py)・[状態間遷移と振動エネルギーのモデル化](https://pubs.acs.org/doi/10.1021/acs.jpca.2c06042)
 
 二人口間の並進移行は、役割を指定した直接資料を使います。第1人口から第2人口への移行を正方向とし、ビーム・静止標的、または共通平均流速を持つ二つのMaxwell分布の条件と照合します。後者は二つの温度を持ちます。熱分布の条件と保存する定義は、同じ `energy_transfer_coefficient` でも内部から全並進への導出と異なります。[二つの速度分布間のエネルギー移行](https://ntrs.nasa.gov/citations/19660020172)・[定義と保存項目](output_reference.md#エネルギー移行係数)
+
+### 対応表の記号
+
+各表の「式 / 結合 / 準位」は、その過程で確認できる範囲です。「式」は参加する粒子、電子数、化学量論、親・断片・衝突相手の役割を扱います。「結合」は、対応する明示構造で原子・結合・形式電荷・ラジカルの編集を再生できる範囲です。「準位」は、粒子の初終対応と、方向を宣言する枝での準位昇降を扱います。
+
+| 記号 | 実装範囲 |
+|:---:|---|
+| ○ | 対応する入力・資料で、その過程の項目を評価できます。 |
+| △ | 対応する構造編集や適用モデルがある枝など、一部の条件で評価できます。 |
+| × | その過程に専用の判定処理がありません。 |
+| ― | その過程の判定対象外の項目です。 |
+
+記号は個別結果の判定値とは別です。対象・科学参照、資料の不足や競合、入射対への適用により、同じ過程でも結果は異なります。端点差と重心系の入射条件には上記の共通式を使います。保存する命題と各結果の読み方は[判定と数値利用](output_reference.md#判定と数値利用)を参照してください。
 
 ## 電子衝突
 
@@ -84,14 +100,14 @@ $$
 | 解離性再結合 `dissociative_recombination` | `e + O₂⁺ → O + O` | ○ / × / ― | $N_{e,\mathrm{out}}=0$、$q_P>0$。基底一価親を中性基底親に還元できる例では $\Delta E=D_0(\mathrm{O_2})-IE_0(\mathrm{O_2})$。状態の異なる酸素原子は別出口。 |
 | イオン対生成 `ion_pair_formation` | `e + O₂ → e + O⁺ + O⁻` | ○ / △ / ― | $N_{e,\mathrm{out}}=1$、$q_P=0$、少なくとも一つの $q_j\ne0$。電荷保存から正負両方の断片を含む。例の基底端点では $\Delta E=D_0+IE_0(\mathrm O)-EA(\mathrm O)$。 [R1](#r1) |
 | 解離性脱離 `dissociative_detachment` | `e + AB⁻ → A + B + 2 e` | ○ / × / ― | $N_{e,\mathrm{out}}=2$、$q_P<0$。基底一価親が中性断片になる形では $\Delta E=D_0(AB)+EA(AB)$。親を保つ非解離脱離とは出口数で区別する。 |
-| 非解離付着 `attachment` | `e + O → O⁻` | ○ / ― / ― | $(1,1)\to(1,0)$、$q_X=0$、$q_{X'}=-1$。基底端点の $\Delta E=-EA(\mathrm O)$。一価基底アニオンの電子束縛では $EA_{\min}>0$ が支持、$EA_{\max}<0$ または整合する明示的な非束縛宣言が反証。競合・境界・欠測は未確定。固定一生成物のエネルギー必要条件も別に返す。[電子束縛](../src/reactgen/assessment.py) [R6](#r6)・[R8](#r8) |
+| 非解離付着 `attachment` | `e + O → O⁻` | ○ / ― / ― | $(1,1)\to(1,0)$、$q_X=0$、$q_{X'}=-1$。基底端点の $\Delta E=-EA(\mathrm O)$。束縛の評価に適格な根拠の $EA_{\min}>0$ が支持、$EA_{\max}<0$ または整合する明示的な非束縛宣言が反証。計算値を用いる場合は束縛に関する独立の吟味も必要。競合・境界・欠測は未確定。固定一生成物のエネルギー必要条件も別に返す。[原記録の審査範囲](registry_data_guide.md#出典と資格)・[有限基底と原子の電子親和力についての計算例](https://pubs.acs.org/doi/10.1021/jz1007033)・[R6](#r6)・[R8](#r8) |
 | 非解離再結合 `recombination` | `e + Ar⁺ → Ar` | ○ / ― / ― | $(1,1)\to(1,0)$、$q_X>0$、$q_{X'}=q_X-1$。基底端点では $\Delta E=-IE_{q_X-1}(X)$。孤立なら $E_{\rm COM}-\Delta E=0$、放射を明示した場合は $E_{\rm COM}-\Delta E>0$ が必要。第三体交換には別のモデルと条件が必要。 [R6](#r6)・[R8](#r8) |
 
-自動生成する分裂は、親の原子在庫を二つ以上の有限な無順序分割に分け、各断片を中性または一価として割り当てます。親由来の正と負の電荷は各一電荷まで、出射電子は0・1・2です。捕獲により正味中性になる出口が一組の正負断片を含む場合にも、電子と親の条件に従って分裂を分類します。このモデルの範囲を超える電子・電荷割当てでは、保存則の判定とモデルの対応可否を区別します。資料・明示式で対象を対応づけられる非解離の一段電離は、多価の親でも式形を照合します。[分割・電荷の境界の確認](../tests/test_fragment_event_models.py)・[電離・分裂の実装](../src/reactgen/process.py)
+自動生成する分裂は、親の原子在庫を二つ以上の有限な無順序分割に分け、各断片を中性または一価として割り当てます。親由来の正と負の電荷は各一電荷まで、出射電子は0・1・2です。捕獲により正味中性になる出口が一組の正負断片を含む場合にも、電子と親の条件に従って分裂を分類します。このモデルの範囲を超える電子・電荷割当てでは、保存則の判定とモデルの対応可否を区別します。資料・明示式で対象を対応づけられる非解離の一段電離は、多価の親でも式形を照合します。[電離・分裂の実装](../src/reactgen/process.py)
 
 ## イオン衝突と中性粒子衝突に共通する過程
 
-この表は両カテゴリーで同じ判定を使う過程をまとめる。解離系では $P$ を親、$X$ を衝突相手、$F_j$ を断片とする。出口から対応する $X'$ を一粒子引き、残る断片の個数 $n_j$ で $\sum_j n_j\mathbf a(F_j)=\mathbf a(P)$ と相の保持を照合する。編集を伴う枝では対応する構造も照合する。準位変更は、同じ端点の式から衝突相手の始終準位が一意に定まれば、明示式でも計算に使える。二体の群移動・群交換に出る $D,A$ は供与側・受容側、$D',A'$ は対応する出口。$\mathbf g,\mathbf h$ は非空の元素群ベクトルで、電荷を移す場合は元素群と電荷移動量を区別する。[分割判定](../src/reactgen/process.py)・[群移動](../src/reactgen/process.py)・[群交換](../src/reactgen/process.py)
+この表は両カテゴリーで同じ判定を使う過程をまとめる。解離系では $P$ を親、$X$ を衝突相手、$F_j$ を断片とする。出口から対応する $X'$ を一粒子引き、残る断片の個数 $n_j$ で $\sum_j n_j\mathbf a(F_j)=\mathbf a(P)$ と相の保持を照合する。編集を伴う枝では対応する構造も照合する。準位変更は、同じ端点の式から衝突相手の始終準位が一意に定まれば、明示式でも計算に使える。二体の群移動・群交換に出る $D,A$ は供与側・受容側、$D',A'$ は対応する出口。$\mathbf g,\mathbf h$ は非空の元素群ベクトルで、電荷を移す場合は元素群と電荷移動量を区別する。[親の分割と群移動の判定](../src/reactgen/process.py)
 
 | 過程 | 反応式の例 | 式 / 結合 / 準位 | 照合する条件とエネルギーの読み方 |
 |---|---|:---:|---|
@@ -105,7 +121,7 @@ $$
 | 正味会合 `net_association` | イオン `SiH₃⁺ + SiH₄ → Si₂H₇⁺`、中性 `SiH₂ + H₂ → SiH₄` | ○ / × / ― | $(2,0)\to(1,0)$、保存則で $\mathbf a(P)=\mathbf a(D)+\mathbf a(A)$。同じ式で別の結合編集が候補になり得る。固定一生成物には上記の捕獲条件を適用する。 [R6](#r6)・[R7](#r7)・[R4](#r4) |
 | 副生成物付き会合 `net_association_loss` | イオン `SiH₃⁺ + SiH₄ → Si₂H₅⁺ + H₂`、中性 `SiH₂ + SiH₄ → Si₂H₄ + H₂` | ○ / × / ― | $(2,0)\to(2,0)$、$C_{\mathrm{in}}\ne C_{\mathrm{out}}$。生成は有限の離脱群 $\mathbf g$ から $\mathbf a(P)=\mathbf a(D)+\mathbf a(A)-\mathbf g$ を作る。整合判定は二体出口と組成の再配分までを確認する。同じ端点を持つ群移動・交換もあり、中間体の会合と脱離を特定するには独立の資料が必要。 [R3](#r3)・[R13](#r13)・[R4](#r4) |
 | 反応性散乱 `reactive_scattering` | イオン `Ar⁺ + O₂ → Ar + O₂⁺`、中性 `CF₃ + O → COF₂ + F` | △ / × / ― | $(2,0)\to(k,0)$、$k\ge2$、$S_{\mathrm{in}}\ne S_{\mathrm{out}}$。広い式形の判定なので、イオンの例の電荷移行を識別するには対応する専用過程の判定を使う。 [R20](#r20)・[R23](#r23) |
-| イオン対生成 `ion_pair_formation` | イオン `X⁺ + AB → X⁺ + A⁺ + B⁻`、中性 `X + AB → X + A⁺ + B⁻` | ○ / △ / ― | 状態を保つ相手と、中性親の分裂で正負各一電荷が現れる出口を照合する。一意な対応を持つ同じ枝は衝突誘起解離としても検索できる。[分類の実装](../src/reactgen/fragmentation.py)・[二重計上の確認](../tests/test_fragment_event_models.py) |
+| イオン対生成 `ion_pair_formation` | イオン `X⁺ + AB → X⁺ + A⁺ + B⁻`、中性 `X + AB → X + A⁺ + B⁻` | ○ / △ / ― | 状態を保つ相手と、中性親の分裂で正負各一電荷が現れる出口を照合する。一意な対応を持つ同じ枝は衝突誘起解離としても検索できる。[分類の実装](../src/reactgen/fragmentation.py) |
 
 表の非解離形と別に、衝突電離では標的が分裂する出口も扱います。親由来の全断片、標的の電荷合計の変化、電子放出、相手の状態保持または準位変更を照合します。分裂する標的のエネルギーには対応する全出口と親の差を使います。非解離の親のIEはその差と定義が異なります。[重粒子分裂の実装](../src/reactgen/fragmentation.py)
 
@@ -142,7 +158,7 @@ $$
 
 ## イオン・中性に共通する結合編集
 
-同じ原子番号付けで入口グラフ $G_{\mathrm{in}}$ に指定編集 $\mathcal T$ を再生し、$\mathcal T(G_{\mathrm{in}})=G_{\mathrm{out}}$ を、生成粒子ごとの原子対応・結合・形式電荷・ラジカルの表現を含めて照合する。以下で $b_{ij}$ は結合次数、$r_i$ はRDKit上のラジカル電子数、$f_i$ は形式電荷。0は結合なし。構造を同定できない枝と、再生したグラフが一致しない枝は別の結論になる。$\Delta E$ と衝突条件は、照合した出口粒子について共通式を使う。[結合編集の再生](../src/reactgen/structure.py)・[各編集操作](../src/reactgen/structure.py)・[R10](#r10)
+同じ原子番号付けで入口グラフ $G_{\mathrm{in}}$ に指定編集 $\mathcal T$ を再生し、$\mathcal T(G_{\mathrm{in}})=G_{\mathrm{out}}$ を、生成粒子ごとの原子対応・結合・形式電荷・ラジカルの表現を含めて照合する。以下で $b_{ij}$ は結合次数、$r_i$ はRDKit上のラジカル電子数、$f_i$ は形式電荷。0は結合なし。構造を同定できない枝と、再生したグラフが一致しない枝は別の結論になる。$\Delta E$ と衝突条件は、照合した出口粒子について共通式を使う。[構造編集の再生と照合](../src/reactgen/structure.py)・[R10](#r10)
 
 | 過程 | 反応式の例 | 式 / 結合 / 準位 | 再生する局所条件 |
 |---|---|:---:|---|
@@ -164,7 +180,7 @@ $$
 
 ### DNT向け出力の役割
 
-DNT向け出力は、保存済みのイオン–中性粒子チャネルと対応する物性を、粒子対と反応式へ対応づけた前処理結果です。イオンを明示供給するか、選択した反応集合内の全反応物へ到達できる入口を用意します。双極子の宣言点値から示すモデル候補と、ソルバーでの実際の適用は区別します。
+DNT向け出力は、保存済みのイオン–中性粒子チャネルと対応する物性を、粒子対・反応式に結び付けます。入口と出口が実際に供給から到達できるかは、選んだ反応集合の経路で確認します。双極子の宣言点値から示すモデル候補と、ソルバーでの実際の適用は区別します。
 
 DNT+は非極性標的、DNT+DMは永久双極子を持つ標的を扱います。利用側は対象への物性の適用、入出射の役割とチャネル、相互作用パラメータ、エネルギー格子、ソルバー形式を指定します。[DNT+ 原論文](https://doi.org/10.1116/6.0002098)・[DNT+DM 原論文](https://doi.org/10.1116/6.0003762)・[出力の仕様](output_reference.md#dnt向けの出力)
 
@@ -182,17 +198,53 @@ DNT+は非極性標的、DNT+DMは永久双極子を持つ標的を扱います�
 
 ## 実行例
 
-以下は、利用する状態・資料と比較点を明示して候補経路を調べる例です。記載したエネルギーは各衝突を比較する入力点です。値・判定・未確定理由は実行した条件と資料の保存結果で確認します。探索上限で未展開の枝があった場合も、保存済みの候補を調べられます。[標準の利用手順](../README.md)・[経路モードの仕様](output_reference.md#計算と経路)
+以下は、利用する状態・資料と比較点を明示して候補経路を調べる例です。コマンドの `--evidence registry` は開発ツリーの研究用Registryを指します。ソース配布物だけで試す場合は、必要な状態記録を含む弾性散乱例を使えます。記載したエネルギーは各衝突を比較する入力点です。値・判定・未確定理由は実行した条件と資料の保存結果で確認します。探索上限で未展開の枝があった場合も、保存済みの候補を調べられます。[同梱例の実行手順](../README.txt)・[経路モードの仕様](output_reference.md#計算と経路)
+
+### Arの段階電離を通常入力で辿る
+
+`argon_case.yaml` に中性Ar、電子供給、基底状態と準安定状態の電子衝突エネルギーを指定する。二段の経路を確認するため探索深さを2にする。
+
+```yaml
+case:
+  gases: [Ar]
+  supplies: [e]
+exploration:
+  limits: {max_depth: 2, max_atoms: 1, max_reactions: 300, expand_unresolved_states: false}
+assessments:
+  append:
+    - layer: collision
+      pairs:
+        - {projectile_state: e, target_state: Ar, collision_energy_eV: 12, collision_energy_frame: com}
+        - projectile_state: e
+          target_state: Ar@1s5
+          collision_energy_eV: 5
+          collision_energy_frame: com
+```
+
+研究用Registryの `Ar@1s5` はAr Iの `3p⁵(²P°₃⁄₂)4s ²[3/2]°₂` に対応します。この準位の基底からの差と、基底Arの電離エネルギーを使う例です。
+
+```powershell
+rgen analyze --input argon_case.yaml --evidence registry --out ar_level
+rgen view ar_level --kind reaction-network --require collision_energy_necessary_condition=pass --target Ar+@ground
+rgen view ar_level --kind report --require collision_energy_necessary_condition=pass --target Ar+@ground
+```
+
+比較する差は、基底Arの直接電離に約15.7596 eV、Ar(1s5)の励起に約11.5484 eV、同準位からの電離に約4.2113 eVです。12 eVの入射では直接電離の差に届かず、励起の差に届きます。二段目で指定した5 eVと比較し、エネルギー必要条件を満たした枝を `--require collision_energy_necessary_condition=pass` で調べます。比較点を3 eVに変える場合は二段目だけがその端点差を下回ります。各段の適用対と到達性は保存結果で確認します。人口、寿命、同じ電子による連続衝突や発生率には別の入力が必要です。[Ar(1s5)の出典](https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm)・[Arの電離エネルギー](https://physics.nist.gov/cgi-bin/ASD/ie.pl?spectra=argon&units=1)
 
 ### NF₃・SiH₄の状態別候補を比較する
 
-`rgen analyze --input case.yaml --evidence registry --out result` で、たとえば次の入力から基底SiH₄に対する衝突を比較できます。NF₃を調べる場合は `gases`、`target_state` と指定エネルギーを入れ替えます。`result/judgments/energy.csv` で各枝の判定と適用した入射条件を確認できます。
+`rgen analyze --input case.yaml --evidence registry --out result` で、たとえば次の入力から基底SiH₄に対する衝突を比較できます。NF₃またはNFを調べる場合は `gases` と `target_state` の両方を対象に合わせます。同じ衝突対の異なるエネルギーは、各点を別々の入力・出力先で比較します。`result/judgments/collision.csv` で各枝の判定と適用した入射条件を確認できます。
 
 ```yaml
-gases: [SiH4]
-supplies: [e]
-conditions: {projectile_state: e, target_state: SiH4, collision_energy_eV: 3, collision_energy_frame: com}
-limits: {max_atoms: 5, max_depth: 1, expand_unresolved_states: false}
+case:
+  gases: [SiH4]
+  supplies: [e]
+exploration:
+  limits: {max_atoms: 5, max_depth: 1, expand_unresolved_states: false}
+assessments:
+  append:
+    - layer: collision
+      single: {projectile_state: e, target_state: SiH4, collision_energy_eV: 3, collision_energy_frame: com}
 ```
 
 | 重心系の入力点 | 探す候補と読み方 |
@@ -202,76 +254,58 @@ limits: {max_atoms: 5, max_depth: 1, expand_unresolved_states: false}
 | e＋SiH₄、3 eV | H₂を生じる一重項・三重項のSiH₂出口、SiH₃＋Hの解離、SiH₃⁻＋Hの解離性付着で、出口を指定して差を比較します。 |
 | e＋SiH₄、0.11 eVと0.12 eV | ν₄=1への励起について、帯起源を含む資料が指定の端点と全内部差に使えるかを確認します。 |
 
-量の参照には0 K形成量、対応する電荷段の断熱IE・EA、状態を帰属した分光値を使います。エネルギー判定を比較する前に、枝の出口と使われた根拠が対応するか、未指定自由度が残るかを確認します。[収録物性と分光資料](source_license_policy.md#物性と分光の出典)
+量の参照には0 K形成量、対応する電荷段の断熱IE・EA、状態を帰属した分光値を使います。エネルギー判定を比較する前に、枝の出口と使われた根拠が対応するか、未指定自由度が残るかを確認します。[科学量の定義と反応エネルギー](registry_data_guide.md#科学量の定義と反応エネルギー)
 
 ### CF₄/O₂の酸化経路を調べる
 
 次の `fluorocarbon.yaml` は、供給電子によるCF₄とO₂の解離、その生成物CF₃とOの衝突を個別に比較する入力例です。衝突エネルギーは各枝を調べる指定点です。
 
 ```yaml
-gases: [CF4, O2]
-supplies: [e]
-conditions:
-  collision_pairs:
-    - {projectile_state: e, target_state: CF4, collision_energy_eV: 12, collision_energy_frame: com}
-    - {projectile_state: e, target_state: O2, collision_energy_eV: 12, collision_energy_frame: com}
-    - {projectile_state: CF3, target_state: O, collision_energy_eV: 0.1, collision_energy_frame: com}
-limits: {max_atoms: 5, max_depth: 2, max_reactions: 700, expand_unresolved_states: false}
+case:
+  gases: [CF4, O2]
+  supplies: [e]
+exploration:
+  limits: {max_atoms: 5, max_depth: 2, max_reactions: 700, expand_unresolved_states: false}
+assessments:
+  append:
+    - layer: collision
+      pairs:
+        - {projectile_state: e, target_state: CF4, collision_energy_eV: 12, collision_energy_frame: com}
+        - {projectile_state: e, target_state: O2, collision_energy_eV: 12, collision_energy_frame: com}
+        - {projectile_state: CF3, target_state: O, collision_energy_eV: 0.1, collision_energy_frame: com}
 ```
 
 ```powershell
 rgen analyze --input fluorocarbon.yaml --evidence registry --out fluorocarbon_result
-rgen view fluorocarbon_result --kind network --target COF2@ground
-rgen view fluorocarbon_result --kind pathway --target COF2@ground
-rgen view fluorocarbon_result --kind csv --judgment energy --verdict pass
+rgen view fluorocarbon_result --kind report --target COF2@ground
+rgen view fluorocarbon_result --kind reaction-network --target COF2@ground
+rgen view fluorocarbon_result --kind csv --judgment collision --verdict pass
 ```
 
-反応表から `CF₃ + O → COF₂ + F` の枝を選ぶときは、保存された反応IDを `view --target COF2@ground --via ID` に指定し、その枝を支えるCF₄とO₂の前段解離を確認します。同じIDを `records --target ID --quantity state_energy_difference_eV --detail` に渡すと、端点量と出典を確認できます。化学式で表した多原子種の構造同定や、端点差が指定衝突に適用できるかは保存判定を参照します。選択した枝に届かない場合は、必要な共反応物と未展開範囲を確認します。[ATcTの形成量](https://atct.anl.gov/Thermochemical%20Data/version%201.228/)・[同じ混合系の一次研究](#r20)
-
-### Arの段階電離を通常入力で辿る
-
-`argon_case.yaml` に中性Ar、電子供給、基底状態と準安定状態の電子衝突エネルギーを指定する。二段の経路を確認するため探索深さを2にする。
-
-```yaml
-gases: [Ar]
-supplies: [e]
-conditions:
-  collision_pairs:
-    - {projectile_state: e, target_state: Ar, collision_energy_eV: 12, collision_energy_frame: com}
-    - projectile_state: e
-      target_state: Ar@1s5
-      collision_energy_eV: 5
-      collision_energy_frame: com
-limits: {max_depth: 2, max_atoms: 1, max_reactions: 300, expand_unresolved_states: false}
-```
-
-同梱Registryの `Ar@1s5` はAr Iの `3p⁵(²P°₃⁄₂)4s ²[3/2]°₂` に対応します。この準位の基底からの差と、基底Arの電離エネルギーを使う例です。
-
-```powershell
-rgen analyze --input argon_case.yaml --evidence registry --out ar_level
-rgen view ar_level --kind pathway --checked --target Ar+@ground
-rgen view ar_level --kind network --checked --target Ar+@ground
-```
-
-比較する差は、基底Arの直接電離に約15.7596 eV、Ar(1s5)の励起に約11.5484 eV、同準位からの電離に約4.2113 eVです。12 eVの入射では直接電離の差に届かず、励起の差に届きます。二段目で指定した5 eVと比較し、エネルギー必要条件を満たした枝を `--checked` で調べます。比較点を3 eVに変える場合は二段目だけがその端点差を下回ります。各段の適用対と到達性は保存結果で確認します。人口、寿命、同じ電子による連続衝突や発生率には別の入力が必要です。[Ar(1s5)の出典](https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable5.htm)・[Arの電離エネルギー](https://physics.nist.gov/cgi-bin/ASD/ie.pl?spectra=argon&units=1)・[Ar(1s5)電離の端点差検査](../tests/test_endpoint_screening.py)
+反応表から `CF₃ + O → COF₂ + F` の枝を選ぶときは、保存された反応IDを `view --target COF2@ground --terminal-reaction ID` に指定し、その枝を支えるCF₄とO₂の前段解離を確認します。同じIDを `records --target ID --quantity state_energy_difference_eV --detail` に渡すと、端点量と出典を確認できます。化学式で表した多原子種の構造同定や、端点差が指定衝突に適用できるかは保存判定を参照します。選択した枝に届かない場合は、必要な共反応物と未展開範囲を確認します。[ATcTの形成量](https://atct.anl.gov/Thermochemical%20Data/version%201.228/)・[同じ混合系の一次研究](#r20)
 
 ### 明示同位体からHDへの候補経路を調べる
 
-`isotope_case.yaml` では、¹H原子と、電子基底状態の `v=0,J=0` にあるD₂を供給する。`gases` は中性基底ガスの化学式を受け付けるので、Hの核種を `structures` で指定し、内部状態まで指定したD₂を `supplies` に置く。構造編集には[構造編集用の追加依存](../README.md#入力)が必要。
+`isotope_case.yaml` では、¹H原子と、電子基底状態の `v=0,J=0` にあるD₂を供給する。`gases` は中性基底ガスの化学式を受け付けるので、Hの核種を `structures` で指定し、内部状態まで指定したD₂を `supplies` に置く。構造編集にはRDKitを使う。プロジェクトのソースディレクトリから `python -m pip install ".[structure]"` で構造機能を導入できる。
 
 ```yaml
-gases: [H]
-supplies: ['H2@v=0,J=0;kind=ground;structure=smiles:[2H][2H]']
-structures: {H: '[1H]'}
-conditions:
-  collision_energy_eV: 0.10
-  collision_energy_frame: com
-  projectile_state: 'H@ground;structure=smiles:[1H]'
-  target_state: 'H2@v=0,J=0;kind=ground;structure=smiles:[2H][2H]'
-limits: {max_depth: 1, max_atoms: 2}
+case:
+  gases: [H]
+  supplies: ['H2@v=0,J=0;kind=ground;structure=smiles:[2H][2H]']
+  structures: {H: '[1H]'}
+exploration:
+  limits: {max_depth: 1, max_atoms: 2}
+assessments:
+  append:
+    - layer: collision
+      single:
+        collision_energy_eV: 0.10
+        collision_energy_frame: com
+        projectile_state: 'H@ground;structure=smiles:[1H]'
+        target_state: 'H2@v=0,J=0;kind=ground;structure=smiles:[2H][2H]'
 ```
 
-`isotope_evidence.yaml` には4端点の定義と原資料のD₀を保存します。分子の `kind: ground` は電子基底状態、ラベル `v=0,J=0` は振動・回転状態です。原子端点はH(1s)・D(1s)とし、ここでの粒度は超微細構造を含まない原子基底状態です。D₂とHDの解離量を同じ原子端点へ対応させると、交換反応では原子の寄与が相殺され、端点差は `D₀(D₂) − D₀(HD) ≈ 0.04247 eV` となります。この差は指定した解離端点を参照しています。[LiuらのD₂の解離量](https://pubmed.ncbi.nlm.nih.gov/20423175/)・[SprecherらのHDの解離量、原著の式 (1)](https://engineering.louisville.edu/eri/publications/papers_pres/Jinjun_Liu_JPC_2010.pdf)
+`isotope_evidence.yaml` には4端点の定義と原資料のD₀を保存します。分子の `kind: ground` は電子基底状態、ラベル `v=0,J=0` は振動・回転状態です。原子端点はH(1s)・D(1s)とし、ここでの粒度は超微細構造を含まない原子基底状態です。D₂とHDの解離量を同じ原子端点へ対応させると、交換反応では原子の寄与が相殺され、端点差は `D₀(D₂) − D₀(HD) ≈ 0.04247 eV` となります。この差は指定した解離端点を参照しています。[LiuらのD₂の解離量](https://pubmed.ncbi.nlm.nih.gov/20423175/)・[SprecherらのHDの解離量](https://doi.org/10.1063/1.3483462)・[同論文の式 (1) と表III（著者公開PDF）](https://www.few.vu.nl/~wimu/Publications/Sprecher-HD-2010.pdf#page=4)
 
 最初の4記録は状態・核種・構造の確認範囲で候補を明示導入する。HDとDの定義は生成先の同定に使い、入力供給には加えない。後の2記録は解離量だけを審査した参照専用の `energy_relation` で、解離や交換チャネルの観測支持を宣言しない。反応式はCaseへ追加せず、機械生成の構造交換を調べる。
 
@@ -349,10 +383,10 @@ records:
 
 ```powershell
 rgen analyze --input isotope_case.yaml --evidence isotope_evidence.yaml --out isotope_result
-rgen view isotope_result --kind network --target 'H2@v=0,J=0;kind=ground;structure=smiles:[1H][2H]'
+rgen view isotope_result --kind report --target 'H2@v=0,J=0;kind=ground;structure=smiles:[1H][2H]'
 ```
 
-保存結果では `isotope_exchange` の原子対応と `state_energy_difference_eV` に使ったD₀を確認します。この参照端点差は約0.0424744 eVなので、入射COM 0.10 eVと0.02 eVはその上下の比較点です。出力で判定を読む際は、全内部状態の対応と適用した衝突対も確認します。既存試験は明示同位体の原子対応、保存・再読込み後の到達性、端点量がない場合の未確定を確認しています。障壁、状態別の散乱確率や角度分布には個別の資料が必要です。[構造と経路の確認](../tests/test_generation.py)・[H＋D₂の反応実験](https://pubmed.ncbi.nlm.nih.gov/17810201/)
+保存結果では `isotope_exchange` の原子対応と `state_energy_difference_eV` に使ったD₀を確認します。この参照端点差は約0.0424744 eVなので、入射COM 0.10 eVと0.02 eVはその上下の比較点です。入射点を変えて比較する場合は個別に実行し、各出力で全内部状態の対応と適用した衝突対を確認します。障壁、状態別の散乱確率や角度分布には個別の資料が必要です。[H＋D₂の反応実験](https://pubmed.ncbi.nlm.nih.gov/17810201/)
 
 ## 参考文献と、ここで使う根拠
 
@@ -360,17 +394,17 @@ rgen view isotope_result --kind network --target 'H2@v=0,J=0;kind=ground;structu
 
 | 参照 | 文献・公式資料 | 本書で裏付ける内容と限定 |
 |---|---|---|
-| <a id="r0"></a>R0 | DOE FES, [Plasma Science for Microelectronics Nanofabrication](https://science.osti.gov/-/media/fes/pdf/2023/DOE_FES_PlasmaScience_Semiconductors_Final.pdf), 2023, PRO3 pp.29–34 | 半導体用低温プラズマの解離・電離・励起・付着・弾性とion–neutral dataの必要性を整理した公式報告。個別反応の実証ではない |
-| <a id="r1"></a>R1 | Christophorou & Olthoff, [Electron Interactions With Cl2](https://www.nist.gov/publications/electron-interactions-cl2), 1999, [評価本文](https://srd.nist.gov/jpcrdreprint/1.556036.pdf) | 弾性、回転／振動、解離、電離、付着、ion-pairの量と測定を評価。Cl2の条件を全gasへ流用しない |
-| <a id="r2"></a>R2 | Peko et al., [Ion-Molecule Reactions and Ion Energies in CF4 Discharges](https://www.nist.gov/publications/ion-molecule-reactions-and-ion-energies-cf4-discharges), 1999, [原論文](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=15076) | CF3+/F+のCID・解離性電子移行、F−の衝突脱離を実測。数百eV未満の測定とTownsend条件であり、通常bulkの全pairへの重要性を意味しない |
-| <a id="r3"></a>R3 | Haller, [Ion-molecule reactions in the silane-ammonia system](https://research.ibm.com/publications/ion-molecule-reactions-in-the-silane-ammonia-system), 1990 | FTMSでproton移動、eliminative addition、charge/H移動を区別。生成ionが同じ速度で連鎖成長するとは限らない |
+| <a id="r0"></a>R0 | DOE FES, [Plasma Science for Microelectronics Nanofabrication](https://science.osti.gov/-/media/fes/pdf/2023/DOE_FES_PlasmaScience_Semiconductors_Final.pdf), 2023, PRO3 pp.29–34 | 半導体用低温プラズマの解離・電離・励起・付着・弾性とイオン・中性粒子の衝突資料の必要性を整理した公式報告。個別反応の実証ではない |
+| <a id="r1"></a>R1 | Christophorou & Olthoff, [Electron Interactions With Cl2](https://www.nist.gov/publications/electron-interactions-cl2), 1999, [評価本文](https://srd.nist.gov/jpcrdreprint/1.556036.pdf) | 弾性、回転／振動、解離、電離、付着、ion-pairの量と測定を評価。Cl2の条件を他のガスへ流用しない |
+| <a id="r2"></a>R2 | Peko et al., [Ion-Molecule Reactions and Ion Energies in CF4 Discharges](https://www.nist.gov/publications/ion-molecule-reactions-and-ion-energies-cf4-discharges), 1999, [原論文](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=15076) | CF3+/F+のCID・解離性電子移行、F−の衝突脱離を実測。数百eV未満の測定とTownsend条件であり、放電バルクでの全衝突対への重要性を意味しない |
+| <a id="r3"></a>R3 | Haller, [Ion-molecule reactions in the silane-ammonia system](https://doi.org/10.1021/j100373a047), 1990 | フーリエ変換質量分析でプロトン移動、脱離を伴う付加、電荷移動・水素移動を区別。生成イオンが同じ速度で連鎖成長するとは限らない |
 | <a id="r4"></a>R4 | Kovačević & Pivac, [Reactions in silicon–nitrogen plasma](https://doi.org/10.1039/C6CP05395E), 2017, [著者機関の公開本文](https://fulir.irb.hr/3327/1/Kovacevic_Pivac-2017-PhysChemChemPhys-Si_N_plasma_reactions.pdf) | PECVD SiH4/NH3の置換、ラジカル、シリレン、引抜きなどの理論研究 |
-| <a id="r5"></a>R5 | Lymberopoulos & Economou, [Fluid simulations of glow discharges: Effect of metastable atoms in argon](https://www.chee.uh.edu/sites/chbe/files/faculty/economou/35_jap_metastables_93.pdf), J. Appl. Phys. 73, 3668, 1993 | 13.56MHz Arの特定条件で準安定・段階電離・poolingの結合を扱うモデル。全装置で主要とする根拠ではない |
-| <a id="r6"></a>R6 | Gallagher, Howling & Hollenstein, [Anion Reactions in Silane Plasmas](https://www.nist.gov/publications/anion-reactions-silane-plasmas), 2002 | pulsed/afterglow測定との比較でx=1–6の陰ion成長、radical付着、相互中和を扱う。小分子成長とdust集団を分ける根拠 |
-| <a id="r7"></a>R7 | [Ion/molecule reactions of silicon tetrafluoride](https://www.nokia.com/bell-labs/publications-and-media/publications/ionmolecule-reactions-of-silicon-tetrafluoride/), Bell Labs, 1984 | SiF4由来ionのadduct、halide引抜き、charge移行とfragment生成をFTMSで調査。特定混合gasの実験で、全halide組合せへの一般化ではない |
-| <a id="r8"></a>R8 | NIST WebBook, [Gas-Phase Ion Thermochemistry](https://webbook.nist.gov/chemistry/ion/) | 断熱／垂直IE・EA、PA・GB、電子規約、appearance・障壁の定義。端点差と実発生を区別する基礎 |
-| <a id="r9"></a>R9 | NIST ASD, [Energy Levels Help](https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html) | atom／ion stage、準位・J・unit・注記の定義。別spectrumのzeroを差し引いてIEにしない |
-| <a id="r10"></a>R10 | [RDKit Book](https://www.rdkit.org/docs/RDKit_Book.html)、[RMG atom-labelled recipes](https://reactionmechanismgenerator.github.io/RMG-Py/reference/data/kineticsfamily.html) | atom map・charge・radical・bond編集の表現と参考構成。softwareの受理を反応実証にしない。RMG engineを導入した意味ではない |
+| <a id="r5"></a>R5 | Lymberopoulos & Economou, [Fluid simulations of glow discharges: Effect of metastable atoms in argon](https://www.chee.uh.edu/sites/chbe/files/faculty/economou/35_jap_metastables_93.pdf), J. Appl. Phys. 73, 3668, 1993 | 13.56 MHz Arの特定条件で準安定・段階電離・エネルギープーリングの結合を扱うモデル。全装置で主要とする根拠ではない |
+| <a id="r6"></a>R6 | Gallagher, Howling & Hollenstein, [Anion Reactions in Silane Plasmas](https://www.nist.gov/publications/anion-reactions-silane-plasmas), 2002 | パルス放電・アフターグローの測定との比較でx=1–6の陰イオン成長、ラジカル付着、相互中和を扱う。小分子成長とダスト集団を分ける根拠 |
+| <a id="r7"></a>R7 | [Ion/molecule reactions of silicon tetrafluoride](https://www.nokia.com/bell-labs/publications-and-media/publications/ionmolecule-reactions-of-silicon-tetrafluoride/), Bell Labs, 1984 | SiF₄由来イオンによる付加体形成、ハロゲン化物イオンの引抜き、電荷移動、断片生成をフーリエ変換質量分析で調査。特定の混合ガスでの実験 |
+| <a id="r8"></a>R8 | NIST WebBook, [Gas-Phase Ion Thermochemistry](https://webbook.nist.gov/chemistry/ion/) | 断熱／垂直IE・EA、プロトン親和力・気相塩基性、電子の参照規約、出現エネルギー・障壁の定義。端点差と実発生を区別する基礎 |
+| <a id="r9"></a>R9 | NIST ASD, [Energy Levels Help](https://physics.nist.gov/PhysRefData/ASD/Html/levelshelp.html) | 元素・イオン段階、準位・J・単位・注記の定義。各スペクトルのゼロ点から電荷段間の基準差は決まらない |
+| <a id="r10"></a>R10 | [RDKit Book](https://www.rdkit.org/docs/RDKit_Book.html)、[RMG atom-labelled recipes](https://reactionmechanismgenerator.github.io/RMG-Py/reference/data/kineticsfamily.html) | 原子対応、電荷、ラジカル、結合編集の表現。RMGは反応変換の記法の参考資料 |
 | <a id="r11"></a>R11 | Sansonnens et al., [The role of metastable atoms in argon-diluted silane radiofrequency plasmas](https://doi.org/10.1088/0022-3727/27/7/011), 1994, [著者機関の記録](https://libra.unine.ch/entities/publication/8e3408a1-0016-425f-b8e8-21a16d0e71b8) | 準安定原子によるシランの消光・解離の実験研究。解離を伴う消光を検討する根拠 |
 | <a id="r12"></a>R12 | Hamilton et al., [Electron collisions with NF₃, NF₂ and NF](https://discovery.ucl.ac.uk/id/eprint/1559729/), 2017 | リモートプラズマ源のモデルで、NF₃と分解生成物NF₂・NF、NFの準安定状態を区別した計算 |
 | <a id="r13"></a>R13 | Kessels et al., [Formation of large positive silicon-cluster ions in a remote silane plasma](https://pure.tue.nl/ws/files/1332539/588616.pdf), 1999 | リモートシランプラズマの質量分析と成長モデル。副生成物付き会合で有限のクラスター成長を検討する根拠 |

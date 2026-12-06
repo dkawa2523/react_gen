@@ -9,7 +9,7 @@ from hashlib import sha256
 import pytest
 
 from reactgen import export
-from reactgen.assessment import _preferred_state, assess_thermochemistry
+from reactgen.assessment import assess_energy_relation
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state
 from reactgen.data_requests import TOTAL_INTERNAL_STATE_DIFFERENCE, DataRequest
@@ -63,12 +63,11 @@ def _binding(
     )["electron_binding"]
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    attachment, values = assess_thermochemistry(
+    attachment, values = assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         evidence,
         ReactionEvidence(),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -84,7 +83,62 @@ def test_net_stoichiometry_cannot_assert_binary_attachment_binding() -> None:
     assert {requirement.quantity for requirement in attachment.requirements} == {
         "attachment_energy_relation",
     }
-    assert values["electron_affinity_eV"] == 1.0
+    assert "electron_affinity_eV" not in values
+
+
+@pytest.mark.parametrize(
+    ("reviewed_binding", "independent", "verdict"),
+    [(False, False, "unknown"), (True, False, "pass"), (False, True, "fail")],
+)
+def test_calculated_affinity_and_independent_electron_binding_evidence(
+    reviewed_binding, independent, verdict
+) -> None:
+    parent, anion = (candidate_state({"F": 1}, charge) for charge in (0, -1))
+    quantity = "electron_affinity_eV"
+    prop = Property(
+        1.0,
+        "eV",
+        tier="reviewed",
+        source="endpoint calculation",
+        method="calculated",
+        review_scope=(quantity, "ground_anion_electron_binding")
+        if reviewed_binding
+        else (quantity,),
+        related_state=anion.id,
+        definition="atomic",
+    )
+    records = [StateRecord("endpoints", parent, properties={quantity: prop})]
+    if independent:
+        measured = replace(prop, value=-0.5, method="measured", source="independent measurement")
+        records.append(StateRecord("measurement", parent, properties={quantity: measured}))
+    request = DataRequest(parent.id, quantity, related_state=anion.id)
+    reaction = RequestedReaction("e + F -> F-", "attachment")
+    case = Case(
+        "electron binding",
+        ("F",),
+        supplies=("e",),
+        reactions=(reaction,),
+        limits=Limits(max_depth=1, max_atoms=1),
+        screening=Screening(
+            families=("electron",), processes=("attachment",), layers=("state", "energy")
+        ),
+        data_selection=DataSelection(
+            quantities={quantity: QuantitySelection(methods=("calculated", "measured"))}
+        ),
+    )
+    analysis = analyze(case, EvidenceCatalog(state_records=tuple(records)))
+    assert analysis.query(request).document()["value"] == 1.0
+    binding = analysis.evaluation.state_assessments[anion.id]["electron_binding"]
+    relation = analysis.evaluation.reaction_assessments[reaction.candidate.id]["energy_relation"]
+    assert binding.verdict == relation.verdict == verdict
+    if independent:
+        assert "independent measurement" in binding.basis
+        assert "endpoint calculation" not in binding.basis
+    if verdict == "unknown":
+        for assessment in (binding, relation):
+            assert {item.quantity for item in assessment.requirements} == {
+                "ground_anion_electron_binding"
+            }
 
 
 @pytest.mark.parametrize("qualifier", ["upper limit", "lower limit", "approximate"])
@@ -295,11 +349,15 @@ def test_binding_conflict_excludes_only_ea_and_preserves_its_original_declaratio
         neutral,
         properties={"electron_affinity_eV": affinity, "ionization_energy_eV": ionization},
     )
-    matched = StateEvidence("exact", (record,))
-    selected = _preferred_state(neutral.id, {neutral.id: matched})
-    assert selected is not None
-    assert "electron_affinity_eV" not in selected.properties
-    assert selected.properties["ionization_energy_eV"] == ionization
+    analysis = analyze(
+        Case("Ar properties", ("Ar",), screening=Screening(families=())),
+        EvidenceCatalog(state_records=(record,)),
+    )
+    assert analysis.query(DataRequest(neutral.id, "electron_affinity_eV")).status == "conflict"
+    assert (
+        analysis.query(DataRequest(neutral.id, "ionization_energy_eV")).document()["value"]
+        == ionization.value
+    )
     assert record.properties["electron_affinity_eV"] == affinity
 
 
@@ -564,10 +622,17 @@ def test_rovibronic_zero_quantum_numbers_do_not_invent_a_ground_role(reverse):
 @pytest.mark.parametrize("variant", ["other_term", "other_level", "incomplete", "other_isotope"])
 def test_unproved_ground_point_correspondence_cannot_supply_rovibronic_binding(variant):
     pytest.importorskip("rdkit.Chem")
-    case, catalog, requested, _, anion, _ = _assigned_molecular_binding_case(-0.5, variant=variant)
+    case, catalog, requested, neutral, anion, _ = _assigned_molecular_binding_case(
+        -0.5, variant=variant
+    )
+    case, attachment = _with_attachment(case, neutral, anion)
     result = analyze(case, catalog)
     binding = result.evaluation.state_assessments[anion.id].get("electron_binding")
     assert binding is None or binding.verdict == "not_applicable"
+    assert (
+        result.evaluation.reaction_assessments[attachment.candidate.id]["energy_relation"].verdict
+        == "unknown"
+    )
     assert (
         result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
     )
@@ -688,6 +753,7 @@ def test_ground_role_graph_proof_replays_without_rdkit(tmp_path, active_kind, no
         active_kind=active_kind,
         ground_declaration=active_kind != "ground",
     )
+    case, attachment = _with_attachment(case, neutral, anion)
     if noncanonical_source:
         source_anion = next(record.candidate for record in records if record.candidate.charge == -1)
         written = candidate_state(
@@ -721,7 +787,12 @@ def test_ground_role_graph_proof_replays_without_rdkit(tmp_path, active_kind, no
     actual = result.query(request).document()
     assert actual["status"] == "available"
     assert actual["value"] == 0.5
-    assert result.evaluation.state_assessments[anion.id]["electron_binding"].verdict == "pass"
+    binding = result.evaluation.state_assessments[anion.id]["electron_binding"]
+    attachment_claim = result.evaluation.reaction_assessments[attachment.candidate.id][
+        "energy_relation"
+    ]
+    assert binding.verdict == attachment_claim.verdict == "pass"
+    assert binding.record_inputs == attachment_claim.record_inputs
     assert (
         result.evaluation.reaction_assessments[requested.candidate.id]["energy"].verdict == "pass"
     )
@@ -745,3 +816,12 @@ def test_ground_role_graph_proof_replays_without_rdkit(tmp_path, active_kind, no
     )
     assert replay.returncode == 0, replay.stderr
     assert replay.stdout.strip() == expected
+
+
+def _with_attachment(case, neutral, anion):
+    attachment = RequestedReaction(f"e + {neutral.id} -> {anion.id}", "attachment")
+    return replace(
+        case,
+        reactions=(*case.reactions, attachment),
+        screening=replace(case.screening, processes=(*case.screening.processes, "attachment")),
+    ), attachment

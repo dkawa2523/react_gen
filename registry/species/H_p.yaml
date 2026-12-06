@@ -11,6 +11,18 @@ metadata:
     excited population or electron thermochemical convention is inferred.
 phase: gas
 records:
+- species: H+@ground
+  phase: gas
+  existence: confirmed
+  existence_source: The crossed-beam measurement uses an H+ beam. This establishes
+    a gas-phase hydrogen cation at electronic resolution, with no bound electrons.
+  status: reviewed
+  tier: reviewed
+  method: measured
+  review_scope: [state_existence]
+  source:
+    citation: M. B. Shah and H. B. Gilbody, J. Phys. B 14, 2361 (1981)
+    url: https://doi.org/10.1088/0022-3700/14/14/009
 - existence: unknown
   members: []
   method: unknown

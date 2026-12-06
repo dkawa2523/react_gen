@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -33,7 +34,6 @@ PRODUCERS = {
     "thermal": thermal,
     "levels": levels,
 }
-OPERATIONS = frozenset(PRODUCERS)
 ENGINE_OPERATIONS = frozenset(name for name, producer in PRODUCERS.items() if producer.USES_ENGINE)
 DEFAULT_TIMEOUT_S = 86400.0
 
@@ -47,9 +47,6 @@ def run(
     job: dict,
     out: Path,
     resources: dict | None = None,
-    *,
-    requests: tuple[DataRequest, ...] | None = None,
-    outputs: tuple[str, ...] | None = None,
 ) -> DataResult:
     """Execute a declared job, independent of existing source values.
 
@@ -69,7 +66,7 @@ def run(
     with TemporaryDirectory(prefix=".reactgen-job-", dir=output.parent) as directory:
         input_path = Path(directory) / "input.yaml"
         input_path.write_bytes(raw)
-        return _run(operation, job, input_path, raw, output, resources, requests, outputs)
+        return _run(operation, job, input_path, raw, output, resources)
 
 
 def run_file(operation: str, job: Path, out: Path, resources: dict | None = None) -> DataResult:
@@ -89,18 +86,11 @@ def _run(
     raw: bytes,
     out: Path,
     resources: dict | None,
-    requests: tuple[DataRequest, ...] | None = None,
-    outputs: tuple[str, ...] | None = None,
 ) -> DataResult:
-    if operation not in OPERATIONS:
+    if operation not in PRODUCERS:
         raise ValueError(f"unsupported calculation operation: {operation}")
     options = validated_resources(operation, resources)
-    if requests is None:
-        requests, declared_outputs = PRODUCERS[operation].declared_requests(job)
-        outputs = declared_outputs
-    elif outputs is None or len(requests) != len(outputs):
-        raise ValueError("each calculation request needs its declared output slot")
-    requests, outputs = _unique_outputs(requests, outputs or ())
+    requests, outputs = PRODUCERS[operation].declared_requests(job)
     require_empty_output(out)
     out.mkdir(parents=True, exist_ok=True)
     if operation in ENGINE_OPERATIONS:
@@ -154,8 +144,7 @@ def validated_resources(operation: str, resources: dict | None) -> dict:
     threads, memory = options.get("threads", 1), options.get("memory", "1 GiB")
     if type(threads) is not int or threads <= 0:
         raise ValueError("threads must be a positive integer")
-    if not isinstance(memory, str) or not memory.strip():
-        raise ValueError("memory must be a nonempty engine resource specification")
+    _validate_memory(memory)
     timeout = options.get("timeout_s", DEFAULT_TIMEOUT_S)
     if (
         isinstance(timeout, bool)
@@ -167,13 +156,20 @@ def validated_resources(operation: str, resources: dict | None) -> dict:
     return {"threads": threads, "memory": memory, "timeout_s": float(timeout)}
 
 
-def _unique_outputs(
-    requests: tuple[DataRequest, ...], outputs: tuple[str, ...]
-) -> tuple[tuple[DataRequest, ...], tuple[str, ...]]:
-    declared: dict[str, DataRequest] = {}
-    for request, output in zip(requests, outputs, strict=True):
-        declared.setdefault(output, request)
-    return tuple(declared.values()), tuple(declared)
+def _validate_memory(value: object) -> None:
+    """Mirror Psi4 set_memory's string units and minimum without importing the engine."""
+    match = (
+        re.fullmatch(r"(\d*\.?\d+)\s*([KMGTPE])(i?)B", value.strip(), flags=re.IGNORECASE)
+        if isinstance(value, str)
+        else None
+    )
+    if match is None:
+        raise ValueError("memory must specify a size with an SI or IEC unit, e.g. '1 GiB'")
+    amount, prefix, binary = match.groups()
+    base = 1024 if binary else 1000
+    size = float(amount) * base ** ("KMGTPE".index(prefix.upper()) + 1)
+    if not isfinite(size) or size < 250 * 1024**2:
+        raise ValueError("memory must be a finite size of at least 250 MiB for Psi4")
 
 
 def _attempts(
@@ -252,6 +248,7 @@ def _run_engine(
         _artifacts(operation, out, original, completed=completed),
         attempts,
         "completed" if execution["status"] == "completed" else "failed",
+        failure_reason=execution.get("reason") if execution["status"] != "completed" else None,
     )
 
 
@@ -336,7 +333,7 @@ def _wait_worker(
         try:
             process = subprocess.Popen(  # noqa: S603 - fixed Python worker; shell is never used.
                 command,
-                cwd=out,
+                cwd=control,
                 stdin=subprocess.PIPE,
                 stdout=stdout,
                 stderr=stderr,

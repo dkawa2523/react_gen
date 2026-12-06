@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +34,7 @@ def ground_problem(name: str) -> str | None:
     return None
 
 
-def requests(items: list) -> tuple[list[GroundRequest], list[tuple[str, str]]]:
+def requests(items: list) -> tuple[list[GroundRequest], list[tuple[str, str, str]]]:
     """Validate requested identities, returning explicit unsupported-target reasons.
 
     Plain formula strings use the existing gas ground-state spelling. Mapping
@@ -49,11 +50,15 @@ def requests(items: list) -> tuple[list[GroundRequest], list[tuple[str, str]]]:
         state = declared_state_target(written, entry, default_phase="gas")
         if state is None:
             excluded.append(
-                (written, "physical target is unidentified; provide a formula id and query")
+                (
+                    written,
+                    "identity_unresolved",
+                    "physical target is unidentified; provide a formula id and query",
+                )
             )
             continue
         if problem := ground_problem(state.id):
-            excluded.append((written, problem))
+            excluded.append((written, "not_supported", problem))
             continue
         query = entry.get("query") or state.structure or written.partition("@")[0]
         if not isinstance(query, str) or not query.strip():
@@ -190,16 +195,8 @@ def records_for(
     out = []
     for record in records:
         source = identity if identity is not None else record.get("source_identity")
-        if source is None:
-            source = {
-                "composition": record.get("composition"),
-                "molecularFormula": record.get("source_formula"),
-                "name": record.get("structure"),
-            }
-            named = parse_state_id(str(record.get("species", "")))
-            if named is not None:
-                source["composition"] = source["composition"] or named.composition
-                source["name"] = source["name"] or named.structure
+        if not isinstance(source, dict):
+            raise ValueError("source property requires independent identity metadata")
         structure = matched_structure if identity is not None else source_structure(source, request)
         if record.get("structure") is not None and not _structure_matches(
             record["structure"], source
@@ -216,7 +213,7 @@ def records_for(
             phase=request.target.phase,
             structure=structure,
         )
-        mapped = {key: value for key, value in record.items() if key != "source_query"} | {
+        mapped = record | {
             "species": target,
             "phase": request.target.phase,
             "structure": structure,
@@ -236,9 +233,6 @@ def _request_declaration(mapped: dict, original: dict, request: GroundRequest) -
     acquisition = declaration.get("acquisition", {})
     if not isinstance(acquisition, dict):
         acquisition = {"source_acquisition": acquisition}
-    prior_query = declaration.pop("source_query", original.get("source_query"))
-    if prior_query is not None:
-        acquisition["source_query"] = deepcopy(prior_query)
     offered = {
         "query": request.query,
         "target": request.target.id,
@@ -254,22 +248,57 @@ def listed(document) -> list:
     """Extract physical state inputs; prior results confer no scientific qualification."""
 
     if isinstance(document, dict):
-        document = document.get("states")
+        from reactgen.result_validation import validate_result
+
+        if "metadata" not in document:
+            raise ValueError("species input must be a list or a current result.yaml")
+        validate_result(document)
+        return [{"id": row["id"]} for row in document["states"]]
     if not isinstance(document, list):
-        raise ValueError("species input must be a list or a result with a states list")
+        raise ValueError("species input must be a list or a current result.yaml")
+    for item in document:
+        identifier = item.get("id") if isinstance(item, dict) else item
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise ValueError("acquisition species must have a nonempty text id")
+        if (
+            isinstance(item, dict)
+            and "query" in item
+            and (not isinstance(item["query"], str) or not item["query"].strip())
+        ):
+            raise ValueError("acquisition query must be nonempty text")
+        if isinstance(item, dict) and (
+            unknown := set(item)
+            - {
+                "id",
+                "query",
+                "composition",
+                "charge",
+                "phase",
+                "structure",
+                "identity_scope",
+                "state",
+            }
+        ):
+            raise ValueError(
+                f"unsupported acquisition species fields: {', '.join(sorted(map(str, unknown)))}"
+            )
     return document
 
 
-def items(inputs: dict, requests: tuple[DataRequest, ...]) -> list:
-    value = inputs.get("species")
-    if value is None:
-        value = [{"id": r.target} for r in requests if parse_state_id(r.target) is not None]
-    if isinstance(value, str | Path):
-        value = yamlio.load(Path(value).read_text(encoding="utf-8"))
-    items = listed(value)
-    queries = inputs.get("queries", {})
+def input_target(entry: dict | str) -> str:
+    """Bind a lookup constraint to its full state, including separately supplied identity fields."""
+    if isinstance(entry, str):
+        return canonical(entry)
+    state = declared_state_target(entry["id"], entry, default_phase="gas")
+    return canonical(state.id) if state is not None else entry["id"]
+
+
+def _queries(queries: object) -> dict[str, str]:
     if not isinstance(queries, dict) or any(
-        not isinstance(key, str) or not key or not isinstance(value, str) or not value
+        not isinstance(key, str)
+        or not key.strip()
+        or not isinstance(value, str)
+        or not value.strip()
         for key, value in queries.items()
     ):
         raise ValueError("queries must map target IDs to nonempty source query strings")
@@ -279,12 +308,92 @@ def items(inputs: dict, requests: tuple[DataRequest, ...]) -> list:
         if target in normalized_queries and normalized_queries[target] != value:
             raise ValueError(f"conflicting acquisition queries for {target}")
         normalized_queries[target] = value
-    result = []
-    for item in items:
+    return normalized_queries
+
+
+def _entries(species: list, queries: dict[str, str], *, one_per_target: bool) -> list[dict]:
+    entries = []
+    by_target: dict[str, dict] = {}
+    for item in species:
         entry = item if isinstance(item, dict) else {"id": item}
-        query = normalized_queries.get(canonical(entry.get("id", "")))
-        result.append(entry | {"query": query} if query is not None else entry)
-    return result
+        target = input_target(entry)
+        query = queries.get(target)
+        if query is not None and "query" in entry and query != entry["query"]:
+            raise ValueError(f"conflicting acquisition queries for {entry['id']}")
+        if query is not None:
+            entry = entry | {"query": query}
+        if one_per_target and target in by_target and entry != by_target[target]:
+            raise ValueError(f"conflicting acquisition declarations for {target}")
+        by_target[target] = entry
+        entries.append(entry)
+    return entries
+
+
+def lookup_inputs(inputs: dict, *, one_per_target: bool) -> dict:
+    """Validate declared targets and search names independently of pending quantity requests."""
+    bound = dict(inputs)
+    queries = _queries(inputs.get("queries", {}))
+    if "species" in inputs:
+        value = inputs["species"]
+        if isinstance(value, str | Path):
+            if not str(value).strip():
+                raise ValueError("species file path must be nonempty")
+            value = yamlio.load(Path(value).read_bytes())
+        bound["species"] = _entries(listed(value), queries, one_per_target=one_per_target)
+        bound.pop("queries", None)
+    elif "queries" in inputs:
+        bound["queries"] = queries
+    return bound
+
+
+def target_scope(inputs: dict) -> set[str] | None:
+    if "species" in inputs:
+        return {input_target(entry) for entry in inputs["species"]}
+    return None
+
+
+def bind_aliases(inputs: dict, aliases: Mapping[str, str]) -> dict:
+    """Use the current analysis' state IDs for lookup restrictions and query names."""
+    if not aliases:
+        return inputs
+
+    def resolved(identifier: str) -> str:
+        state = parse_state_id(identifier)
+        target = state.id if state is not None else identifier
+        return aliases.get(target, target)
+
+    bound = dict(inputs)
+    if "species" in inputs:
+        species = []
+        for entry in inputs["species"]:
+            # A formula and separately declared structure/phase identify one
+            # target. A binding for the bare formula can refer to another isomer.
+            target = input_target(entry)
+            current = resolved(target)
+            if current != target:
+                entry = {k: v for k, v in entry.items() if k not in {"structure", "phase"}}
+                entry["id"] = current
+            species.append(entry)
+        bound["species"] = species
+    if "queries" in inputs:
+        queries: dict[str, str] = {}
+        for key, value in inputs["queries"].items():
+            target = resolved(key)
+            if target in queries and queries[target] != value:
+                raise ValueError(f"conflicting queries for the same physical target: {target}")
+            queries[target] = value
+        bound["queries"] = queries
+    return bound
+
+
+def items(inputs: dict, requests: tuple[DataRequest, ...]) -> list[dict]:
+    if "species" in inputs:
+        if not requests:
+            return inputs["species"]
+        wanted = {canonical(request.target) for request in requests}
+        return [entry for entry in inputs["species"] if input_target(entry) in wanted]
+    species = [r.target for r in requests if parse_state_id(r.target) is not None]
+    return _entries(species, inputs.get("queries", {}), one_per_target=False)
 
 
 def ground_inputs(
@@ -292,12 +401,9 @@ def ground_inputs(
 ) -> list[GroundRequest]:
     requested, excluded = requests(items(inputs, wanted))
     data.targets.extend(request.target.id for request in requested)
-    for target, reason in excluded:
+    for target, status, reason in excluded:
         data.targets.append(target)
-        data.failures[target, None] = (
-            "not_supported" if "this source provides" in reason else "identity_unresolved",
-            reason,
-        )
+        data.failures[target, None] = (status, reason)
     return requested
 
 

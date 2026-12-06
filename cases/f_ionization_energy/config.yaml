@@ -1,0 +1,17 @@
+data:
+  initial: [../../registry]
+  operations:
+    - {id: fluorine_terms, operation: acquire, source: asd, for: [delivery]}
+    - id: fluorine_endpoints
+      operation: compute.endpoints
+      for: [delivery]
+      inputs:
+        model: {method: hf, basis: aug-cc-pvdz}
+  selection:
+    quantities:
+      ionization_energy_eV: {mode: only, methods: [calculated], use: checked_calculation}
+delivery:
+  quantities:
+    targets:
+      fluorine_ie: {target: F, related_state: F+, quantity: ionization_energy_eV}
+output: {directory: work/f_ionization_energy_result}

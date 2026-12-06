@@ -17,6 +17,7 @@ from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
 from reactgen.evidence import EvidenceCatalog
 from reactgen.pipeline import analyze
 from reactgen.records import SourceRef, StateRecord, calculation_record_reference
+from reactgen.result_validation import validate_result
 from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.structure import (
     StructureReference,
@@ -134,6 +135,17 @@ def test_competing_graphs_remain_unresolved_without_an_explicit_source_choice(
     assert chosen["status"] == "available"
     assert chosen["identified_target"] == physical_state_id(records[1].candidate.id)
     assert chosen["record_refs"] == [calculation_record_reference(records[1])]
+    both = ("ether_source", "alcohol_source")
+    allowed = DataSelection(
+        targets={
+            request.target: {
+                "structure_identity": QuantitySelection(
+                    mode="only", providers=both[::-1] if reverse else both
+                )
+            }
+        }
+    )
+    assert structure_inputs.structure_input(request, catalog, allowed) == ambiguous
     by_record = DataSelection(
         targets={request.target: {"structure_identity": QuantitySelection(record="alcohol")}}
     )
@@ -191,7 +203,7 @@ def test_case_accepts_a_source_structure_for_an_explicit_product_and_preserves_t
         supplies=("e",),
         reactions=(reaction,),
         structures={UPPER: {"from": "evidence"}},
-        screening=Screening(families=(), layers=()),
+        screening=Screening(families=("electron",), processes=("excitation",), layers=()),
     )
     assert isinstance(case.structures[UPPER], StructureReference)
     assert Case.from_document(case.document()).document() == case.document()
@@ -303,7 +315,7 @@ def test_source_product_binding_survives_case_normalization_and_saved_references
     ]
     assert result.evaluation.state_assessments[identified]["state"].verdict == "unknown"
     payload = export.document(result)
-    export.validate(payload)
+    validate_result(payload)
 
 
 def test_unresolved_source_input_cannot_fall_back_to_an_existing_verified_alias(
@@ -322,14 +334,12 @@ def test_unresolved_source_input_cannot_fall_back_to_an_existing_verified_alias(
     config_file.write_text(
         yamlio.dump(
             {
-                "case": {
-                    "gases": ["C2H6O"],
-                    "structures": {TARGET: {"from": "evidence"}},
-                    "screening": {"families": [], "layers": []},
-                },
-                "requirements": {},
-                "providers": [],
+                "case": {"gases": ["C2H6O"], "structures": {TARGET: {"from": "evidence"}}},
+                "exploration": {"families": []},
+                "assessments": [],
+                "data": {"operations": []},
                 "output": {"directory": "out"},
+                "delivery": {"quantities": {}},
             }
         ),
         encoding="utf-8",
@@ -339,14 +349,15 @@ def test_unresolved_source_input_cannot_fall_back_to_an_existing_verified_alias(
     assert current.analysis.metadata["supply_state_ids"] == [TARGET]
     assert current.analysis.structure_resolutions[TARGET]["status"] == "identity_unresolved"
     assert current.analysis.target_aliases.get(TARGET, TARGET) == TARGET
-    (goal,) = current.goals.values()
-    assert goal.target == TARGET
-    outcome = current.analysis.quantity_results[goal.key].document()
+    (key,) = current.delivery.required_keys
+    result = current.analysis.quantity_results[key]
+    assert result.request.target == TARGET
+    outcome = result.document()
     assert outcome["status"] == "identity_unresolved"
     assert set(outcome["record_refs"]) == {
         calculation_record_reference(record) for record in records
     }
-    export.validate(export.document(current.analysis))
+    validate_result(export.document(current.analysis))
 
 
 def test_global_structure_source_selection_survives_saving_without_policy_contradictions(
@@ -370,13 +381,13 @@ def test_global_structure_source_selection_survives_saving_without_policy_contra
     assert payload["metadata"]["input_structure_bindings"][TARGET]["record_refs"] == [
         calculation_record_reference(chosen)
     ]
-    export.validate(payload)
+    validate_result(payload)
     inconsistent = deepcopy(payload)
     inconsistent["input"]["data_selection"]["quantities"]["structure_identity"]["providers"] = [
         "different_source"
     ]
     with pytest.raises(ValueError, match="structure|selection"):
-        export.validate(inconsistent)
+        validate_result(inconsistent)
 
 
 def test_source_resolution_prepares_calculation_only_after_the_graph_is_available(
@@ -459,19 +470,32 @@ def test_source_resolution_prepares_calculation_only_after_the_graph_is_availabl
     config_file.write_text(
         yamlio.dump(
             {
-                "case": {
-                    "gases": ["C2H6O"],
-                    "structures": {TARGET: {"from": "evidence"}},
-                    "screening": {"families": [], "layers": []},
+                "case": {"gases": ["C2H6O"], "structures": {TARGET: {"from": "evidence"}}},
+                "exploration": {"families": []},
+                "assessments": [],
+                "data": {
+                    "operations": [
+                        {
+                            "id": "calc",
+                            "operation": "compute.endpoints",
+                            "when": "always",
+                            "for": ["delivery"],
+                        },
+                        {
+                            "id": "source",
+                            "operation": "acquire",
+                            "source": "pubchem",
+                            "when": "always",
+                            "for": ["delivery"],
+                        },
+                    ]
                 },
-                "requirements": {
-                    "targets": {"IE": {"target": TARGET, "quantity": "ionization_energy_eV"}}
-                },
-                "providers": [
-                    {"id": "calc", "operation": "compute.endpoints", "when": "always"},
-                    {"id": "source", "operation": "acquire", "source": "pubchem", "when": "always"},
-                ],
                 "output": {"directory": "out"},
+                "delivery": {
+                    "quantities": {
+                        "targets": {"IE": {"target": TARGET, "quantity": "ionization_energy_eV"}}
+                    }
+                },
             }
         ),
         encoding="utf-8",
@@ -494,10 +518,12 @@ def test_out_of_scope_structure_policy_is_queried_without_a_second_analysis(
     tmp_path, monkeypatch, graph_boundary
 ):
     document = {
-        "case": {
-            "gases": ["Ar"],
-            "screening": {"families": [], "layers": []},
-            "data_selection": {
+        "case": {"gases": ["Ar"]},
+        "exploration": {"families": []},
+        "assessments": [],
+        "data": {
+            "operations": [],
+            "selection": {
                 "targets": {
                     TARGET: {
                         "structure_identity": {"providers": ["ether_source", "alcohol_source"]}
@@ -505,11 +531,14 @@ def test_out_of_scope_structure_policy_is_queried_without_a_second_analysis(
                 }
             },
         },
-        "requirements": {
-            "targets": {"future_structure": {"target": TARGET, "quantity": "structure_identity"}}
-        },
-        "providers": [],
         "output": {"directory": "out"},
+        "delivery": {
+            "quantities": {
+                "targets": {
+                    "future_structure": {"target": TARGET, "quantity": "structure_identity"}
+                }
+            }
+        },
     }
     config_file = tmp_path / "config.yaml"
     config_file.write_text(yamlio.dump(document), encoding="utf-8")
@@ -603,7 +632,7 @@ def test_a_pending_source_graph_is_missing_input_before_any_engine_call(tmp_path
     }
     request = DataRequest("H2O@ground", "ionization_energy_eV", "H2O+@ground")
     result = resolver.resolve("endpoints", (request,), inputs, tmp_path / "pending")
-    assert [(attempt.target, attempt.status) for attempt in result.attempts] == [
+    assert [(attempt.request.target, attempt.status) for attempt in result.attempts] == [
         (request.target, "needs_input")
     ]
     assert "SMILES" in result.attempts[0].reason

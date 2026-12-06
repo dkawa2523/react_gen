@@ -1,7 +1,17 @@
-name: ar_cf4
-gases: [Ar, CF4]
-supplies: [e]
-conditions:
-  collision_pairs:
-    - {projectile_state: e, target_state: CF4, collision_energy_eV: 12, collision_energy_frame: com}
-limits: {max_atoms: 5, max_depth: 1, expand_unresolved_states: false}
+case:
+  name: ar_cf4
+  gases: [Ar, CF4]
+  supplies: [e]
+exploration:
+  limits:
+    max_atoms: 5
+    max_depth: 1
+    expand_unresolved_states: false
+assessments:
+  append:
+    - layer: collision
+      pairs:
+        - projectile_state: e
+          target_state: CF4
+          collision_energy_eV: 12
+          collision_energy_frame: com

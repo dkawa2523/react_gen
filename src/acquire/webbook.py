@@ -245,18 +245,21 @@ def acquire(inputs: dict, requests: tuple[DataRequest, ...], out: Path) -> Acqui
             pages.extend(snapshot.acquisition_pages(Path(page), acquisition))
         else:
             got = download.fetch(source_url, expect="html")
+            primary = snapshot.raw_input("webbook.html", got.body) if got.body is not None else None
             if got.response is not None:
-                originals, http_attempts = http_originals((got.response,), "nist_webbook")
+                originals, http_attempts = http_originals(
+                    (got.response,), "nist_webbook", (primary,) if primary else ()
+                )
                 pages.extend(originals)
                 data.source.setdefault("acquisition", {}).setdefault("http_attempts", []).extend(
                     http_attempts
                 )
-            if got.body is None:
+            if primary is None:
                 data.failures[request.target.id, None] = source_issue(
                     got, got.error or "no response body"
                 )
                 continue
-            raw, acquisition = snapshot.raw_input("webbook.html", got.body)
+            raw, acquisition = primary
             acquisition["source_manifest"] = {
                 "provider": "nist_webbook",
                 "collection": "SRD69",

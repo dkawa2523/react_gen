@@ -34,7 +34,8 @@ from reactgen.records import (
     calculation_record_reference,
     normalized_dataset,
 )
-from reactgen.selection import DataSelection
+from reactgen.result_validation import validate_result
+from reactgen.selection import DataSelection, QuantitySelection
 from reactgen.thermo import AVOGADRO, GAS_CONSTANT, formation_delta, net_stoichiometry
 
 
@@ -99,14 +100,12 @@ def result(reaction, records, temperature=300, *, quantities):
     for quantity in quantities:
         resolve_quantity(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
         ).document()
     return (
         calculation_payloads(evaluation, reaction.id),
-        evaluation.reaction_assessments[reaction.id]["thermochemistry"],
+        evaluation.reaction_assessments[reaction.id]["energy_relation"],
     )
 
 
@@ -114,14 +113,121 @@ def _analyze_quantities(case, catalog, requests):
     analysis = analyze(case, catalog)
     for target, quantities in requests.items():
         for quantity in quantities:
-            resolve_quantity(
-                DataRequest(target, quantity),
-                candidates=analysis.candidates,
-                evaluation=analysis.evaluation,
-                catalog=catalog,
-                conditions=Conditions.from_document(analysis.input["conditions"]),
-            ).document()
+            analysis.query(DataRequest(target, quantity)).document()
     return analysis
+
+
+@pytest.mark.parametrize("change", ["same_fit", "missing_origin", "other_origin", "other_fit"])
+def test_standard_pair_uses_qualified_models_and_common_reference(change):
+    from reactgen.thermal_pair import pair_component_requests, standard_thermochemistry_pair
+
+    reaction, (atom, molecule) = inputs()
+    reference = {
+        "element_basis": "elements_standard_states",
+        "formation_temperature_K": 298.15,
+        "standard_pressure_Pa": 100000,
+    }
+    original = {"thermodynamic_reference": reference}
+    atom = replace(atom, thermo=replace(atom.thermo, source_declaration=original))
+    molecule = replace(molecule, thermo=replace(molecule.thermo, source_declaration=original))
+    # The supplier, point and low-temperature numbers agree in all four cases.
+    # The second fit is independently selected for Gibbs and has its own record ID.
+    other = replace(atom, id="second-fit")
+    if change == "missing_origin":
+        other = replace(other, thermo=replace(other.thermo, source_declaration={}))
+    elif change == "other_origin":
+        other = replace(
+            other,
+            thermo=replace(
+                other.thermo,
+                source_declaration={
+                    "thermodynamic_reference": reference | {"formation_temperature_K": 273.15}
+                },
+            ),
+        )
+    elif change == "other_fit":
+        other = replace(other, thermo=replace(other.thermo, high=(4.0, *other.thermo.high[1:])))
+    conditions = Conditions(gas_temperature_K=300, thermochemistry_standard_pressure_Pa=100000)
+    candidates = CandidateSet(
+        states={r.candidate.id: r.candidate for r in (atom, molecule)},
+        reactions={reaction.id: reaction},
+    )
+    catalog = EvidenceCatalog(state_records=(molecule, atom, other))
+    evaluation = evaluate(candidates, catalog, conditions)
+    pair = DataRequest(
+        reaction.id, "standard_thermochemistry_pair", conditions=conditions.document()
+    )
+    components = []
+    for request, record in zip(pair_component_requests(pair), (atom, other), strict=True):
+        policy = DataSelection(
+            targets={
+                atom.candidate.id: {
+                    "thermochemical_model": QuantitySelection(
+                        record=calculation_record_reference(record)
+                    )
+                }
+            }
+        )
+        value = resolve_quantity(
+            request, evaluation=evaluation, conditions=conditions, selection=policy
+        )
+        assert value.status == "available"
+        assert value.document()["value"] == pytest.approx(0.0, abs=1e-12)
+        components.append(value)
+    paired = standard_thermochemistry_pair(
+        pair,
+        reaction,
+        tuple(components),
+        evaluation.state_evidence,
+        evaluation.reaction_evidence[reaction.id],
+    )
+    if change == "same_fit":
+        assert paired["status"] == "available"
+        basis = paired["thermal_basis"]
+        assert basis["energy_reference"]["formation_temperature_K"] == 298.15
+        atomic = next(item for item in basis["states"] if item["target"] == atom.candidate.id)
+        assert set(atomic["record_refs"]) == {
+            calculation_record_reference(r) for r in (atom, other)
+        }
+        assert atomic["coefficient"] == 2
+    else:
+        assert paired["status"] == "unavailable"
+        assert "thermal_basis" not in paired
+
+
+def test_formation_balance_and_standard_point_follow_their_own_method():
+    reaction, records = inputs()
+    catalog = EvidenceCatalog(state_records=records)
+    states = {record.candidate.id: record.candidate for record in records}
+    candidates = CandidateSet(states=states, reactions={reaction.id: reaction})
+    conditions = Conditions(gas_temperature_K=300, thermochemistry_standard_pressure_Pa=100000)
+    methods = {
+        "delta_h_standard_eV": QuantitySelection(judge_by="either", calculation_records=()),
+        "enthalpy_formation_eV": QuantitySelection(judge_by="calculation", calculation_records=()),
+    }
+    selection = DataSelection(quantities=methods)
+    evaluation = evaluate(candidates, catalog, conditions, selection=selection)
+
+    def point(name, policy=selection):
+        return resolve_quantity(
+            DataRequest(reaction.id, name),
+            evaluation=evaluation,
+            conditions=conditions,
+            selection=policy,
+        ).document()
+
+    standard = point("delta_h_standard_eV")
+    assert standard["selected_method"] == "reference"
+    assert standard["method_results"]["reference"]["value"] == pytest.approx(0, abs=1e-12)
+    assert standard["method_results"]["calculation"]["status"] != "available"
+    only_engine = DataSelection(
+        quantities={
+            "delta_h_standard_eV": replace(methods["delta_h_standard_eV"], judge_by="calculation")
+        }
+    )
+    assert point("delta_h_standard_eV", only_engine)["status"] != "available"
+    assert point("delta_h_eV")["status"] != "available"
+    assert point("delta_h_eV", DataSelection())["value"] == pytest.approx(-1.0)
 
 
 def test_thermal_calculations_keep_conditions_and_reaction_claim_separate():
@@ -173,7 +279,7 @@ def test_nonconserved_equation_cannot_supply_reaction_quantities_after_save(tmp_
             "conditions": {"gas_temperature_K": 300},
             "limits": {"max_atoms": 2, "max_depth": 1},
             "reactions": [{"equation": "F2 -> F", "process": "dissociation"}],
-            "screening": {"layers": ["state", "thermochemistry", "energy", "kinetics"]},
+            "screening": {"layers": ["state", "thermochemistry", "energy", "rate_coefficient"]},
         }
     )
     target = case.reactions[0].candidate.id
@@ -201,6 +307,7 @@ def test_nonconserved_equation_cannot_supply_reaction_quantities_after_save(tmp_
                     "delta_h_standard_eV",
                     "delta_g_eV",
                     "equilibrium_constant_number_density",
+                    "standard_thermochemistry_pair",
                 )
             },
         ),
@@ -208,10 +315,13 @@ def test_nonconserved_equation_cannot_supply_reaction_quantities_after_save(tmp_
     saved = export.read(tmp_path, verify_views=True)
     reaction = next(item for item in saved["reactions"] if item["id"] == target)
     assert reaction["assessments"]["conservation"]["verdict"] == "fail"
-    assert reaction["assessments"]["kinetics"]["verdict"] == "not_applicable"
-    assert {
-        (calc["status"], calc["value"]) for calc in saved_quantities(saved, reaction["id"]).values()
-    } == {("not_applicable", None)}
+    assert reaction["assessments"]["rate_coefficient"]["verdict"] == "not_applicable"
+    quantities = saved_quantities(saved, reaction["id"])
+    assert {calc["status"] for calc in quantities.values()} == {"not_applicable"}
+    assert {calc["value"] for calc in quantities.values() if "value" in calc} == {None}
+    pair = quantities["standard_thermochemistry_pair"]
+    assert "value" not in pair
+    assert pair["requirements"] == []
     assert saved_quantities(saved, reaction["id"])["rate_coefficient"]["status"] == "not_applicable"
     assert saved_quantities(saved, reaction["id"])["rate_coefficient"]["value"] is None
     assert (
@@ -518,14 +628,12 @@ def _identity_evaluation(
         candidates,
         catalog,
         conditions,
-        layers=("state", "thermochemistry", "energy", "kinetics", "reaction_evidence"),
+        layers=("state", "thermochemistry", "energy", "rate_coefficient", "reaction_evidence"),
     )
     for quantity in quantities:
         resolve_quantity(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
         ).document()
     return evaluation, reaction
@@ -560,14 +668,31 @@ def test_thermal_identity_does_not_require_or_consume_temperature_pressure_or_po
     }
     assert calculations["delta_h_eV"].value == 0.0
     assert calculations["delta_h_standard_eV"].value == 0.0
+    pair = resolve_quantity(
+        DataRequest(reaction.id, "standard_thermochemistry_pair"),
+        evaluation=evaluation,
+        conditions=evaluation.conditions,
+    )
+    assert pair.status == "not_applicable"
+    assert pair.selected_record_refs == ()
     assert calculations["state_energy_difference_eV"].value == 0.0
+    for quantity in ("delta_g_eV", "state_energy_difference_eV"):
+        reference = DataSelection(quantities={quantity: QuantitySelection(judge_by="reference")})
+        requested = resolve_quantity(
+            DataRequest(reaction.id, quantity),
+            evaluation=evaluation,
+            conditions=evaluation.conditions,
+            selection=reference,
+        )
+        assert requested.status != "available"
+        assert requested.selected_method is None
 
     assert evaluation.state_assessments[state.id]["state"].verdict == "unknown"
     assert evaluation.state_assessments[state.id]["thermochemistry"].verdict == "unknown"
     claims = evaluation.reaction_assessments[reaction.id]
     assert claims["state"].verdict == "unknown"
-    assert claims["thermochemistry"].verdict == "pass"
-    assert claims["reaction_evidence"].verdict == claims["kinetics"].verdict == "unknown"
+    assert claims["energy_relation"].verdict == "pass"
+    assert claims["reaction_evidence"].verdict == claims["rate_coefficient"].verdict == "unknown"
 
 
 @pytest.mark.parametrize("temperature", [None, 300])
@@ -595,7 +720,7 @@ def test_thermal_identity_stays_inside_the_identified_gas_ground_scope(state_cha
             {"identity"} if state.phase == "unknown" else {"external_models"}
         )
         assert all(item.target == state.id for item in result.requirements)
-    assert evaluation.reaction_assessments[reaction.id]["kinetics"].verdict == "unknown"
+    assert evaluation.reaction_assessments[reaction.id]["rate_coefficient"].verdict == "unknown"
 
 
 @pytest.mark.parametrize("temperature", [None, 300])
@@ -654,8 +779,8 @@ def test_thermal_identity_does_not_resolve_a_conflicting_energy_declaration():
     assert calculations["delta_g_eV"].value == 0.0
     assert calculations["equilibrium_constant_number_density"].value == 1.0
     claims = evaluation.reaction_assessments[reaction.id]
-    assert claims["thermochemistry"].verdict == "fail"
-    assert claims["kinetics"].verdict == claims["state"].verdict == "unknown"
+    assert claims["energy_relation"].verdict == "fail"
+    assert claims["rate_coefficient"].verdict == claims["state"].verdict == "unknown"
 
 
 def _direct_standard_record(request, identifier, values, *, temperature=300, pressure=100000):
@@ -769,14 +894,14 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
                 "--kind",
                 "csv",
                 "--judgment",
-                "thermochemistry",
+                "standard_enthalpy",
                 "--require-available",
                 "delta_h_standard_eV",
             ]
         )
         == 0
     )
-    path = tmp_path / "selection" / "thermochemistry.filtered.csv"
+    path = tmp_path / "selection" / "standard_enthalpy.filtered.csv"
     with path.open(encoding="utf-8", newline="") as stream:
         selected = next(item for item in DictReader(stream) if item["id"] == request.candidate.id)
     assert selected["delta_h_standard_eV"] == "-0.2"
@@ -787,7 +912,7 @@ def test_direct_standard_values_match_branch_direction_and_point_in_saved_csv(tm
         ValueError,
         match="calculated quantity",
     ):
-        export.validate(written)
+        validate_result(written)
 
 
 def test_disagreeing_standard_source_can_be_selected_without_changing_other_quantities():
@@ -892,3 +1017,16 @@ def test_fixed_standard_record_uses_its_pressure_when_none_is_requested(
         assert result["conditions"]["delta_h_standard_reference_pressure_Pa"] == 101325
         assert result["inputs"][0]["record_id"] == record.id
         assert not result.get("alternatives")
+    method = QuantitySelection(
+        judge_by="reference", reference_selection=QuantitySelection(record=record.id)
+    )
+    scoped = DataSelection(targets={request.candidate.id: {quantity: method}})
+    value = (
+        analyze(replace(case, data_selection=scoped), catalog)
+        .query(DataRequest(request.candidate.id, quantity))
+        .document()
+    )
+    assert (value["status"] == "available") == (expected == "available")
+    if expected == "available":
+        assert value["method_results"]["reference"]["value"] == 0.2
+        assert value["conditions"]["delta_h_standard_reference_pressure_Pa"] == 101325

@@ -7,6 +7,7 @@ from quantity_helpers import quantity_payload
 
 from reactgen import export, needs, yamlio
 from reactgen.case import Case, Conditions, Limits, RequestedReaction, Screening
+from reactgen.case_input import analysis_configuration
 from reactgen.chemistry import candidate_state
 from reactgen.data_requests import (
     TOTAL_INTERNAL_STATE_DIFFERENCE,
@@ -18,7 +19,6 @@ from reactgen.dnt import dnt_inputs
 from reactgen.evidence import EvidenceCatalog
 from reactgen.numeric import INTERNAL_ENERGY_TRANSFER
 from reactgen.pipeline import analyze
-from reactgen.quantities import CALCULATED_QUANTITIES, resolve
 from reactgen.records import (
     FormationReference,
     MolecularIdentity,
@@ -32,7 +32,8 @@ from reactgen.records import (
     calculation_record_reference,
     normalized_dataset,
 )
-from reactgen.selection import DataSelection, QuantitySelection
+from reactgen.result_validation import validate_result
+from reactgen.selection import CALCULATED_QUANTITIES, DataSelection, QuantitySelection
 from reactgen.structure import bind_structure
 from reactgen_workflow import work
 from reactgen_workflow.config import Config
@@ -100,7 +101,7 @@ def test_collision_source_choice_reaches_saved_results_and_dnt(quantity, unit):
         data_selection=policy,
     )
     saved = export.document(analyze(case, catalog))
-    export.validate(saved)
+    validate_result(saved)
     pair = dnt_inputs(saved)["pairs"][0]
     assert pair["target"][quantity]["value"] == 1.0
     override = DataSelection(
@@ -324,17 +325,17 @@ def test_threshold_selection_controls_the_saved_energy_relation_without_reviewin
         ("H",),
         supplies=("e",),
         reactions=(reaction,),
-        screening=Screening(layers=("thermochemistry", "reaction_evidence")),
+        screening=Screening(layers=("energy", "reaction_evidence")),
         limits=Limits(max_atoms=1, max_depth=1),
     )
     before = analyze(case, catalog)
     target = reaction.candidate.id
-    assert before.evaluation.reaction_assessments[target]["thermochemistry"].verdict == "unknown"
+    assert before.evaluation.reaction_assessments[target]["energy_relation"].verdict == "unknown"
     policy = DataSelection(
         targets={target: {quantity: QuantitySelection(record=calculation_record_reference(first))}}
     )
     selected = analyze(replace(case, data_selection=policy), catalog)
-    claim = selected.evaluation.reaction_assessments[target]["thermochemistry"]
+    claim = selected.evaluation.reaction_assessments[target]["energy_relation"]
     assert claim.verdict == "pass"
     assert [(item.quantity, item.record_ref) for item in claim.record_inputs] == [
         (quantity, calculation_record_reference(first))
@@ -347,7 +348,7 @@ def test_threshold_selection_controls_the_saved_energy_relation_without_reviewin
     saved = export.read(tmp_path, verify_views=True)
     assert saved["input"]["data_selection"] == policy.document()
     row = next(item for item in saved["reactions"] if item["id"] == target)
-    assert row["assessments"]["thermochemistry"]["record_inputs"][0]["record_ref"] == (
+    assert row["assessments"]["energy_relation"]["record_inputs"][0]["record_ref"] == (
         calculation_record_reference(first)
     )
     assert catalog.reaction_records == (first, other)
@@ -453,6 +454,17 @@ def test_affinity_pair_references_follow_the_consumed_quantity(quantity):
         reference={"temperature_K": 298.15}
         | ({"standard_pressure_Pa": 100000} if quantity == "gas_basicity_eV" else {}),
     )
+    thermal_point = replace(
+        case,
+        conditions=Conditions(
+            gas_temperature_K=350,
+            thermochemistry_temperature_K=298.15,
+            thermochemistry_standard_pressure_Pa=100000,
+        ),
+    )
+    selected = _query(thermal_point, (first, hot), request)
+    assert selected["value"] == 8
+    assert selected["request"]["conditions"]["gas_temperature_K"] == 298.15
     operating_hot = replace(case, conditions=Conditions(gas_temperature_K=350))
     assert _query(operating_hot, (first, hot), explicit)["value"] == 8
     if quantity == "proton_affinity_eV":
@@ -673,17 +685,23 @@ def test_affinity_dependencies_remain_queryable_and_needed_until_qualified(
         ("H2", "NH3"),
         supplies=("H3+",),
         reactions=(channel,),
-        screening=Screening(layers=(), families=("ion",), processes=("net_group_transfer",)),
+        screening=Screening(
+            layers=("state", "energy"), families=("ion",), processes=("net_group_transfer",)
+        ),
         limits=Limits(max_atoms=5, max_depth=1),
     )
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yamlio.dump(
-            {
-                "case": case.document(),
-                "requirements": {
-                    "targets": {"transfer": {"target": channel.candidate.id, "quantity": output}}
-                },
+            analysis_configuration(case)
+            | {
+                "delivery": {
+                    "quantities": {
+                        "targets": {
+                            "transfer": {"target": channel.candidate.id, "quantity": output}
+                        }
+                    }
+                }
             }
         ),
         encoding="utf-8",
@@ -719,9 +737,10 @@ def test_affinity_dependencies_remain_queryable_and_needed_until_qualified(
         pending = work.evaluate(config, EvidenceCatalog(supplied))
         result = pending.analysis.query(requested).document()
         assert result["status"] == "unavailable"
-        needed = {request.key for request in work.needed(pending, always=False)}
         current = [DataRequest(**item["data_request"]) for item in result["requirements"]]
-        assert all(pending.analysis.bind_request(request).key in needed for request in current)
+        for request in current:
+            key = pending.analysis.bind_request(request).key
+            assert pending.analysis.quantity_results[key].status != "available"
         if not supplied:
             dependencies = current
         elif supplied == records[:1]:
@@ -810,13 +829,7 @@ def test_requested_coefficient_is_independent_of_optional_proposition_stages():
     )
     catalog = EvidenceCatalog(overlay_datasets={request.candidate.id: (dataset,)})
     result = analyze(case, catalog)
-    outcome = resolve(
-        quantity,
-        candidates=result.candidates,
-        evaluation=result.evaluation,
-        catalog=catalog,
-        conditions=case.conditions,
-    ).document()
+    outcome = result.query(quantity).document()
     assert outcome["status"] == "available"
     assert outcome["value"] == 1e-15
     assert result.quantity_results == result.evaluation.quantity_results
@@ -977,16 +990,10 @@ def test_coefficient_definition_preserves_scientific_outcome_and_native_assessme
     catalog = EvidenceCatalog(overlay_datasets={reaction.candidate.id: offered})
     result = analyze(case, catalog)
     original_sources = catalog.overlay_datasets
-    common = {
-        "candidates": result.candidates,
-        "evaluation": result.evaluation,
-        "catalog": catalog,
-        "conditions": case.conditions,
-    }
     request = DataRequest(reaction.candidate.id, "rate_coefficient")
-    baseline = resolve(request, **common).document()
+    baseline = result.query(request).document()
     projection = quantity_payload(result.evaluation, reaction.candidate.id, "rate_coefficient")
-    explicit = resolve(replace(request, definition=definition), **common).document()
+    explicit = result.query(replace(request, definition=definition)).document()
     assert explicit["status"] == status
     assert {item["responsibility"] for item in explicit["requirements"]} == responsibilities
     assert explicit == baseline | {
@@ -1003,7 +1010,7 @@ def test_coefficient_definition_preserves_scientific_outcome_and_native_assessme
     if scenario == "available":
         assert explicit["value"] == 1e-15
         assert {item["status"] for item in explicit["datasets"]} == {"valid", "unreviewed"}
-        unmatched = resolve(replace(request, definition="elastic"), **common).document()
+        unmatched = result.query(replace(request, definition="elastic")).document()
         assert unmatched["status"] == "unavailable"
         assert unmatched["datasets"] == []
         assert {item["responsibility"] for item in unmatched["requirements"]} == {
@@ -1041,28 +1048,19 @@ def test_native_transport_curve_query_is_independent_of_coefficient_conversion()
     )
     catalog = EvidenceCatalog(overlay_datasets={reaction.candidate.id: (curve,)})
     result = analyze(case, catalog)
-    common = {
-        "candidates": result.candidates,
-        "evaluation": result.evaluation,
-        "catalog": catalog,
-        "conditions": case.conditions,
-    }
-    native = resolve(
+    native = result.query(
         DataRequest(reaction.candidate.id, "cross_section", definition="momentum_transfer"),
-        **common,
     ).document()
     assert native["status"] == "available"
     assert native["record_refs"] == ["transport"]
-    coefficient = resolve(
-        DataRequest(reaction.candidate.id, "rate_coefficient"), **common
-    ).document()
+    coefficient = result.query(DataRequest(reaction.candidate.id, "rate_coefficient")).document()
     assert coefficient["status"] == "unavailable"
     assert {work["quantity"] for work in coefficient["requirements"]} == {
         "reaction_collision_cross_section"
     }
     assert (
-        resolve(
-            DataRequest(reaction.candidate.id, "cross_section", definition="elastic"), **common
+        result.query(
+            DataRequest(reaction.candidate.id, "cross_section", definition="elastic")
         ).document()["status"]
         != "available"
     )
@@ -1254,6 +1252,33 @@ def test_request_normalization_and_missing_record_keep_their_responsibilities():
         case, (), DataRequest("Ar@ground", "mass_amu", conditions={"gas_temperature_K": 350})
     )
     assert irrelevant["status"] == "not_supported"
+
+
+@pytest.mark.parametrize(
+    "quantity",
+    [
+        "thermochemical_model",
+        "enthalpy_formation_eV",
+        "gas_basicity_eV",
+        "proton_affinity_eV",
+        "rrho_gibbs_increment_eV",
+        "delta_h_standard_eV",
+        "delta_g_eV",
+        "equilibrium_constant_number_density",
+    ],
+)
+def test_thermal_request_coordinates_agree_across_reference_and_conditions(quantity):
+    target = "Ar@ground"
+    coordinates = [("temperature_K", "gas_temperature_K", 500)]
+    if quantity != "proton_affinity_eV":
+        coordinates.append(("standard_pressure_Pa", "thermochemistry_standard_pressure_Pa", 100000))
+    for name, field, value in coordinates:
+        reference = {name: value}
+        normalize_request(
+            DataRequest(target, quantity, reference=reference, conditions={field: str(value)})
+        )
+        with pytest.raises(ValueError, match=rf"reference\.{name} and conditions\.{field}"):
+            DataRequest(target, quantity, reference=reference, conditions={field: value * 2})
 
 
 @pytest.mark.parametrize("operating_temperature", [300, 900])

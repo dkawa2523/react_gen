@@ -7,10 +7,11 @@ import pytest
 
 from reactgen import adopt, export, ingest, yamlio
 from reactgen.case import Case, Limits
-from reactgen.evidence import EvidenceCatalog, snapshot_reaction, snapshot_state
+from reactgen.evidence import EvidenceCatalog, snapshot_state
 from reactgen.pipeline import analyze
 from reactgen.records import (
     normalized_dataset,
+    parse_reaction_record,
     scientific_dataset_content,
     scientific_reaction_content,
     scientific_state_content,
@@ -48,7 +49,7 @@ def _normalize(kind: str, entry: dict):
     if kind == "numeric":
         record = normalized_dataset(entry)
         return record.id, scientific_dataset_content(record), record.source_declaration
-    record = snapshot_reaction(entry, datasets=())
+    record = parse_reaction_record(entry, datasets=())
     assert record is not None
     return record.id, scientific_reaction_content(record), record.source_declaration
 

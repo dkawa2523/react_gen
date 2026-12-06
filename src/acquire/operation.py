@@ -14,12 +14,34 @@ from tempfile import TemporaryDirectory
 
 from acquire import snapshot, targets
 from acquire.results import Acquired, canonical, finish, record_quantities
-from acquire.sources import capabilities, load_adapter, supports
+from acquire.sources import SourceCapabilities, capabilities, load_adapter, supports
 from reactgen.chemistry import declared_state_target
 from reactgen.data_requests import DataAttempt, DataRequest, DataResult, PreparedJob
-from reactgen.evidence import reaction_record_candidate, snapshot_reaction
 from reactgen.output import require_empty_output
 from reactgen.scientific_assets import ScientificAsset
+
+
+def _select_requests(
+    source: str, capability: SourceCapabilities, requests: tuple[DataRequest, ...], inputs: dict
+) -> tuple[tuple[DataRequest, ...], tuple[DataAttempt, ...], tuple[DataAttempt, ...]]:
+    targets_in_scope = targets.target_scope(inputs)
+    active, excluded, unsupported = [], [], []
+    for request in requests:
+        if request.quantity not in capability.quantities or (
+            not capability.bulk and not supports(source, request, inputs)
+        ):
+            unsupported.append(
+                DataAttempt(request, "not_supported", "source does not supply this request", source)
+            )
+        elif targets_in_scope is not None and canonical(request.target) not in targets_in_scope:
+            excluded.append(
+                DataAttempt(
+                    request, "not_supported", "target outside the specified species", source
+                )
+            )
+        else:
+            active.append(request)
+    return tuple(active), tuple(excluded), tuple(unsupported)
 
 
 def prepare_jobs(
@@ -27,21 +49,19 @@ def prepare_jobs(
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
     """Prepare explicit quantity lookups; bulk imports use the independent API."""
     capability = capabilities(source)
-    if capability is not None and capability.bulk:
+    if capability is None:
+        raise ValueError(f"no executable source adapter: {source}")
+    if capability.bulk:
         raise ValueError(f"{source} is a bulk import; acquire a snapshot and add it to evidence")
-    validate_inputs(source, inputs)
-    blocked = []
-    active = []
-    for request in requests:
-        if supports(source, request):
-            active.append(request)
-        else:
-            blocked.append(
-                DataAttempt(request, "not_supported", "source does not supply this request", source)
-            )
+    inputs = validate_inputs(source, inputs, one_per_target=True)
+    active, excluded, unsupported = _select_requests(source, capability, requests, inputs)
+    blocked = excluded + unsupported
     if not active:
-        return (), tuple(blocked)
-    entries = {canonical(str(item["id"])): item for item in targets.items(inputs, tuple(active))}
+        return (), blocked
+    groups: dict[str, list[DataRequest]] = {}
+    for request in active:
+        groups.setdefault(canonical(request.target), []).append(request)
+    entries = {targets.input_target(entry): entry for entry in targets.items(inputs, active)}
     fields = load_adapter(source).FILE_FIELDS - {"species"}
     declared_inputs = {
         key: str(Path(value).resolve()) if key in fields else value
@@ -49,13 +69,14 @@ def prepare_jobs(
         if key not in {"species", "queries"}
     }
     local_inputs, _ = _capture_file_inputs(declared_inputs, fields)
-    groups: dict[str, list[DataRequest]] = {}
-    for request in active:
-        groups.setdefault(canonical(request.target), []).append(request)
     jobs = []
     for target, group in groups.items():
         entry = entries.get(target, {"id": target})
         declared = dict(declared_inputs)
+        if source == "asd" and "assign" in declared:
+            from acquire.asd import level_assignments
+
+            declared["assign"] = [[target, level_assignments(declared["assign"])[target]]]
         declared["species"] = [entry]
         operation = f"acquire.{source}"
         payload = {
@@ -82,7 +103,7 @@ def prepare_jobs(
                 input_keys=input_keys,
             )
         )
-    return tuple(jobs), tuple(blocked)
+    return tuple(jobs), blocked
 
 
 def execute_job(job: PreparedJob, out: Path) -> DataResult:
@@ -153,7 +174,7 @@ def _capture_file_inputs(
 def run(source: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...] = ()) -> DataResult:
     """Acquire declared source data and save successful and unsuccessful attempts.
 
-    Species can be an inline list, a result mapping, or a YAML path. Adapter
+    Species can be an inline list, a current analysis result, or a YAML path. Adapter
     options retain their existing meanings; a source route never supplies a
     missing physical identity or changes the qualification of a declaration.
     """
@@ -161,32 +182,30 @@ def run(source: str, inputs: dict, out: Path, requests: tuple[DataRequest, ...] 
         raise ValueError("acquisition requires a source name and an input mapping")
     out = Path(out)
     require_empty_output(out)
-    if source == "fetch":
-        from acquire import download
-
-        if set(inputs) != {"source_id", "catalog"}:
-            raise ValueError("fetch inputs require exactly source_id and catalog")
-        source_id = inputs["source_id"]
-        if not isinstance(source_id, str) or not source_id.strip():
-            raise ValueError("fetch source_id must be nonempty text")
-        if not isinstance(inputs["catalog"], str | Path):
-            raise ValueError("fetch catalog must be a file path")
-        return download.fetch_file(source_id, Path(inputs["catalog"]), Path(out), requests)
     capability = capabilities(source)
     if capability is None:
         raise ValueError(f"no executable source adapter: {source}")
-    supported = capability.quantities
-    validate_inputs(source, inputs)
-    unsupported = tuple(
-        DataAttempt(r, "not_supported", "source does not provide this quantity", source)
-        for r in requests
-        if r.quantity not in supported
-    )
-    active = tuple(r for r in requests if r.quantity in supported)
+    inputs = validate_inputs(source, inputs)
+    active, excluded, unsupported = _select_requests(source, capability, requests, inputs)
     if requests and not active:
-        return finish(out, source, Acquired(), unsupported)
+        return finish(out, source, Acquired(), excluded + unsupported)
+    if source == "asd" and "assign" in inputs and active:
+        from acquire.asd import level_assignments
+
+        rows = level_assignments(inputs["assign"])
+        inputs = inputs | {
+            "assign": [
+                [target, rows[target]] for target in sorted({canonical(r.target) for r in active})
+            ]
+        }
     data = load_adapter(source).acquire(inputs, active, Path(out))
-    wanted = active or _default_requests(source, data, supported)
+    # A permitted lookup can identify a more specific physical target (e.g.
+    # the molecular graph). Bind that declaration without another source query.
+    for item in excluded:
+        data.failures.setdefault((item.request.target, None), (item.status, item.reason))
+    wanted = active + tuple(item.request for item in excluded) or _default_requests(
+        source, data, capability.quantities
+    )
     attempts = _production_outcomes(wanted, source, data) + unsupported
     return finish(Path(out), source, data, attempts)
 
@@ -195,9 +214,6 @@ def _record_target(record: dict) -> str | None:
     if record.get("species"):
         state = declared_state_target(record["species"], record)
         return canonical(state.id) if state is not None else None
-    if record.get("reaction"):
-        reaction = snapshot_reaction(record, datasets=())
-        return reaction_record_candidate(reaction).id if reaction is not None else None
     return None
 
 
@@ -271,14 +287,52 @@ def _production_outcomes(
     return tuple(results)
 
 
-def validate_inputs(adapter: str, inputs: dict) -> None:
-    if unknown := set(inputs) - load_adapter(adapter).INPUT_FIELDS:
-        raise ValueError(f"{adapter}: unsupported acquisition inputs: {', '.join(sorted(unknown))}")
+def validate_inputs(adapter: str, inputs: dict, *, one_per_target: bool = False) -> dict:
+    """Bind declared option values before deciding which physical requests an adapter can serve."""
+    module = load_adapter(adapter)
+    if not isinstance(inputs, dict):
+        raise ValueError(f"{adapter}: acquisition inputs must be a mapping")
+    if unknown := set(inputs) - module.INPUT_FIELDS:
+        raise ValueError(
+            f"{adapter}: unsupported acquisition inputs: {', '.join(sorted(map(str, unknown)))}"
+        )
+    for field in (module.FILE_FIELDS - {"species"}) & inputs.keys():
+        if not isinstance(inputs[field], str | Path) or not str(inputs[field]).strip():
+            raise ValueError(f"{adapter}: {field} must be a nonempty file path")
+    if "citation" in inputs and (
+        not isinstance(inputs["citation"], str) or not inputs["citation"].strip()
+    ):
+        raise ValueError(f"{adapter}: citation must be nonempty text")
+    if adapter == "asd":
+        from acquire.asd import validate_level_scope
+
+        validate_level_scope(inputs)
+    return targets.lookup_inputs(inputs, one_per_target=one_per_target)
 
 
 def bind_inputs(source: str, inputs: dict, base: Path) -> dict:
     fields = load_adapter(source).FILE_FIELDS
-    return {
-        key: str((base / value).resolve()) if key in fields and isinstance(value, str) else value
+    bound = {
+        key: str((base / value).resolve())
+        if key in fields and isinstance(value, str | Path) and str(value).strip()
+        else value
         for key, value in inputs.items()
     }
+    bound = validate_inputs(source, bound, one_per_target=True)
+    for field in sorted((fields - {"species"}) & bound.keys()):
+        if not Path(bound[field]).is_file():
+            raise ValueError(f"{source}: {field} must reference an existing file: {bound[field]}")
+    if source == "webbook":
+        from acquire import webbook
+
+        # Every URL needs a native identifier. A query map is the complete
+        # lookup domain, including when a method applies to several states.
+        if "queries" in bound:
+            bound["species"] = [
+                {"id": state, "query": query} for state, query in bound.pop("queries").items()
+            ]
+        if not bound.get("species"):
+            raise ValueError("supply a CAS number or WebBook ID for each target in inputs.species")
+        for entry in bound["species"]:
+            webbook.url(entry.get("query") or entry["id"])
+    return bound

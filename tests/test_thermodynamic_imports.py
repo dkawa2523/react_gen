@@ -156,7 +156,7 @@ def test_nasa_source_internal_state_is_not_replaced_by_the_ground_request(
     original = source_species(tmp_path, target, name, **fields)
     content = original.read_bytes()
     result = operation.run("nasa", {"file": original, "species": [target]}, tmp_path / "import")
-    assert [(item.status, item.quantity) for item in result.attempts] == [
+    assert [(item.status, item.request.quantity) for item in result.attempts] == [
         ("not_supported", "thermochemical_model")
     ]
     snapshot = yamlio.load(result.artifacts["snapshot"].read_bytes())

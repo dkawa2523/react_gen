@@ -8,10 +8,10 @@ from quantity_helpers import calculation_payloads, consistency_claim, quantity_p
 
 from reactgen.assessment import (
     QuantityCalculation,
+    assess_energy_relation,
     assess_reaction_evidence,
-    assess_thermochemistry,
+    coefficient_assessment,
     evaluate,
-    kinetics_assessment,
 )
 from reactgen.case import Case, CollisionPair, Conditions, Limits, RequestedReaction, Screening
 from reactgen.chemistry import candidate_state, electron_state
@@ -101,12 +101,11 @@ def _energy_result(
     evidence = {state.id: catalog.state(state) for state in states}
     reaction_balance = checked_balance(reaction, candidates.states)
     _, matched_process = equation_assessment(reaction, candidates.states, reaction_balance)
-    return assess_thermochemistry(
+    return assess_energy_relation(
         reaction,
-        candidates,
+        candidates.states,
         evidence,
         ReactionEvidence(),
-        Conditions(),
         conservation=conservation_assessment(reaction, reaction_balance),
         process=matched_process,
     )
@@ -279,7 +278,7 @@ def test_nominal_gas_does_not_inherit_one_of_several_named_graphs(
         reference, internal = _endpoint_quantities(result, reaction)
         claim = _proposition(
             result.evaluation.reaction_assessments[reaction.id],
-            "collision_energy_necessary_condition",
+            "intrinsic_energy_balance",
         )
         # The correctly identified isomer retains its 0 K source value. The
         # molecular terms leave v/J unspecified, so that value does not fix
@@ -340,7 +339,8 @@ def test_charge_transfer_uses_named_ground_endpoint_in_both_energy_comparisons()
         conditions=Conditions(collision_pairs=(CollisionPair("Ar+", "O2", 1, "com"),)),
         limits=Limits(max_atoms=2, max_depth=1),
         screening=Screening(
-            processes=("ion:charge_exchange",), layers=("state", "energy", "thermochemistry")
+            processes=("ion:charge_exchange",),
+            layers=("state", "energy", "collision", "thermochemistry"),
         ),
     )
     catalog = EvidenceCatalog.load_paths((Path(__file__).parents[1] / "registry",))
@@ -355,26 +355,20 @@ def test_charge_transfer_uses_named_ground_endpoint_in_both_energy_comparisons()
     claims = result.evaluation.reaction_assessments[reaction.id]
     reference, internal = _endpoint_quantities(result, reaction)
     difference = quantity_payload(result.evaluation, reaction.id, "state_energy_difference_eV")
-    assert _proposition(claims, "collision_energy_necessary_condition").verdict == "unknown"
+    assert _proposition(claims, "intrinsic_energy_balance").verdict == "unknown"
     assert reference["status"] == "available"
     assert internal["status"] == "unavailable"
     assert difference.value == pytest.approx(-3.68991, abs=1e-5)
     # The independent reaction-level defect declaration is still missing.
-    assert claims["thermochemistry"].verdict == "unknown"
-    assert {need.quantity for need in claims["thermochemistry"].requirements} == {"delta_e_eV"}
+    assert claims["energy_relation"].verdict == "unknown"
+    assert {need.quantity for need in claims["energy_relation"].requirements} == {"delta_e_eV"}
 
-    thermal_only = replace(case, screening=replace(case.screening, layers=("thermochemistry",)))
+    thermal_only = replace(case, screening=replace(case.screening, layers=("energy",)))
     thermal = analyze(thermal_only, catalog)
-    resolve_quantity(
-        DataRequest(reaction.id, "state_energy_difference_eV"),
-        candidates=thermal.candidates,
-        evaluation=thermal.evaluation,
-        catalog=catalog,
-        conditions=thermal_only.conditions,
-    ).document()
+    thermal.query(DataRequest(reaction.id, "state_energy_difference_eV")).document()
     assert (
-        thermal.evaluation.reaction_assessments[reaction.id]["thermochemistry"]
-        == claims["thermochemistry"]
+        thermal.evaluation.reaction_assessments[reaction.id]["energy_relation"]
+        == claims["energy_relation"]
     )
     assert (
         quantity_payload(thermal.evaluation, reaction.id, "state_energy_difference_eV")
@@ -394,7 +388,8 @@ def test_penning_budget_uses_reviewed_ionization_energy_for_named_ground_product
         conditions=Conditions(collision_pairs=(CollisionPair("Ar@1s5", "SiH2", 1, "com"),)),
         limits=Limits(max_atoms=3, max_depth=1),
         screening=Screening(
-            processes=("neutral:penning_ionization",), layers=("state", "energy", "thermochemistry")
+            processes=("neutral:penning_ionization",),
+            layers=("state", "energy", "collision", "thermochemistry"),
         ),
         reactions=(RequestedReaction("Ar@1s5 + SiH2 -> Ar + SiH2+ + e", "penning_ionization"),),
     )
@@ -409,12 +404,12 @@ def test_penning_budget_uses_reviewed_ionization_energy_for_named_ground_product
     claims = result.evaluation.reaction_assessments[reaction.id]
     reference, internal = _endpoint_quantities(result, reaction)
     difference = quantity_payload(result.evaluation, reaction.id, "state_energy_difference_eV")
-    assert _proposition(claims, "collision_energy_necessary_condition").verdict == "unknown"
+    assert _proposition(claims, "intrinsic_energy_balance").verdict == "unknown"
     assert reference["status"] == "available"
     assert internal["status"] == "unavailable"
     # The Registry excitation has a center and explicitly lacks numerical uncertainty.
-    assert claims["thermochemistry"].verdict == "unknown"
-    assert {item.quantity for item in claims["thermochemistry"].requirements} == {
+    assert claims["energy_relation"].verdict == "unknown"
+    assert {item.quantity for item in claims["energy_relation"].requirements} == {
         "excitation_energy_eV.uncertainty"
     }
     assert difference.value == pytest.approx(-2.388355, abs=1e-5)
@@ -531,9 +526,7 @@ def test_elastic_energy_identity_is_checked_without_requiring_energy_data() -> N
     conditions = Conditions()
     requested = resolve_quantity(
         DataRequest(reaction.id, "delta_h_eV"),
-        candidates=candidates,
         evaluation=evaluate(candidates, catalog, conditions, layers=()),
-        catalog=catalog,
         conditions=conditions,
     ).document()
     assert (requested["status"], requested["value"]) == ("available", 0.0)
@@ -706,14 +699,12 @@ def _thermal_result(
     for quantity in quantities:
         resolve_quantity(
             DataRequest(reaction.id, quantity),
-            candidates=candidates,
             evaluation=evaluation,
-            catalog=catalog,
             conditions=conditions,
         ).document()
     return (
         evaluation.state_assessments[molecule.id]["thermochemistry"],
-        evaluation.reaction_assessments[reaction.id]["thermochemistry"],
+        evaluation.reaction_assessments[reaction.id]["energy_relation"],
         calculation_payloads(evaluation, reaction.id),
     )
 
@@ -905,7 +896,9 @@ def test_reviewed_numerical_data_does_not_establish_a_channel_assertion(unit: st
     reaction, dataset = _elastic_rate()
     evidence = ReactionEvidence(overlay_datasets=(replace(dataset, unit=unit),))
     channel = assess_reaction_evidence(reaction, evidence)
-    numerical = kinetics_assessment(data_use(reaction, evidence, Conditions(gas_temperature_K=300)))
+    numerical = coefficient_assessment(
+        data_use(reaction, evidence, Conditions(gas_temperature_K=300))
+    )
     assert channel.verdict == "unknown"
     assert channel.proposition == "channel_evidence_support"
     assert numerical.verdict == ("pass" if unit == "m3/s" else "fail")
@@ -925,7 +918,9 @@ def test_invalid_numerical_data_does_not_deny_an_explicit_reviewed_channel() -> 
     evidence = ReactionEvidence((record,), overlay_datasets=(replace(dataset, unit="s-1"),))
     assert assess_reaction_evidence(reaction, evidence).verdict == "pass"
     assert (
-        kinetics_assessment(data_use(reaction, evidence, Conditions(gas_temperature_K=300))).verdict
+        coefficient_assessment(
+            data_use(reaction, evidence, Conditions(gas_temperature_K=300))
+        ).verdict
         == "fail"
     )
 
@@ -944,7 +939,7 @@ def test_evaluation_forwards_numeric_selection_without_qualifying_channel_or_sta
         catalog,
         Conditions(gas_temperature_K=300),
         selection,
-        layers=("state", "kinetics", "reaction_evidence"),
+        layers=("state", "rate_coefficient", "reaction_evidence"),
     )
     assert quantity_payload(result, reaction.id, "rate_coefficient").dataset_id == second.id
     assert quantity_payload(result, reaction.id, "rate_coefficient").value == 2e-15

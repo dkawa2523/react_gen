@@ -27,10 +27,9 @@ class SourceCapabilities:
 
     @property
     def queryable(self) -> tuple[str, ...]:
-        from reactgen.quantities import REACTION_QUANTITIES, STATE_QUANTITIES
+        from reactgen.selection import STATE_QUANTITIES
 
-        supported = STATE_QUANTITIES | REACTION_QUANTITIES
-        return tuple(quantity for quantity in self.quantities if quantity in supported)
+        return tuple(quantity for quantity in self.quantities if quantity in STATE_QUANTITIES)
 
     @property
     def raw_only(self) -> tuple[str, ...]:
@@ -44,6 +43,7 @@ SOURCES = {
     ),
     "asd": SourceCapabilities(
         (
+            "electronic_state_assignment",
             "excitation_energy_eV",
             "lowest_excitation_energy_eV",
             "no_lower_e1_candidate_energy_eV",
@@ -73,6 +73,16 @@ def capabilities(source: str) -> SourceCapabilities | None:
     return SOURCES.get(source)
 
 
+def record_provider(source: str) -> str:
+    """Provenance name declared by an on-demand source's scientific records."""
+    return {
+        "asd": "nist_asd",
+        "webbook": "nist_webbook",
+        "atoms": "mendeleev",
+        "cccbdb": "nist_cccbdb",
+    }.get(source, source)
+
+
 def load_adapter(source: str) -> ModuleType:
     """Load only the selected executable adapter, never when listing capabilities."""
     if source not in SOURCES:
@@ -80,7 +90,7 @@ def load_adapter(source: str) -> ModuleType:
     return import_module(f"acquire.{source}")
 
 
-def supports(source: str, request: DataRequest) -> bool:
+def supports(source: str, request: DataRequest, inputs: dict | None = None) -> bool:
     """Whether this adapter can try to obtain the requested source declaration.
 
     This does not promise a matching entry, required conditions, review, or a
@@ -101,7 +111,9 @@ def supports(source: str, request: DataRequest) -> bool:
         if len(state.composition) != 1 or sum(state.composition.values()) != 1:
             return False
         if source == "asd":
-            return state.charge >= 0
+            from acquire.asd import supports_level_request
+
+            return supports_level_request(state, request, inputs)
         return (
             state.charge == 0
             and state.state.kind == "ground"
@@ -116,33 +128,51 @@ def supports(source: str, request: DataRequest) -> bool:
     return state.charge == 0 and state.state.kind == "ground"
 
 
-def source_catalog(path: Path) -> dict:
-    """Read access/rights declarations and attach the authoritative adapter capabilities."""
+def read_catalog(path: Path) -> dict:
+    """Read source access and provenance without loading quantity evaluation."""
     catalog = yamlio.load(path.read_text(encoding="utf-8"))
     if not isinstance(catalog, dict) or not isinstance(catalog.get("sources"), list):
         raise ValueError("source catalog must contain a sources list")
+    if "schema_version" in catalog and (
+        type(catalog["schema_version"]) is not int or catalog["schema_version"] != 3
+    ):
+        raise ValueError("unsupported source catalog schema_version (expected 3)")
     identifiers = set()
     for entry in catalog["sources"]:
-        identifier = catalog_identifier(entry)
+        identifier = _catalog_identifier(entry)
         if identifier in identifiers:
             raise ValueError(f"source catalog repeats source_id: {identifier}")
         identifiers.add(identifier)
+        if (
+            display := {"provides", "queryable", "raw_only", "executable", "record_provider"}
+            & entry.keys()
+        ):
+            raise ValueError(
+                f"source catalog {identifier}: adapter capabilities are generated: "
+                + ", ".join(sorted(display))
+            )
+    return catalog
+
+
+def source_catalog(path: Path) -> dict:
+    """Attach current adapter capabilities to the access and rights declarations."""
+    catalog = read_catalog(path)
+    for entry in catalog["sources"]:
+        identifier = entry["source_id"]
         capability = capabilities(identifier)
         if capability is not None:
-            if "provides" in entry and set(entry["provides"]) != set(capability.quantities):
-                raise ValueError(
-                    f"source catalog {identifier}: provides duplicates adapter capabilities"
-                )
             entry["provides"] = list(capability.quantities)
             entry["queryable"] = list(capability.queryable)
             entry["raw_only"] = list(capability.raw_only)
             entry["executable"] = True
+            if not capability.bulk:
+                entry["record_provider"] = record_provider(identifier)
         else:
             entry["executable"] = False
     return catalog
 
 
-def catalog_identifier(entry: object) -> str:
+def _catalog_identifier(entry: object) -> str:
     if not isinstance(entry, dict):
         raise ValueError("source catalog entries must be mappings")
     identifier = entry.get("source_id")
@@ -153,3 +183,25 @@ def catalog_identifier(entry: object) -> str:
         if value is not None and (not isinstance(value, str) or not value.strip()):
             raise ValueError(f"source catalog {identifier}: {name} must be nonempty text")
     return identifier
+
+
+def lookup_sources(catalog: dict, target: str, quantity: str) -> dict:
+    """Inspect run lookup capabilities without contacting sources or selecting evidence."""
+    from reactgen.selection import STATE_QUANTITIES
+
+    state = parse_state_id(target)
+    if state is None:
+        raise ValueError(f"expected a state ID for the lookup: {target}")
+    if quantity not in STATE_QUANTITIES:
+        raise ValueError(f"expected a state quantity for the lookup: {quantity}")
+    request = DataRequest(state.id, quantity)
+    return {
+        "request": request.document(),
+        "sources": [
+            entry
+            for entry in catalog["sources"]
+            if (adapter := capabilities(entry["source_id"])) is not None
+            and not adapter.bulk
+            and supports(entry["source_id"], request)
+        ],
+    }

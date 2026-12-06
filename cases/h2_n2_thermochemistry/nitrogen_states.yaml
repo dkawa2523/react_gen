@@ -1,0 +1,31 @@
+snapshot_version: 3
+kind: state_property
+records:
+  - species: N@ground
+    phase: gas
+    candidate_scope: reference_only
+    existence: confirmed
+    existence_source: The N I ground term is 2s2 2p3 4S (odd), J = 3/2.
+    method: evaluated
+    tier: reviewed
+    status: reviewed
+    review_scope: [state_existence]
+    source:
+      provider: NIST
+      citation: Handbook of Basic Atomic Spectroscopic Data, Energy Levels of Neutral Nitrogen
+      record_id: N I ground level
+      url: https://physics.nist.gov/PhysRefData/Handbook/Tables/nitrogentable5.htm
+  - species: N2@ground
+    phase: gas
+    candidate_scope: reference_only
+    existence: confirmed
+    existence_source: Spectroscopic constants identify the X singlet Sigma g+ ground state of molecular nitrogen.
+    method: evaluated
+    tier: reviewed
+    status: reviewed
+    review_scope: [state_existence]
+    source:
+      provider: NIST
+      citation: Huber and Herzberg, Constants of Diatomic Molecules, NIST Chemistry WebBook (SRD 69), nitrogen
+      record_id: N2 X ground electronic state
+      url: https://webbook.nist.gov/cgi/cbook.cgi?ID=C7727379&Mask=1000

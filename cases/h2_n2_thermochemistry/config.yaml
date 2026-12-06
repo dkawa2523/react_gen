@@ -1,0 +1,64 @@
+case:
+  gases: [H2, N2]
+  thermochemical_reference: {temperature_K: 500, standard_pressure_Pa: 100000}
+  explicit_reactions:
+    - {equation: 'H2 -> 2 H', process: dissociation}
+    - {equation: 'N2 -> 2 N', process: dissociation}
+exploration:
+  families: [neutral]
+  processes: [dissociation]
+  limits: {max_depth: 1, max_atoms: 2}
+calculations:
+  thermal:
+    inputs:
+      model: {method: hf, basis: cc-pvdz}
+  states:
+    H:
+      atoms: [H]
+      geometry: [[0, 0, 0]]
+      units: angstrom
+      electronic_state: ground 2S
+      multiplicity: 2
+      symmetry_number: 1
+      electronic_degeneracy: 2
+    H2:
+      atoms: [H, H]
+      geometry: [[0, 0, -0.37], [0, 0, 0.37]]
+      units: angstrom
+      electronic_state: X 1Sigma_g+
+      multiplicity: 1
+      symmetry_number: 2
+      electronic_degeneracy: 1
+    N:
+      atoms: [N]
+      geometry: [[0, 0, 0]]
+      units: angstrom
+      electronic_state: ground 4S
+      multiplicity: 4
+      symmetry_number: 1
+      electronic_degeneracy: 4
+    N2:
+      atoms: [N, N]
+      geometry: [[0, 0, -0.55], [0, 0, 0.55]]
+      units: angstrom
+      electronic_state: X 1Sigma_g+
+      multiplicity: 1
+      symmetry_number: 2
+      electronic_degeneracy: 1
+assessments:
+  configure:
+    thermochemistry:
+      methods:
+        - quantity: [delta_h_standard_eV, delta_g_eV]
+          reference: {local: true, providers: [NASA]}
+          calculation: {operation: thermal}
+          judge_by: reference
+        - quantity: [delta_h_standard_eV, delta_g_eV]
+          target: 'H2 -> 2 H'
+          calculation:
+            inputs: {model: {basis: aug-cc-pvdz}}
+          judge_by: calculation
+data: {initial: [../../registry, nitrogen_states.yaml]}
+delivery:
+  quantities: {per_reaction: [standard_thermochemistry_pair]}
+output: {directory: work/thermochemistry}

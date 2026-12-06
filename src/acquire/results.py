@@ -20,7 +20,6 @@ class Acquired:
     records: list[dict] = field(default_factory=list)
     failures: dict[tuple[str, str | None], tuple[str, str]] = field(default_factory=dict)
     targets: list[str] = field(default_factory=list)
-    messages: list[str] = field(default_factory=list)
     raw: snapshot.RawInput | None = None
     pages: tuple[snapshot.RawInput, ...] = ()
     artifacts: dict[str, Path] = field(default_factory=dict)
@@ -80,37 +79,42 @@ def record_quantities(record: dict, kind: str) -> set[str]:
         found.add("thermochemical_model")
     if "structure_identity" in record.get("review_scope", ()):
         found.add("structure_identity")
+    if record.get("term") and "electronic_state_assignment" in record.get("review_scope", ()):
+        found.add("electronic_state_assignment")
     if record.get("reaction"):
         found.add(record.get("kind", kind))
     return found
 
 
 def http_originals(
-    transfers: tuple[http.Response, ...], provider: str, primary: snapshot.RawInput | None = None
+    transfers: tuple[http.Response, ...],
+    provider: str,
+    originals: tuple[snapshot.RawInput, ...] = (),
 ) -> tuple[tuple[snapshot.RawInput, ...], list[dict]]:
+    """Point each HTTP attempt at an existing original or stage its additional bytes once."""
+    stored = dict(originals)
     pages: list[snapshot.RawInput] = []
     attempts = []
     for transfer in transfers:
         for attempt in transfer.attempts:
             entry = attempt.document()
             if attempt.body is not None:
-                name = (
-                    primary[1]["input_name"]
-                    if primary is not None and primary[0] == attempt.body
-                    else "http-response.bin"
-                )
-                raw, acquisition = snapshot.raw_input(name, attempt.body)
+                location = stored.get(attempt.body)
+                if location is None:
+                    raw, location = snapshot.raw_input("http-response.bin", attempt.body)
+                    pages.append((raw, location))
+                    stored[raw] = location
+                acquisition = {key: location[key] for key in ("input_name", "raw_path", "sha256")}
                 acquisition["source_manifest"] = {
                     "provider": provider,
                     "requested_url": attempt.url,
                     "final_url": attempt.final_url or attempt.url,
                     "retrieved_at": attempt.started_at,
-                    "file": name,
+                    "file": location["input_name"],
                     "sha256": acquisition["sha256"],
                     "http_status": attempt.status,
                 }
                 entry["acquisition"] = acquisition
-                pages.append((raw, acquisition))
             attempts.append(entry)
     return tuple(pages), attempts
 
@@ -133,7 +137,6 @@ def finish(out: Path, source: str, data: Acquired, attempts: tuple[DataAttempt, 
             {
                 "source": source,
                 "attempts": [item.document() for item in attempts],
-                "messages": data.messages,
             },
             sort_keys=False,
             allow_unicode=True,

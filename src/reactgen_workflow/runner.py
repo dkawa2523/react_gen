@@ -4,27 +4,33 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 
-from acquire import http
+from acquire import http, targets
 from acquire.operation import execute_job as acquire_job
 from acquire.operation import prepare_jobs as prepare_acquisition
-from acquire.sources import supports as acquisition_supports
 from reactgen import RUN_MANIFEST_VERSION, adopt, export, yamlio
 from reactgen.chemistry import parse_state_id
-from reactgen.data_requests import DataAttempt, DataRequest, DataResult, PreparedJob
+from reactgen.data_requests import (
+    DataAttempt,
+    DataRequest,
+    DataResult,
+    PreparedJob,
+    required_operation_satisfied,
+)
 from reactgen.evidence import EvidenceCatalog
 from reactgen.output import require_empty_output
-from reactgen.selection import NUMERICAL_QUANTITIES
 from reactgen.structure import physical_state_id
-from reactgen.views import view
+from reactgen.view_request import ViewSelectionError
+from reactgen.views import publish_view
 from reactgen_compute.operations import CalculationProcessError as CalculationProcessError
+from reactgen_compute.resolver import CompletedOutputs
 from reactgen_compute.resolver import execute_job as calculate_job
 from reactgen_compute.resolver import prepare_jobs as prepare_calculation
-from reactgen_compute.resolver import supports as calculation_supports
-from reactgen_workflow import work
+from reactgen_workflow import state_inputs, work
+from reactgen_workflow.assessment_methods import AssessmentMethod
 from reactgen_workflow.config import Config, Provider
 from reactgen_workflow.produced_evidence import ProducedEvidence
 
@@ -80,70 +86,103 @@ def _resolve(
     coverage: dict[tuple[str, str], DataAttempt],
     report: dict,
 ) -> work.Work:
-    executions: dict[tuple[str, str], tuple[DataResult, str | None]] = {}
+    executions: dict[tuple[str | None, str], tuple[DataResult, str | None, dict]] = {}
+    computed = CompletedOutputs()
     attempted: dict[tuple[str, str], str] = {}
     pending: dict[tuple[str, str], dict] = {}
+    used_assignments: set[str] = set()
+    groups = _provider_groups(config.providers)
     while True:
         changed = False
-        for provider in config.providers:
-            if not provider.enabled:
+        for group in groups:
+            provider = group[0]
+            assigned = [(r, op) for op in group for r in work.needed(current, op)]
+            if not assigned:
                 continue
-            requested = work.needed(current, always=provider.when == "always")
-            if not requested:
-                continue
-            requests = tuple(request for request in requested if _supports(provider, request))
-            unsupported = tuple(
-                DataAttempt(
-                    request,
-                    "not_supported",
-                    (
-                        "match collision datasets to the saved physical result separately; "
-                        "numerical matching does not update physical-analysis evidence"
-                        if request.quantity in NUMERICAL_QUANTITIES
-                        else "provider does not supply this physical target and quantity"
-                    ),
-                    provider.source or provider.operation,
-                )
-                for request in requested
-                if not _supports(provider, request)
+            required_by_owner = {op.id: current.required_requests(op) for op in group}
+            owners = {r.key: op for r, op in assigned}
+            jobs, blocked = _prepare_pending(
+                provider,
+                tuple(request for request, _ in assigned),
+                current,
+                attempted,
+                owners,
+                computed,
             )
-            jobs, blocked = (
-                _prepare_pending(provider, requests, current, attempted) if requests else ((), ())
-            )
-            for attempt in (*unsupported, *blocked):
-                coverage[provider.id, attempt.request.key] = attempt
-                pending[provider.id, attempt.request.key] = {
-                    "id": provider.id,
-                    "operation": provider.operation,
-                    "when": provider.when,
+            for attempt in blocked:
+                owner = owners[attempt.request.key]
+                required = required_by_owner[owner.id]
+                coverage[owner.id, attempt.request.key] = attempt
+                pending[owner.id, attempt.request.key] = {
+                    "id": owner.id,
+                    "operation": owner.operation,
+                    **_method_origin(owner, required.get(attempt.request.key)),
+                    "when": "always" if attempt.request.key in required else owner.when,
                     "status": "blocked",
                     "attempts": [attempt.document()],
                 }
             for job in jobs:
-                identifier = provider.id, job.key
-                if identifier not in executions:
-                    executions[identifier] = _produce(config, provider, job, report)
-                produced, digest = executions[identifier]
+                used_assignments.update(state_inputs.used_targets(job))
+                identifier = (provider.id if provider.operation == "acquire" else None, job.key)
+                cached = executions.get(identifier)
+                if cached is None or (
+                    provider.operation == "acquire"
+                    and set(job.outputs) - {a.output for a in cached[0].attempts}
+                ):
+                    owner = owners[job.requests[0].key]
+                    cached = _produce(config, owner, job, report, required_by_owner[owner.id])
+                    executions[identifier] = cached
+                    computed.remember(job, cached[0])
+                produced, digest, row = cached
                 result = produced.bind(job)
-                evaluated = _refresh(config, initial, supplied, current, result, digest)
+                _record_bindings(row, result, owners)
+                row["status"] = produced.status
+                evaluated = _refresh(config, initial, supplied, current, result, digest, provider)
                 changed |= evaluated is not current
                 current = evaluated
                 for attempt in result.attempts:
-                    coverage[provider.id, attempt.request.key] = attempt
-                    pending.pop((provider.id, attempt.request.key), None)
-                    report["coverage"].setdefault(provider.id, {})[attempt.request.key] = {
+                    owner = owners[attempt.request.key]
+                    coverage[owner.id, attempt.request.key] = attempt
+                    pending.pop((owner.id, attempt.request.key), None)
+                    report["coverage"].setdefault(owner.id, {})[attempt.request.key] = {
                         "request": attempt.request.document(),
                         "job": job.key,
                         "output": attempt.output,
+                        "required": attempt.request.key in required_by_owner[owner.id],
                     }
                 attempted.update(
-                    ((provider.id, request.key), input_key)
+                    ((owners[request.key].id, request.key), input_key)
                     for request, input_key in zip(job.requests, job.input_keys, strict=True)
                 )
                 _save(config.output / "run.yaml", report)
         if not changed:
+            state_inputs.retain_assignments(used_assignments, current.analysis)
             report["preparation"] = _current_preparation(config, current, pending, coverage)
             return current
+
+
+def _provider_groups(providers: tuple[Provider, ...]) -> list[list[Provider]]:
+    """Pass compatible requested RRHO outputs to the shared endpoint calculation."""
+    groups: list[list[Provider]] = []
+    for provider in providers:
+        if not provider.enabled:
+            continue
+        if provider.operation == "compute.thermal" and provider.method is not None:
+            for group in groups:
+                other = group[0]
+                if (
+                    other.operation == provider.operation
+                    and other.method is not None
+                    and other.inputs == provider.inputs
+                    and other.resources == provider.resources
+                ):
+                    group.append(provider)
+                    break
+            else:
+                groups.append([provider])
+        else:
+            groups.append([provider])
+    return groups
 
 
 def _refresh(
@@ -153,15 +192,34 @@ def _refresh(
     current: work.Work,
     result: DataResult,
     digest: str | None,
+    provider: Provider,
 ) -> work.Work:
-    if not supplied.add(result, digest):
+    routed_calculation = provider.method is not None
+    if not supplied.add(result, digest, bind_calculation=routed_calculation):
         return current
-    delta = EvidenceCatalog.from_snapshot(supplied.document(), config.output)
-    catalog = EvidenceCatalog.combine((initial, delta))
-    return (
-        work.evaluate(config, catalog)
-        if catalog.fingerprint != current.catalog.fingerprint
-        else current
+    catalog = supplied.catalog_with(initial)
+    if catalog.fingerprint == current.catalog.fingerprint and not routed_calculation:
+        return current
+    pins = supplied.calculation_records()
+    if not pins:
+        return work.evaluate(config, catalog)
+    selection = config.case.data_selection
+    current_selection = current.analysis.evaluation.data_selection
+    if current_selection is None:
+        raise ValueError("a configured calculation requires a scientific judgment policy")
+    exact = [
+        (request, policy)
+        for request, policy in selection.requests
+        if current.analysis.bind_request(request).key not in pins
+    ]
+    for request, refs in pins.values():
+        policy = current_selection.for_request(request)
+        if policy is None or not policy.judge_by:
+            raise ValueError("calculation was scheduled without its scientific judgment policy")
+        exact.append((request, replace(policy, calculation_records=refs)))
+    selection = replace(selection, requests=tuple(exact))
+    return work.evaluate(
+        replace(config, case=replace(config.case, data_selection=selection)), catalog
     )
 
 
@@ -172,29 +230,25 @@ def _current_preparation(
     coverage: dict[tuple[str, str], DataAttempt],
 ) -> list[dict]:
     """Keep only outstanding data work or an independently required operation."""
-    requests = current.requests | current.forced_requests
-    providers = {provider.id: provider for provider in config.providers}
+    required = {
+        provider.id: current.required_requests(provider)
+        for provider in config.providers
+        if provider.enabled
+    }
     preparation = []
     for (provider_id, key), row in pending.items():
-        if key not in requests:
+        if key not in current.operation_requests.get(provider_id, {}):
             continue
-        provider = providers[provider_id]
-        if current.analysis.quantity_results[key].status in {"available", "not_applicable"} and (
-            not _forced_execution_required(provider, requests[key], coverage)
-        ):
+        attempt = coverage[provider_id, key]
+        if attempt.status == "not_supported" and required[provider_id].get(key) is None:
+            continue
+        if key not in required[provider_id] and current.analysis.quantity_results[key].status in {
+            "available",
+            "not_applicable",
+        }:
             continue
         preparation.append(row)
     return preparation
-
-
-def _forced_execution_required(
-    provider: Provider, request: DataRequest, coverage: dict[tuple[str, str], DataAttempt]
-) -> bool:
-    """An operation's authoritative outcome refines its coarse dispatch capability."""
-    if not provider.enabled or provider.when != "always":
-        return False
-    attempt = coverage.get((provider.id, request.key))
-    return attempt is None or attempt.status != "not_supported"
 
 
 def _prepare_pending(
@@ -202,74 +256,84 @@ def _prepare_pending(
     requests: tuple[DataRequest, ...],
     current: work.Work,
     attempted: dict[tuple[str, str], str],
+    owners: dict[str, Provider],
+    computed: CompletedOutputs,
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
     jobs, blocked = _prepare(provider, requests, current)
-    declared = {request.key for job in jobs for request in job.requests}
-    pending = {
-        request.key
-        for job in jobs
-        for request, input_key in zip(job.requests, job.input_keys, strict=True)
-        if attempted.get((provider.id, request.key)) != input_key
-    }
-    if pending == declared:
-        return jobs, blocked
-    # Rebuild a shared batch using only requests whose scientific inputs have
-    # not been executed. A partial failure is not an instruction to recompute
-    # the same failed endpoint in a smaller batch.
-    remaining = tuple(request for request in requests if request.key in pending)
-    fresh, unavailable = _prepare(provider, remaining, current) if remaining else ((), ())
-    return fresh, (*blocked, *unavailable)
+    reused: dict[PreparedJob, list[tuple[DataRequest, str, str]]] = {}
+    while jobs:
+        remaining = []
+        narrowed = False
+        for job in jobs:
+            for request, slot, key in zip(job.requests, job.outputs, job.input_keys, strict=True):
+                if attempted.get((owners[request.key].id, request.key)) == key:
+                    narrowed = True
+                elif previous := computed.find(job.operation, key, slot):
+                    original, original_slot = previous
+                    reused.setdefault(original, []).append((request, original_slot, key))
+                    narrowed = True
+                else:
+                    remaining.append(request)
+        if not narrowed:
+            break
+        # Preparing the residual batch keeps completed and failed calculations
+        # out of its endpoint inputs. A state point can also become independent
+        # when its enclosing reaction was removed from this batch.
+        jobs, pending = _prepare(provider, tuple(remaining), current) if remaining else ((), ())
+        blocked = (*blocked, *pending)
+    bindings = []
+    for original, entries in reused.items():
+        bindings.append(
+            PreparedJob(
+                original.operation,
+                original.payload,
+                tuple(r for r, _, _ in entries),
+                tuple(slot for _, slot, _ in entries),
+                original.resources,
+                tuple(key for _, _, key in entries),
+            )
+        )
+    return (*bindings, *jobs), blocked
 
 
 def _prepare(
     provider: Provider, requests: tuple[DataRequest, ...], current: work.Work
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
     if provider.operation == "acquire":
-        inputs = dict(provider.inputs)
-        if isinstance(inputs.get("queries"), dict):
-            aliases = current.analysis.target_aliases
-            queries: dict[str, str] = {}
-            for key, value in inputs["queries"].items():
-                state = parse_state_id(key) if isinstance(key, str) else None
-                target = state.id if state is not None else key
-                target = aliases.get(target, target)
-                if target in queries and queries[target] != value:
-                    raise ValueError(f"conflicting queries for the same physical target: {target}")
-                queries[target] = value
-            inputs["queries"] = queries
+        inputs = targets.bind_aliases(provider.inputs, current.analysis.target_aliases)
         return prepare_acquisition(provider.source or "", requests, inputs)
-    return prepare_calculation(
+    inputs, active, missing = state_inputs.bind(
+        provider, requests, _calculation_inputs(provider.inputs, current), current.analysis
+    )
+    jobs, blocked = prepare_calculation(
         provider.operation.removeprefix("compute."),
-        requests,
-        _calculation_inputs(provider.inputs, current),
+        active,
+        inputs,
         provider.resources,
         candidates=current.analysis.candidates.reactions,
     )
-
-
-def _supports(provider: Provider, request: DataRequest) -> bool:
-    # This loop enriches physical knowledge and re-analyzes it. Collision
-    # datasets belong to the subsequent matching step: merging them here can
-    # change candidates or energy claims through their parent declarations.
-    if request.quantity in NUMERICAL_QUANTITIES:
-        return False
-    if provider.operation == "acquire":
-        return acquisition_supports(provider.source or "", request)
-    return calculation_supports(
-        provider.operation.removeprefix("compute."),
-        request,
-    )
+    return jobs, (*missing, *blocked)
 
 
 def _produce(
-    config: Config, provider: Provider, job: PreparedJob, report: dict
-) -> tuple[DataResult, str | None]:
+    config: Config,
+    provider: Provider,
+    job: PreparedJob,
+    report: dict,
+    required: dict[str, AssessmentMethod | None],
+) -> tuple[DataResult, str | None, dict]:
     number = 1 + sum(row["id"] == provider.id for row in report["providers"])
     directory = config.output / "providers" / provider.id / str(number)
+    bindings = {required.get(request.key) for request in job.requests}
+    method = bindings.pop() if len(bindings) == 1 else None
     row = {
         "id": provider.id,
         "operation": provider.operation,
-        "when": provider.when,
+        **({"source": provider.source} if provider.source else {}),
+        **_method_origin(provider, method),
+        "when": "always"
+        if all(request.key in required for request in job.requests)
+        else provider.when,
         "status": "running",
         "job": job.document(),
     }
@@ -277,12 +341,35 @@ def _produce(
     _save(config.output / "run.yaml", report)
     execute = acquire_job if provider.operation == "acquire" else calculate_job
     result = execute(job, directory)
-    bound = result.bind(job)
-    row["attempts"] = [attempt.document() for attempt in bound.attempts]
     artifacts = {name: _artifact(path, config.output) for name, path in result.artifacts.items()}
     row["artifacts"] = artifacts
-    row["status"] = result.status
-    return result, artifacts.get("snapshot", {}).get("sha256")
+    return result, artifacts.get("snapshot", {}).get("sha256"), row
+
+
+def _record_bindings(row: dict, result: DataResult, owners: dict[str, Provider]) -> None:
+    """Keep one execution receipt and every operation's actual use of its outputs."""
+    by_provider = row.setdefault("provider_requests", {})
+    attempts = row.setdefault("attempts", [])
+    previous = {owner: set(keys) for owner, keys in by_provider.items()}
+    recorded = {key for keys in previous.values() for key in keys}
+    for attempt in result.attempts:
+        key = attempt.request.key
+        owner = owners[key].id
+        if key not in previous.get(owner, ()):
+            by_provider.setdefault(owner, []).append(key)
+        if key not in recorded:
+            attempts.append(attempt.document())
+
+
+def _method_origin(provider: Provider, method: AssessmentMethod | None = None) -> dict:
+    method = provider.method or method
+    if method is None:
+        return {}
+    return {"layer": method.layer, "route": _method_route(provider)}
+
+
+def _method_route(provider: Provider) -> str:
+    return "calculation" if provider.method is not None else "reference"
 
 
 def _calculation_inputs(inputs: dict, current: work.Work) -> dict:
@@ -352,7 +439,8 @@ def _fresh_output(config: Config) -> None:
 
 
 def _initial_report(config: Config, current: work.Work) -> dict:
-    original = config.output / "config.yaml"
+    original = config.output / "inputs" / "config.yaml"
+    original.parent.mkdir(parents=True, exist_ok=True)
     original.write_bytes(config.raw)
     inputs = []
     for index, (source, raw) in enumerate(config.input_files.items(), 1):
@@ -381,7 +469,7 @@ def _finish(
     coverage: dict[tuple[str, str], DataAttempt],
     supplied: ProducedEvidence,
 ) -> None:
-    canonical = config.output / "result" / "result.yaml"
+    canonical = config.output / "candidates" / "result.yaml"
     publication_error = None
     try:
         payload = export.write(canonical.parent, current.analysis)
@@ -402,7 +490,9 @@ def _finish(
                 _finish_report(config, current, report, coverage)
         if publication_error is not None:
             raise publication_error
-        _write_views(config, payload)
+        export.write_selection_tables(config.output, payload)
+        export.write_family_tables(config.output / "families", payload)
+        _write_views(config, payload, report)
         _save(config.output / "run.yaml", report)
     except OSError as error:
         for row in report["persistence"]:
@@ -415,7 +505,7 @@ def _finish(
 
 def _publish_supplement(snapshot: Path, supplied: ProducedEvidence) -> str:
     try:
-        document = supplied.document(recheck_originals=True)
+        document = supplied.document()
     except ValueError as error:
         raise OSError(f"cannot publish the evidence supplement: {error}") from error
     return _save(snapshot, document)
@@ -428,38 +518,163 @@ def _finish_report(
     coverage: dict[tuple[str, str], DataAttempt],
 ) -> None:
     report["final_evidence_fingerprint"] = current.catalog.fingerprint
+    report["operation_activity"] = _operation_activity(config, current, report, coverage)
+    if current.method_requests:
+        aliases = current.analysis.target_aliases
+        report["assessment_methods"] = [
+            {
+                "layer": rule.layer,
+                "quantity": rule.quantity,
+                **({"target": aliases.get(rule.target, rule.target)} if rule.target else {}),
+                **(
+                    {"related_state": aliases.get(rule.related_state, rule.related_state)}
+                    if rule.related_state
+                    else {}
+                ),
+                "judge_by": rule.judge_by,
+                **(
+                    {"reference": "loaded_records"}
+                    if rule.reference_enabled and not rule.reference_provider
+                    else {}
+                ),
+                **(
+                    {"reference_provider": rule.reference_provider}
+                    if rule.reference_provider
+                    else {}
+                ),
+                **(
+                    {"reference_providers": list(rule.reference_providers)}
+                    if rule.reference_providers is not None
+                    else {}
+                ),
+                **(
+                    {"calculation_provider": rule.calculation_provider}
+                    if rule.calculation_provider
+                    else {}
+                ),
+                "request_keys": sorted(requests),
+                **({"reason": reason} if (reason := current.method_scope_reason(rule)) else {}),
+            }
+            for rule, requests in current.method_requests.items()
+        ]
     report["completion"] = {
         **current.delivery.completion,
         "generation": current.analysis.candidates.complete,
         "persistence": all(row["status"] == "completed" for row in report["persistence"]),
         "forced_providers": all(
-            (attempt := coverage.get((provider.id, request.key))) is not None
-            and attempt.status == "produced"
+            current.method_scope_reason(rule) != "no_matching_stage_quantity"
+            for rule in current.method_requests
+            if rule.reference_provider or rule.calculation_provider
+        )
+        and all(
+            (attempt := coverage.get((provider.id, key))) is not None
+            and required_operation_satisfied(
+                attempt.status,
+                _method_route(provider) if method else None,
+                method.judge_by if method else None,
+            )
             for provider in config.providers
-            if provider.enabled and provider.when == "always"
-            for request in work.needed(current, always=True)
-            if _forced_execution_required(provider, request, coverage)
+            if provider.enabled
+            for key, method in current.required_requests(provider).items()
         ),
     }
     report["status"] = "complete" if all(report["completion"].values()) else "incomplete"
 
 
-def _write_views(config: Config, payload: dict) -> None:
-    for index, options in enumerate(config.views, 1):
-        destination = config.output / "views" / str(index)
-        if options["kind"] == "dnt":
-            export.write_dnt(destination, payload, scope="delivered")
-        else:
-            query = {key: value for key, value in options.items() if key != "kind"}
-            if "seeds" in query:
-                query["seeds"] = tuple(query["seeds"])
-            view(
-                payload,
-                destination,
-                options["kind"],
-                scope="delivered",
-                **query,
-            )
+def _operation_activity(
+    config: Config,
+    current: work.Work,
+    report: dict,
+    coverage: dict[tuple[str, str], DataAttempt],
+) -> list[dict]:
+    """Account for configured operations even when there was no job to execute."""
+    activity = []
+    for provider in config.providers:
+        requests = current.operation_requests.get(provider.id, {})
+        mandatory = (
+            {
+                key
+                for key, method in current.required_requests(provider).items()
+                if method is not None
+            }
+            if provider.enabled
+            else set()
+        )
+        jobs = [row for row in report["providers"] if provider.id in row["provider_requests"]]
+        executed = {
+            current.analysis.bind_request(DataRequest(**binding["request"])).key
+            for binding in report["coverage"].get(provider.id, {}).values()
+        }
+        matched = executed | mandatory
+        available = set()
+        for key, request in requests.items():
+            attempt = coverage.get((provider.id, key))
+            if attempt is not None and attempt.status == "not_supported":
+                continue
+            subject = current.analysis.bind_request(request).key
+            matched.add(subject)
+            if (
+                not attempt
+                and subject not in executed
+                and current.analysis.quantity_results[key].status == "available"
+            ):
+                available.add(subject)
+        blocked = sum(
+            len(row["attempts"]) for row in report["preparation"] if row["id"] == provider.id
+        )
+        activity.append(
+            {
+                "id": provider.id,
+                "operation": provider.operation,
+                **({"source": provider.source} if provider.source else {}),
+                "status": _activity_status(
+                    provider.enabled, len(jobs), blocked, len(matched), len(available)
+                ),
+                "matched_requests": len(matched),
+                "already_available": len(available),
+                "jobs": len(jobs),
+                "blocked": blocked,
+            }
+        )
+    return activity
+
+
+def _activity_status(enabled: bool, jobs: int, blocked: int, matched: int, available: int) -> str:
+    if not enabled:
+        return "disabled"
+    if jobs:
+        return "attempted"
+    if blocked:
+        return "preparation_required"
+    if not matched:
+        return "no_matching_request"
+    return "already_available" if available == matched else "not_required"
+
+
+def _write_views(config: Config, payload: dict, report: dict) -> None:
+    source = report["artifacts"]["result"]["sha256"]
+    failures = []
+    for entry in config.views:
+        kind = entry["kind"]
+        options = {k: v for k, v in entry.items() if k != "kind"}
+        try:
+            if kind == "dnt":
+                (inputs, *_), _pairs = export.publish_dnt(
+                    payload, options, config.output / "candidates", config.output
+                )
+                report.setdefault("dnt", []).append(
+                    {"selection": options, **_artifact(inputs, config.output)}
+                )
+            else:
+                output = publish_view(payload, config.output, kind, options, source)
+                result = {"kind": kind, "omissions": output.omissions}
+                if output.path:
+                    result.update(_artifact(output.path, config.output))
+                report.setdefault("figures", []).append(result)
+        except (OSError, ViewSelectionError) as error:
+            failures.append(f"output.views {entry}: {error}")
+    if failures:
+        raise OSError("\n".join(failures))
 
 
 def _artifact(path: Path, root: Path) -> dict[str, str]:

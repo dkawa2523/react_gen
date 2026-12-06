@@ -7,7 +7,7 @@ from pathlib import Path
 
 from reactgen import yamlio
 from reactgen.balance import mass_inventory
-from reactgen.calculation_inputs import Model
+from reactgen.calculation_inputs import Model, state_input_mapping
 from reactgen.case import RequestedReaction
 from reactgen.chemistry import parse_state_id
 from reactgen.data_requests import DataAttempt, DataRequest, PreparedJob
@@ -16,6 +16,7 @@ from reactgen.model import ReactionCandidate, StateCandidate
 from reactgen.scientific_assets import sha256_file
 from reactgen.structure import physical_state_id
 from reactgen_compute import endpoints, seeds
+from reactgen_compute.states import validate_state_fields
 
 INPUT_FIELDS = frozenset(
     {"model", "electronic_model", "optimization_coordinates", "states", "atomic_references"}
@@ -28,6 +29,40 @@ class RequestUnavailable(ValueError):
     def __init__(self, reason: str, status: str = "not_supported") -> None:
         super().__init__(reason)
         self.status = status
+
+
+def validate_model_inputs(inputs: dict) -> None:
+    for name in ("model", "electronic_model"):
+        if name in inputs:
+            Model.declared_fields(inputs[name])
+    endpoints.optimization_coordinates(inputs)
+
+
+def declared_states(inputs: dict) -> dict[str, dict]:
+    states = state_input_mapping(inputs.get("states", {}))
+    result = {}
+    for identifier, value in states.items():
+        if not isinstance(value, dict):
+            raise ValueError(f"{identifier}: calculation state settings must be a mapping")
+        result[identifier] = value
+    return result
+
+
+def validate_molecular_inputs(inputs: dict) -> None:
+    validate_model_inputs(inputs)
+    for identifier, value in declared_states(inputs).items():
+        validate_state_fields(identifier, value)
+
+
+def validate_inputs(inputs: dict) -> None:
+    yamlio.mapping(inputs, "endpoint inputs", set(INPUT_FIELDS))
+    validate_molecular_inputs(inputs)
+    if "atomic_references" in inputs:
+        if not isinstance(inputs["atomic_references"], list):
+            raise ValueError("atomic_references must list 0 K atomic formation references")
+        for entry in inputs["atomic_references"]:
+            _reference_atom(entry)
+            endpoints.atomic_reference_property(entry)
 
 
 def read_requests(document: object) -> tuple[tuple[DataRequest, ...], dict[str, ReactionCandidate]]:
@@ -51,7 +86,7 @@ def read_requests(document: object) -> tuple[tuple[DataRequest, ...], dict[str, 
     return requests, candidates
 
 
-def _project(
+def endpoint_projection(
     request: DataRequest, inputs: dict, candidates: Mapping[str, ReactionCandidate]
 ) -> dict:
     """Bind one supported 0 K quantity to its declared model and state inputs."""
@@ -122,7 +157,12 @@ def _reaction_quantity(
     result = {"quantity": quantity, "reaction": f"{left} -> {right}", "process": reaction.process}
     if reaction.stabilization is not None:
         result["stabilization"] = reaction.stabilization
-    if not endpoints.reaction_quantity(quantity, result).coefficients:
+    try:
+        endpoint = endpoints.reaction_quantity(quantity, result)
+    except ValueError as error:
+        # The scientific quantity owns the balance and dissociation domain.
+        raise RequestUnavailable(str(error)) from error
+    if not endpoint.coefficients:
         raise RequestUnavailable(
             "this reaction has no distinct material endpoint difference to compute"
         )
@@ -165,16 +205,7 @@ def _select_atomic_references(state: StateCandidate, references: list) -> list[d
     remaining = inventory.copy()
     selected = []
     for entry in references:
-        identifier = entry.get("state") if isinstance(entry, dict) else None
-        atom = parse_state_id(identifier) if isinstance(identifier, str) else None
-        if (
-            atom is None
-            or atom.charge
-            or atom.phase != "gas"
-            or atom.state.kind != "ground"
-            or sum(atom.composition.values()) != 1
-        ):
-            raise ValueError("atomic_references must name their physical atomic states")
+        atom = _reference_atom(entry)
         atomic_inventory = mass_inventory(atom)
         if atomic_inventory is None:
             continue
@@ -196,6 +227,20 @@ def _select_atomic_references(state: StateCandidate, references: list) -> list[d
     return selected
 
 
+def _reference_atom(entry: object) -> StateCandidate:
+    identifier = entry.get("state") if isinstance(entry, dict) else None
+    atom = parse_state_id(identifier) if isinstance(identifier, str) else None
+    if (
+        atom is None
+        or atom.charge
+        or atom.phase != "gas"
+        or atom.state.kind != "ground"
+        or sum(atom.composition.values()) != 1
+    ):
+        raise ValueError("atomic_references must name their physical atomic states")
+    return atom
+
+
 def _charge_partner(request: DataRequest, inputs: dict) -> str:
     state = parse_state_id(request.target)
     choices = []
@@ -214,19 +259,22 @@ def _charge_partner(request: DataRequest, inputs: dict) -> str:
     return choices[0]
 
 
+def endpoint_targets(quantity: dict) -> set[str]:
+    if quantity["quantity"] in endpoints.REACTION_VALUES:
+        return set(endpoints.reaction_quantity(quantity["quantity"], quantity).coefficients)
+    needed = {quantity["state"]}
+    needed.update(entry["state"] for entry in quantity.get("atomic_references", []))
+    if "related_state" in quantity:
+        needed.add(quantity["related_state"])
+    return needed
+
+
 def _request_job(
     request: DataRequest,
     inputs: dict,
     candidates: Mapping[str, ReactionCandidate],
 ) -> dict:
-    quantity = _project(request, inputs, candidates)
-    if quantity["quantity"] in endpoints.REACTION_VALUES:
-        needed = set(endpoints.reaction_quantity(quantity["quantity"], quantity).coefficients)
-    else:
-        needed = {quantity["state"]}
-        needed.update(entry["state"] for entry in quantity.get("atomic_references", []))
-        if "related_state" in quantity:
-            needed.add(quantity["related_state"])
+    quantity = endpoint_projection(request, inputs, candidates)
     require_model(inputs)
     return {
         **{
@@ -234,14 +282,14 @@ def _request_job(
             for key in ("model", "electronic_model", "optimization_coordinates")
             if key in inputs
         },
-        "states": state_inputs(inputs.get("states"), needed),
+        "states": state_inputs(inputs.get("states"), endpoint_targets(quantity)),
         "quantities": [quantity],
     }
 
 
 def state_inputs(value: object, needed: set[str]) -> dict:
     """Select coordinate/seed declarations without executing their native operations."""
-    states = state_documents({"states": value})
+    states = state_documents({} if value is None else {"states": value})
     selected = {}
     for identifier in sorted(needed):
         state = parse_state_id(identifier)
@@ -273,17 +321,9 @@ def state_inputs(value: object, needed: set[str]) -> dict:
 
 def state_documents(inputs: dict) -> dict:
     """Index supplied physical states without filling in a structure or a term."""
-    value = inputs.get("states")
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise ValueError("states must map physical states to calculation inputs")
     states = {}
-    for identifier, document in value.items():
-        state = parse_state_id(identifier) if isinstance(identifier, str) else None
-        if state is None:
-            raise ValueError("states must identify physical states")
-        key = physical_state_id(state.id)
+    for identifier, document in declared_states(inputs).items():
+        key = physical_state_id(identifier)
         if key in states:
             raise ValueError(f"duplicate physical endpoint: {identifier}")
         states[key] = document
@@ -310,6 +350,10 @@ def parent_path(value: object) -> str:
         raise RequestUnavailable(
             "a verified endpoint archive is required for level calculations", "needs_input"
         )
+    return declared_parent(value)
+
+
+def declared_parent(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("endpoint_report must identify an endpoint archive")
     return value
@@ -335,12 +379,11 @@ def prepare_jobs(
     resources: dict | None,
     candidates: Mapping[str, ReactionCandidate],
 ) -> tuple[tuple[PreparedJob, ...], tuple[DataAttempt, ...]]:
-    declared = yamlio.mapping(inputs, "endpoint inputs", set(INPUT_FIELDS))
     options = dict(resources or {})
     singles, blocked = [], []
     for request in requests:
         try:
-            scientific = _request_job(request, declared, candidates)
+            scientific = _request_job(request, inputs, candidates)
         except RequestUnavailable as error:
             blocked.append(unavailable(request, "endpoints", str(error), error.status))
         else:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from copy import deepcopy
 from csv import DictReader
 from dataclasses import replace
@@ -19,12 +18,13 @@ from reactgen.cli import main
 from reactgen.data_requests import DataRequest
 from reactgen.dnt import dnt_inputs
 from reactgen.evidence import EvidenceCatalog
-from reactgen.pathway import analyze_pathways, checked_pathway_query
+from reactgen.pathway import analyze_pathways
 from reactgen.pipeline import analyze
 from reactgen.presentation import registered_records
 from reactgen.reaction_selection import selected_reactions
 from reactgen.records import Property, ReactionRecord, StateRecord, normalized_dataset
 from reactgen.result_data import analysis_view, selection_view
+from reactgen.result_validation import validate_result
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mini"
 
@@ -45,7 +45,7 @@ def dump(path: Path, value: dict) -> None:
     path.write_text(yaml.safe_dump(value), encoding="utf-8")
 
 
-def test_normal_analysis_does_not_request_optional_kinetic_or_channel_support() -> None:
+def test_normal_analysis_uses_channel_support_and_leaves_numeric_data_optional() -> None:
     case = Case("physical candidates", ("Ar",), limits=Limits(max_atoms=1, max_depth=1))
     result = analyze(case, EvidenceCatalog())
     saved = export.document(result)
@@ -54,19 +54,20 @@ def test_normal_analysis_does_not_request_optional_kinetic_or_channel_support() 
         for row in saved["quantity_results"].values()
     )
     assert all(
-        not {"kinetics", "reaction_evidence"} & row["assessments"].keys()
+        "reaction_evidence" in row["assessments"]
+        and not {"rate_coefficient", "cross_section", "collision"} & row["assessments"].keys()
         for row in saved["reactions"]
     )
 
     explicit = analyze(
         replace(
             case,
-            screening=Screening(layers=("state", "kinetics", "reaction_evidence")),
+            screening=Screening(layers=("state", "rate_coefficient", "reaction_evidence")),
         ),
         EvidenceCatalog(),
     )
     assert all(
-        {"kinetics", "reaction_evidence"} <= row.keys()
+        {"rate_coefficient", "reaction_evidence"} <= row.keys()
         for row in explicit.evaluation.reaction_assessments.values()
     )
 
@@ -105,8 +106,12 @@ def test_property_qualification_does_not_change_candidate_scope() -> None:
         limits=Limits(max_atoms=2, max_depth=3, max_reactions=1500),
     )
     original = EvidenceCatalog.load_paths((FIXTURE,))
-    changed = replace(
-        original,
+    changed = EvidenceCatalog(
+        reaction_records=original.reaction_records,
+        state_definitions=original.state_definitions,
+        materials=original.materials,
+        overlay_datasets=original.overlay_datasets,
+        input_files=original.input_files,
         state_records=tuple(
             replace(record, status="rejected") for record in original.state_records
         ),
@@ -348,29 +353,16 @@ def test_reaction_quantities_are_inspectable_without_changing_the_reaction_judgm
         request.process: "exact",
         "attested": "related",
     }
-    assert main(["view", str(out), "--kind", "network"]) == 0
-    html = (out / "graphs" / "network.html").read_text(encoding="utf-8")
-    assert exact["record_ref"] in html
-    assert related["record_ref"] not in html
-
     for field, value in (("process", "attested"), ("stabilization", "radiative")):
         forged = deepcopy(document)
         altered = next(row for row in forged["reactions"] if row["id"] == rid)
         altered["evidence"]["observable_records"][0][field] = value
-        forged["helper_views"] = {
-            name: hashlib.sha256(content.encode()).hexdigest()
-            for name, content in export.csv_views(forged).items()
-        }
         with pytest.raises(ValueError, match="observable record contradicts its physical target"):
-            export.validate(forged)
+            validate_result(forged)
 
     record = saved["evidence"]["observable_records"][0]
     third_body, surface, left, right = record["equation_key"]
     record["equation_key"] = [third_body, surface, right, left]
-    document["helper_views"] = {
-        name: hashlib.sha256(content.encode()).hexdigest()
-        for name, content in export.csv_views(document).items()
-    }
     tampered = tmp_path / "tampered.yaml"
     dump(tampered, document)
     with pytest.raises(ValueError, match="contradicts its physical target"):
@@ -542,8 +534,7 @@ def test_qualified_source_transform_and_checked_route_do_not_depend_on_snapshot_
         assert {
             record["transformation"]["initial"] for record in reaction["evidence"]["records"]
         } == {"Ar@upper", "Ar@ground"}
-        checked = checked_pathway_query(saved["states"], saved["reactions"], saved["pathways"])
-        assert channel.candidate.id in checked["checked"]["reaction_layers"]
+        assert channel.candidate.id in saved["pathways"]["candidate"]["reaction_layers"]
 
 
 def test_deeper_source_chain_cannot_preempt_a_shallower_mechanical_expansion() -> None:
@@ -629,6 +620,7 @@ def test_requested_intermediate_extends_bounded_discovery_without_becoming_feed(
                 target_state="Ar+",
             ),
             limits=Limits(max_atoms=1, max_depth=depth),
+            screening=Screening(layers=(*Screening().layers, "collision")),
             supplies=("e", "Ar+"),
             reactions=(request, disconnected, unbalanced),
         ),
@@ -639,7 +631,8 @@ def test_requested_intermediate_extends_bounded_discovery_without_becoming_feed(
     assert saved["pathways"]["seeds"] == ["Ar+@ground", "Ar@ground", "e"]
     assert reactions[request.candidate.id].origin == "requested"
     assert (
-        analysis.evaluation.reaction_assessments[request.candidate.id]["energy"].verdict == verdict
+        analysis.evaluation.reaction_assessments[request.candidate.id]["collision"].verdict
+        == verdict
     )
     assert reactions[disconnected.candidate.id].depth == 0
     assert reactions[unbalanced.candidate.id].depth == 0
@@ -658,9 +651,6 @@ def test_requested_intermediate_extends_bounded_discovery_without_becoming_feed(
         )
     assert saved["metadata"]["generation"]["completion"]["attested"] == (depth == 2)
     assert ("Ar^3+@ground" in saved["pathways"]["candidate"]["state_layers"]) == (depth == 2)
-    assert ("Ar^3+@ground" in saved["pathways"]["conditioned"]["state_layers"]) == (
-        depth == 2 and verdict == "pass"
-    )
 
 
 @pytest.mark.parametrize("origin", ["requested", "attested_only"])
@@ -700,9 +690,9 @@ def test_process_refutation_does_not_consume_discovery_capacity(origin: str) -> 
     assert rejected["assessments"]["conservation"]["verdict"] == "pass"
     assert rejected["assessments"]["consistency"]["verdict"] == "fail"
     assert rejected["depth"] == 0
-    conditioned = saved["pathways"]["conditioned"]
-    expected = baseline["pathways"]["conditioned"]
-    for field in ("state_layers", "reaction_layers", "producer_ids", "primary_producer"):
+    conditioned = saved["pathways"]["candidate"]
+    expected = baseline["pathways"]["candidate"]
+    for field in ("state_layers", "reaction_layers", "producer_ids"):
         assert conditioned[field] == expected[field]
     assert conditioned["excluded"][request.candidate.id] == [
         {"assessment": "consistency", "proposition": "equation_consistency"}
@@ -716,7 +706,7 @@ def test_process_refutation_does_not_consume_discovery_capacity(origin: str) -> 
     unresolved = next(row for row in saved["reactions"] if row["id"] == unmodeled.candidate.id)
     assert unresolved["assessments"]["consistency"]["verdict"] == "unknown"
     assert unresolved["depth"] == 1
-    assert "Ar2^2+@ground" in saved["pathways"]["conditioned"]["state_layers"]
+    assert "Ar2^2+@ground" in saved["pathways"]["candidate"]["state_layers"]
 
 
 def test_no_evidence_retains_candidates_and_scopes_conclusions() -> None:
@@ -746,7 +736,7 @@ def test_published_tables_are_deterministic_and_share_the_same_conclusions(tmp_p
     first, second = tmp_path / "first", tmp_path / "second"
     committed = export.write(first, analysis)
     export.write(second, analysis)
-    files = {"result.yaml", *committed["helper_views"]}
+    files = {"result.yaml", *export.csv_views(committed)}
     assert {
         path.relative_to(first).as_posix() for path in first.rglob("*") if path.is_file()
     } == files
@@ -756,28 +746,6 @@ def test_published_tables_are_deterministic_and_share_the_same_conclusions(tmp_p
     assert committed == document
     assert document["input"]["gases"] == ["Ar"]
     assert document["summary"]["reaction_count"] == len(document["reactions"])
-
-
-@pytest.mark.parametrize("change", ["hash", "content", "missing", "extra"])
-def test_saved_result_rejects_view_hashes_detached_from_canonical_content(
-    tmp_path: Path, change: str
-) -> None:
-    export.write(tmp_path, result())
-    document = export.read(tmp_path, verify_views=True)
-    if change == "hash":
-        expected = document["helper_views"]["states.csv"]
-        document["helper_views"]["states.csv"] = ("0" if expected[0] != "0" else "1") + expected[1:]
-    elif change == "content":
-        document["states"][0]["assessments"]["state"]["message"] = "Changed canonical reason"
-    elif change == "missing":
-        del document["helper_views"]["states.csv"]
-    else:
-        document["helper_views"]["extra.csv"] = "0" * 64
-    dump(tmp_path / "result.yaml", document)
-
-    for verify_views in (False, True):
-        with pytest.raises(ValueError, match="helper_views|helper view hashes"):
-            export.read(tmp_path, verify_views=verify_views)
 
 
 @pytest.mark.parametrize("location", ["selected", "alternative"])
@@ -795,12 +763,8 @@ def test_saved_result_rejects_cyclic_calculation_inputs(location: str) -> None:
             {"value": 0.0, "unit": "eV", "operation": "test", "inputs": inputs, "conditions": {}}
         ]
     calculation["dependency_requests"] = [calculation["request"]]
-    document["helper_views"] = {
-        name: hashlib.sha256(content.encode("utf-8")).hexdigest()
-        for name, content in export.csv_views(document).items()
-    }
     with pytest.raises(ValueError, match="cyclic"):
-        export.validate(document)
+        validate_result(document)
 
 
 @pytest.mark.parametrize(
@@ -825,7 +789,7 @@ def test_saved_result_rejects_identity_and_schema_contradictions(change: str) ->
     else:
         document["summary"]["reaction_count"] += 1
     with pytest.raises(ValueError, match=".+"):
-        export.validate(document)
+        validate_result(document)
 
 
 def test_default_screening_cannot_lose_an_executed_proposition():
@@ -841,15 +805,9 @@ def test_default_screening_cannot_lose_an_executed_proposition():
     reaction = next(row for row in saved["reactions"] if row["process"] == "elastic")
     assert reaction["assessments"].pop("energy")["verdict"] == "pass"
     saved["summary"] = result_data.summary(saved)
-    saved["pathways"] = analyze_pathways(
-        saved["states"], saved["reactions"], conditions=saved["input"]["conditions"]
-    )
-    saved["helper_views"] = {
-        name: hashlib.sha256(content.encode()).hexdigest()
-        for name, content in export.csv_views(saved).items()
-    }
+    saved["pathways"] = analyze_pathways(saved["states"], saved["reactions"])
     with pytest.raises(ValueError, match="assessments contradict input.screening"):
-        export.validate(saved)
+        validate_result(saved)
 
 
 def test_failed_canonical_publish_preserves_inputs_and_leaves_no_result(
@@ -906,7 +864,9 @@ def test_failed_csv_replace_leaves_canonical_readable_and_repairable(
     with pytest.raises(ValueError, match="stale"):
         export.read(tmp_path, verify_views=True)
     monkeypatch.setattr(Path, "replace", original)
-    export.rebuild_views(export.read(tmp_path), tmp_path)
+    from reactgen.cli import main
+
+    assert main(["view", str(tmp_path), "--kind", "csv", "--scope", "candidates"]) == 0
     export.read(tmp_path, verify_views=True)
 
 
@@ -941,10 +901,11 @@ def test_input_normalization_and_supported_quantity_values() -> None:
 
 def test_formula_and_file_cli_share_one_result(tmp_path: Path) -> None:
     input_path = tmp_path / "input.yaml"
-    dump(input_path, {"gases": ["Ar"]})
+    dump(input_path, {"case": {"gases": ["Ar"]}})
     first, second = tmp_path / "first", tmp_path / "second"
-    assert main(["analyze", "Ar", "--out", str(first)]) == 0
-    assert main(["analyze", "--input", str(input_path), "--out", str(second)]) == 0
+    status = main(["analyze", "Ar", "--out", str(first)])
+    assert status in {0, 1}
+    assert main(["analyze", "--input", str(input_path), "--out", str(second)]) == status
     assert (first / "result.yaml").read_bytes() == (second / "result.yaml").read_bytes()
     assert main(["analyze", "Ar", "--input", str(input_path), "--out", str(second)]) == 2
     assert main(["analyze", "--out", str(second)]) == 2
@@ -958,7 +919,7 @@ def test_explicit_missing_evidence_is_an_error(tmp_path: Path) -> None:
 
 def test_partial_generation_is_saved_with_explicit_scopes(tmp_path: Path) -> None:
     input_path = tmp_path / "input.yaml"
-    dump(input_path, {"gases": ["SF6"], "limits": {"max_depth": 1}})
+    dump(input_path, {"case": {"gases": ["SF6"]}, "exploration": {"limits": {"max_depth": 1}}})
     assert main(["analyze", "--input", str(input_path), "--out", str(tmp_path / "out")]) == 1
     generation = export.read(tmp_path / "out")["metadata"]["generation"]
     assert generation["complete"] is False
@@ -968,10 +929,14 @@ def test_partial_generation_is_saved_with_explicit_scopes(tmp_path: Path) -> Non
 
 def test_needs_keeps_repair_work_even_if_another_judgment_failed() -> None:
     document = export.document(
-        result(screening=Screening(layers=("state", "kinetics", "reaction_evidence")))
+        result(screening=Screening(layers=("state", "rate_coefficient", "reaction_evidence")))
     )
     item = document["reactions"][0]
-    item["assessments"]["kinetics"] = {"verdict": "fail", "message": "invalid dataset", "basis": []}
+    item["assessments"]["rate_coefficient"] = {
+        "verdict": "fail",
+        "message": "invalid dataset",
+        "basis": [],
+    }
     item["assessments"]["reaction_evidence"] = {
         "verdict": "unknown",
         "message": "missing channel proof",
@@ -1079,9 +1044,9 @@ def test_impossible_charge_state_is_preserved_but_cannot_support_conditioned_pat
     )
     assert branch["assessments"]["conservation"]["verdict"] == "pass"
     assert branch["assessments"]["consistency"]["verdict"] == "fail"
-    assert branch["id"] in saved["pathways"]["conditioned"]["excluded"]
-    assert endpoint["id"] not in saved["pathways"]["conditioned"]["state_layers"]
-    assert endpoint["id"] in saved["pathways"]["conditioned"]["excluded_seeds"]
+    assert branch["id"] in saved["pathways"]["candidate"]["excluded"]
+    assert endpoint["id"] not in saved["pathways"]["candidate"]["state_layers"]
+    assert endpoint["id"] in saved["pathways"]["candidate"]["excluded_seeds"]
     assert all(state["id"] != endpoint["id"] for state in dnt_inputs(saved)["states"])
     assert export.read(tmp_path, verify_views=True) == saved
 
@@ -1132,7 +1097,7 @@ def test_dnt_excludes_participant_with_separate_saved_binding_refutation(tmp_pat
         if {term["species"] for term in row["reactants"]} == {neutral.id, anion.id}
     )
     assert reaction["assessments"]["state"]["verdict"] == "pass"
-    assert saved["pathways"]["conditioned"]["excluded"][reaction["id"]] == [
+    assert saved["pathways"]["candidate"]["excluded"][reaction["id"]] == [
         {
             "state": anion.id,
             "assessment": "electron_binding",
@@ -1286,7 +1251,7 @@ def test_invalid_source_number_remains_repairable_without_blocking_other_results
             ("Ar",),
             Conditions(gas_temperature_K=300),
             supplies=("e",),
-            screening=Screening(layers=("state", "thermochemistry", "energy", "kinetics")),
+            screening=Screening(layers=("state", "thermochemistry", "energy", "rate_coefficient")),
         ),
         EvidenceCatalog.load_paths((snapshot,)),
     )
@@ -1304,7 +1269,9 @@ def test_invalid_source_number_remains_repairable_without_blocking_other_results
 
 def test_needs_retains_invalid_dataset_when_an_alternative_is_selected() -> None:
     document = export.document(
-        result(screening=Screening(layers=("state", "thermochemistry", "energy", "kinetics")))
+        result(
+            screening=Screening(layers=("state", "thermochemistry", "energy", "rate_coefficient"))
+        )
     )
     candidate = document["reactions"][0]
     saved_quantities(document, candidate["id"])["rate_coefficient"].update(
@@ -1526,7 +1493,7 @@ def test_isotopic_mass_is_qualified_against_the_bound_target(
             review_scope=("mass_amu",),
             source_declaration={
                 "operation": "composition_mass_approximation",
-                "composition": {"H": 2},
+                "mass_inventory": {"H": 2},
             },
         )
     else:
@@ -1574,18 +1541,18 @@ def test_read_validation_checks_collision_property_qualification_and_units() -> 
     )
     case = Case("property projection", ("Ar",), supplies=("Ar+",), limits=Limits(max_depth=1))
     saved = export.document(analyze(case, EvidenceCatalog(state_records=(record,))))
-    export.validate(saved)
+    validate_result(saved)
     for field in ("records", "selected_record_refs"):
         forged = deepcopy(saved)
         saved_quantities(forged, argon.id)["mass_amu"][field] = []
         with pytest.raises(ValueError, match="source"):
-            export.validate(forged)
+            validate_result(forged)
     properties = saved_quantities(saved, argon.id)
     assert "polarizability_A3" not in properties
     mass = properties["mass_amu"]
     mass["unit"] = "D"
     with pytest.raises(ValueError, match="quantity unit"):
-        export.validate(saved)
+        validate_result(saved)
 
     mass["unit"] = "amu"
     request = DataRequest(argon.id, "polarizability_A3")
@@ -1596,4 +1563,4 @@ def test_read_validation_checks_collision_property_qualification_and_units() -> 
         "value": 1.64,
     }
     with pytest.raises(ValueError, match="not qualified"):
-        export.validate(saved)
+        validate_result(saved)

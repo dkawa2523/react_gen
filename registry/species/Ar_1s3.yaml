@@ -68,6 +68,7 @@ records:
   record_id: local-state:f26d5a95c8751031a7a4
   review_scope:
   - state_existence
+  - electronic_state_assignment
   source:
     citation: Sansonetti, Martin and Young (2005), NIST Basic Atomic Spectroscopic
       Data, Ar I level table, M73.

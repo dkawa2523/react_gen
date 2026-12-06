@@ -377,7 +377,7 @@ def test_total_rate_declarations_survive_canonical_result_roundtrip(
         supplies=("e", "Ar+", "O2+", "O2@a1Delta_g"),
         limits=Limits(max_depth=1, max_atoms=2, max_reactions=300),
         screening=Screening(
-            layers=("state", "thermochemistry", "energy", "reaction_evidence", "kinetics")
+            layers=("state", "thermochemistry", "energy", "reaction_evidence", "rate_coefficient")
         ),
     )
     result = analyze(case, catalog)

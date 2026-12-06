@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from reactgen.records import calculation_record_reference
 
 ScientificRecordIndex = dict[tuple[str, str], dict[str, dict]]
@@ -14,6 +16,7 @@ def _index_record(
         record.get("properties")
         or record.get("energy_properties")
         or record.get("thermo")
+        or record.get("term")
         or record_quantity(record, "state_membership_complete")
     ):
         sources.setdefault((target, record_id), {}).setdefault(
@@ -107,13 +110,17 @@ def saved_source_records(payload: dict) -> list[dict]:
     return records
 
 
-def reaction_dataset_records(reaction: dict) -> dict[str, list[dict]]:
+def offered_datasets(reaction: dict) -> Iterator[dict]:
+    """Yield the source declarations offered to this reaction before any target binding."""
     evidence = reaction["evidence"]
-    offered = list(evidence.get("overlay_datasets", []))
-    for record in evidence.get("records", []):
-        offered.extend(record.get("datasets", []))
+    yield from evidence.get("overlay_datasets", ())
+    for record in evidence.get("records", ()):
+        yield from record.get("datasets", ())
+
+
+def reaction_dataset_records(reaction: dict) -> dict[str, list[dict]]:
     by_id: dict[str, list[dict]] = {}
-    for item in offered:
+    for item in offered_datasets(reaction):
         if not isinstance(item, dict):
             raise ValueError(f"invalid numerical evidence records: {reaction['id']}")
         if isinstance(identifier := item.get("id"), str):

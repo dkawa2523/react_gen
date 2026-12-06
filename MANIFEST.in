@@ -1,5 +1,9 @@
-recursive-include docs *.md
-include cases/elastic/config.yaml
+exclude README.md
+include README.txt
+prune docs
+include docs/input_reference.md docs/output_reference.md docs/registry_data_guide.md docs/data_sources.md
+include docs/computation_design.md docs/reaction_judgment_matrix.md docs/source_license_policy.md
+include cases/elastic/config.yaml cases/elastic/argon_state.yaml
 prune registry
 prune tests
 prune external_data

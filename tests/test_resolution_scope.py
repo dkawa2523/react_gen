@@ -1,14 +1,18 @@
 """Required data and delivered reachability keep the same physical reaction scope."""
 
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 from quantity_helpers import required_run_quantities
+from workflow_fakes import state_support
 
 from acquire.snapshot import write as write_snapshot
 from reactgen import export, yamlio
-from reactgen.case import RequestedReaction
+from reactgen.case import Case, RequestedReaction
+from reactgen.case_input import analysis_configuration
 from reactgen.cli import main
 from reactgen.reaction_selection import model_representation
 from reactgen_workflow import runner
@@ -19,18 +23,14 @@ _REGISTRY = Path(__file__).resolve().parents[1] / "registry"
 
 
 def configured(path, case, *, requirements, evidence=(), providers=(), selection=None):
-    path.write_text(
-        yamlio.dump(
-            {
-                "case": case,
-                "requirements": requirements,
-                "evidence": list(map(str, evidence)),
-                "providers": list(providers),
-                "output": {"directory": "out", "selection": selection or {}},
-            }
-        ),
-        encoding="utf-8",
+    document = analysis_configuration(Case.from_document(case))
+    document.setdefault("data", {}).update(
+        initial=list(map(str, evidence)),
+        operations=[{"for": ["delivery"]} | op for op in providers],
     )
+    document["delivery"] = {"quantities": requirements} | (selection or {})
+    document["output"] = {"directory": "out"}
+    path.write_text(yamlio.dump(document), encoding="utf-8")
     return Config.load(path)
 
 
@@ -62,13 +62,17 @@ def test_refuted_reaction_cannot_return_to_delivery_outside_the_requirement_scop
             "gases": ["Ar"],
             "supplies": ["e"],
             "reactions": [invalid.document()],
-            "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
+            "screening": {
+                "families": ["electron"],
+                "processes": ["elastic"],
+                "layers": ["state", "energy"],
+            },
             "limits": {"max_atoms": 1, "max_depth": 1},
         },
-        requirements={"reactions": ["rate_coefficient"]},
+        requirements={"per_reaction": ["rate_coefficient"]},
     )
     result = runner.run(request)
-    saved = export.read(result.directory / "result", verify_views=True)
+    saved = export.read(result.directory / "candidates", verify_views=True)
     row = next(row for row in saved["reactions"] if row["id"] == invalid.candidate.id)
     assert row["assessments"]["conservation"]["verdict"] == "fail"
     assert invalid.candidate.id not in export.read(result.directory)["delivery"]["reaction_ids"]
@@ -94,7 +98,7 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
         "screening": {
             "families": ["ion"],
             "processes": ["charge_exchange"],
-            "layers": ["kinetics"],
+            "layers": ["state", "energy", "rate_coefficient"],
         },
         "limits": {"max_atoms": 1, "max_depth": 1},
     }
@@ -102,8 +106,8 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
         configured(
             tmp_path / "config.yaml",
             case,
-            requirements={"reactions": ["rate_coefficient"]},
-            evidence=[source],
+            requirements={"per_reaction": ["rate_coefficient"]},
+            evidence=[source, state_support(tmp_path / "states", "He", "Ar+", "Ar", "He+@2p")],
         )
     )
     assert result.report["providers"] == []
@@ -114,7 +118,7 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
     )
     assert value["status"] == "available"
     assert introduced.candidate.id in export.read(result.directory)["delivery"]["reaction_ids"]
-    with pytest.raises(ValueError, match="bulk.*evidence"):
+    with pytest.raises(ValueError, match="bulk.*data.initial"):
         configured(
             tmp_path / "old.yaml",
             case,
@@ -132,34 +136,63 @@ def test_bulk_records_are_explicit_evidence_and_not_an_implicit_provider(tmp_pat
 
 
 def test_selection_of_a_disabled_layer_is_rejected(tmp_path):
-    config = configured(
-        tmp_path / "config.yaml",
-        {
-            "gases": ["Ar"],
-            "supplies": ["e"],
-            "screening": {"families": ["electron"], "processes": ["elastic"], "layers": []},
-            "limits": {"max_atoms": 1, "max_depth": 1},
-        },
-        requirements={},
-        selection={"verdicts": {"rate_coefficient_availability": "pass"}},
-    )
     with pytest.raises(ValueError, match="rate_coefficient_availability.*not saved"):
-        runner.run(config)
+        configured(
+            tmp_path / "config.yaml",
+            {
+                "gases": ["Ar"],
+                "supplies": ["e"],
+                "screening": {
+                    "families": ["electron"],
+                    "processes": ["elastic"],
+                    "layers": ["state", "energy"],
+                },
+                "limits": {"max_atoms": 1, "max_depth": 1},
+            },
+            requirements={},
+            selection={"verdicts": {"rate_coefficient_availability": "pass"}},
+        )
 
 
 def test_empty_candidate_set_does_not_hide_an_invalid_proposition_selection(tmp_path):
-    config = configured(
-        tmp_path / "config.yaml",
-        {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
-        requirements={},
-        selection={"verdicts": {"collision_energy_necessary_condition": "pass"}},
-    )
     with pytest.raises(ValueError, match="collision_energy_necessary_condition.*not saved"):
-        runner.run(config)
+        configured(
+            tmp_path / "config.yaml",
+            {"gases": ["Ar"], "screening": {"families": [], "layers": []}},
+            requirements={},
+            selection={"verdicts": {"collision_energy_necessary_condition": "pass"}},
+        )
 
 
 @pytest.mark.parametrize(
-    ("requirements", "status"), [({}, 0), ({"reactions": ["rate_coefficient"]}, 1)]
+    "rule",
+    [
+        {"quantity": "mass_amu", "family": "electron"},
+        {"quantity": "cross_section"},
+        {"quantity": "cross_section", "family": "ion", "process": "electron:ionization"},
+        {"quantity": "cross_section", "process": "ion:"},
+    ],
+)
+def test_invalid_quantity_selector_identifies_the_written_entry_on_empty_chemistry(
+    tmp_path, capsys, rule
+):
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        yamlio.dump(
+            {
+                "case": {"gases": ["H"]},
+                "exploration": {"families": []},
+                "delivery": {"quantities": {"per_reaction": ["cross_section", rule]}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert main(["check", "--config", str(path)]) == 2
+    assert "delivery.quantities.per_reaction[1]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("requirements", "status"), [({}, 0), ({"per_reaction": ["rate_coefficient"]}, 1)]
 )
 def test_valid_predicates_on_empty_chemistry_publish_a_delivery_decision(
     tmp_path, capsys, requirements, status
@@ -175,7 +208,7 @@ def test_valid_predicates_on_empty_chemistry_publish_a_delivery_decision(
             "verdicts": {
                 "element_charge_conservation": "pass",
                 "ionization_threshold_lower_bound": "pass",
-                "collision_energy_condition_across_compared_evidence": "pass",
+                "intrinsic_energy_balance": "pass",
             }
         },
     )
@@ -189,7 +222,10 @@ def test_valid_predicates_on_empty_chemistry_publish_a_delivery_decision(
     assert len(Path(capsys.readouterr().out.strip()).read_text(encoding="utf-8").splitlines()) == 1
 
 
-def test_removing_a_rate_deficient_producer_also_removes_its_downstream_reaction(tmp_path):
+@pytest.mark.parametrize("electron_only", [False, True])
+def test_removing_a_rate_deficient_producer_also_removes_its_downstream_reaction(
+    tmp_path, electron_only
+):
     upstream = RequestedReaction("e + Ar -> Ar+ + 2 e", "ionization")
     downstream = RequestedReaction("Ar+ + He -> Ar + He+", "charge_exchange")
     source = write_snapshot(
@@ -209,24 +245,57 @@ def test_removing_a_rate_deficient_producer_also_removes_its_downstream_reaction
                 "screening": {
                     "families": ["electron", "ion"],
                     "processes": ["ionization", "charge_exchange"],
-                    "layers": ["kinetics"],
+                    "layers": ["state", "energy", "rate_coefficient"],
                 },
                 "limits": {"max_atoms": 1, "max_depth": 2},
             },
-            requirements={"reactions": ["rate_coefficient"]},
-            evidence=[source],
+            requirements={
+                "per_reaction": [
+                    {"family": "electron", "quantity": "rate_coefficient"}
+                    if electron_only
+                    else "rate_coefficient"
+                ]
+            },
+            evidence=[source, state_support(tmp_path / "states", "He", "He+", "Ar", "Ar+")],
         )
     )
-    saved = export.read(result.directory / "result", verify_views=True)
-    assert downstream.candidate.id in saved["pathways"]["conditioned"]["reaction_layers"]
+    saved = export.read(result.directory / "candidates", verify_views=True)
+    assert downstream.candidate.id in saved["pathways"]["candidate"]["reaction_layers"]
     outcomes = {row["target"]: row for row in required_run_quantities(result).values()}
     assert outcomes[upstream.candidate.id]["status"] != "available"
-    assert outcomes[downstream.candidate.id]["status"] == "available"
+    if electron_only:
+        assert downstream.candidate.id not in outcomes
+    else:
+        assert outcomes[downstream.candidate.id]["status"] == "available"
     assert downstream.candidate.id not in export.read(result.directory)["delivery"]["reaction_ids"]
     assert {
         "target": downstream.candidate.id,
         "reason": "reactants_unreachable_in_delivered_set",
     } in export.read(result.directory)["delivery"]["excluded"]
+
+
+def test_scoped_goals_do_not_use_unidentified_population_alternatives(tmp_path):
+    rule = {"quantity": "state_energy_difference_eV", "process": "excitation"}
+    config = configured(
+        tmp_path / "config.yaml",
+        {
+            "gases": ["Ar"],
+            "supplies": ["e"],
+            "screening": {"families": ["electron"], "processes": ["excitation"]},
+            "limits": {"max_atoms": 1, "max_depth": 1},
+        },
+        requirements={"per_reaction": ["rate_coefficient", rule]},
+    )
+    result = runner.run(config)
+    saved = export.read(result.directory)
+    decision = saved["delivery"]
+    assert {row["process"] for row in saved["reactions"]} == {"excitation"}
+    assert {row["reason"] for row in decision["coverage"]} == {"population_extent_undefined"}
+    assert [item for item in decision["excluded"] if "target" not in item] == [
+        {"reason": "no_reactions_matching_quantity_scope", **rule}
+    ]
+    assert not decision["required_keys"]
+    assert not decision["completion"]["delivery"]
 
 
 @pytest.mark.parametrize(
@@ -259,6 +328,13 @@ def test_requested_model_keeps_population_obligations(tmp_path, aggregate_feed, 
         }
         for reaction, (initial, final) in zip(reactions, transitions, strict=True)
     ]
+    # Use the actual reviewed atomic states for the specified oxygen multiplet.
+    # Other catalog groups are independent populations with their own obligations.
+    registry = tmp_path / "multiplet"
+    species = registry / "species"
+    species.mkdir(parents=True)
+    for name in ("Ar", "Ar_p", "O", "O_3P", "O_3P0", "O_3P1", "O_1D", "O_1S"):
+        copyfile(_REGISTRY / "species" / f"{name}.yaml", species / f"{name}.yaml")
     source = write_snapshot(
         tmp_path / "source", "rate_coefficient", {"provider": "population fixture"}, declarations
     )
@@ -277,16 +353,16 @@ def test_requested_model_keeps_population_obligations(tmp_path, aggregate_feed, 
                 "screening": {
                     "families": ["ion"],
                     "processes": ["level_transfer"],
-                    "layers": ["state", "energy", "kinetics"],
+                    "layers": ["state", "energy", "collision", "rate_coefficient"],
                 },
-                "limits": {"max_atoms": 1, "max_depth": 1},
+                "limits": {"max_atoms": 1, "max_depth": 2},
             },
-            requirements={"reactions": ["rate_coefficient"]},
-            evidence=[_REGISTRY, source],
+            requirements={"per_reaction": ["rate_coefficient"]},
+            evidence=[registry, source],
             selection={"level_resolution": resolution} if resolution else {},
         )
     )
-    saved = export.read(result.directory / "result", verify_views=True)
+    saved = export.read(result.directory / "candidates", verify_views=True)
     aliases = saved["metadata"]["reaction_aliases"]
     wanted = {aliases.get(reaction.candidate.id, reaction.candidate.id) for reaction in reactions}
     rows = {row["id"]: row for row in saved["reactions"] if row["id"] in wanted}
@@ -397,3 +473,38 @@ def test_group_model_does_not_mix_overlapping_populations(placement):
     assert all(issue["next_action"].strip() for issue in decision["issues"])
     assert any(row["disposition"] == "alternative" for row in decision["excluded"].values())
     assert payload == original
+
+
+def test_explicit_branch_is_visible_but_cannot_bypass_the_exploration_limit(tmp_path):
+    ionize = RequestedReaction("e + Ar -> 2 e + Ar+", "ionization")
+    elastic = RequestedReaction("e + Ar -> e + Ar", "elastic")
+    for limit in (1, 30):
+        config = configured(
+            tmp_path / f"scope-{limit}.yaml",
+            {
+                "gases": ["Ar"],
+                "supplies": ["e"],
+                "reactions": [ionize.document(), elastic.document()],
+                "screening": {"families": ["electron"], "processes": ["elastic", "ionization"]},
+                "limits": {"max_atoms": 1, "max_depth": 1, "max_reactions": limit},
+            },
+            requirements={},
+            evidence=[_REGISTRY],
+        )
+        run = runner.run(replace(config, output=tmp_path / str(limit)))
+        saved = export.read(run.directory)
+        by_id = {r["id"]: r for r in saved["reactions"]}
+        for requested in (elastic, ionize):
+            rid = requested.candidate.id
+            assert rid in by_id
+            discovered = by_id[rid]["depth"] > 0
+            assert (rid in saved["delivery"]["reaction_ids"]) == discovered
+            assert (rid in saved["pathways"]["candidate"]["reaction_layers"]) == discovered
+        if limit == 1:
+            assert any(
+                row.get("reason") == "inspection_only" for row in saved["delivery"]["coverage"]
+            )
+        else:
+            assert {elastic.candidate.id, ionize.candidate.id} <= set(
+                saved["delivery"]["reaction_ids"]
+            )

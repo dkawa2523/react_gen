@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -9,20 +10,29 @@ from fractions import Fraction
 from math import comb, isfinite
 from typing import Literal
 
-from reactgen.chemistry import parse_state_id
+from reactgen.case import SCREENING_LAYERS, Screening, screening_processes
+from reactgen.chemistry import parse_equation, parse_state_id
 from reactgen.data_requests import baseline_quantity_index
 from reactgen.model import (
     COLLISION_FAMILIES,
+    EquationKey,
     Term,
     canonical_family,
     canonical_process,
     event_description_processes,
     reaction_scope_processes,
     side_key,
+    split_process_selector,
 )
-from reactgen.outcomes import assessment_by_proposition, state_claim_references
-from reactgen.propositions import selectable_propositions
-from reactgen.structure import state_domain_contains, state_reference_id
+from reactgen.outcomes import assessment_by_proposition, judgment_counts, state_claim_references
+from reactgen.propositions import (
+    JUDGMENT_QUANTITIES,
+    STANDARD_THERMAL_QUANTITIES,
+    reaction_proposition_stage,
+    reaction_verdict_options,
+)
+from reactgen.selection import REACTION_QUANTITIES
+from reactgen.structure import physical_equation_key, state_domain_contains, state_reference_id
 from reactgen.transformations import (
     INPUT_ROLES,
     OUTPUT_ROLES,
@@ -43,42 +53,291 @@ class _LevelAllocation:
     unverified: bool = False
 
 
-def selection_family(value: str | None) -> str | None:
+def reaction_families(payload: dict) -> dict[str, dict]:
+    """Project candidate IDs, recorded judgments and whole-network decisions by saved family."""
+    screening = Screening.from_document(payload["input"].get("screening", {}))
+    groups: dict[str, list[dict]] = {family: [] for family in sorted(COLLISION_FAMILIES)}
+    for reaction in payload["reactions"]:
+        groups[reaction["family"]].append(reaction)
+    coverage = {
+        row["target"]: row["disposition"] for row in payload.get("delivery", {}).get("coverage", ())
+    }
+    report = {}
+    for family, rows in groups.items():
+        processes = screening_processes(screening.processes, family)
+        identifiers = [row["id"] for row in rows]
+        family_result = {
+            "reaction_ids": identifiers,
+            "in_search_scope": (screening.families is None or family in screening.families)
+            and (processes is None or bool(processes)),
+            "judgments": judgment_counts(rows),
+        }
+        if "delivery" in payload:
+            family_result["dispositions"] = dict(
+                Counter(
+                    coverage.get(identifier, "outside_requested_scope")
+                    for identifier in identifiers
+                )
+            )
+        report[family] = family_result
+    return report
+
+
+def selection_family(value: str, label: str = "family") -> str:
     """Normalize the closed public collision-family vocabulary before selection."""
-    if value is None:
-        return None
     if not isinstance(value, str) or not value.strip():
-        raise ValueError("reaction selection family must be nonempty text")
+        raise ValueError(f"{label} must be nonempty text")
     family = canonical_family(value)
     if family not in COLLISION_FAMILIES:
-        raise ValueError(f"unsupported reaction selection family: {value!r}")
+        raise ValueError(f"{label}: unsupported reaction selection family: {value!r}")
     return family
 
 
-def selection_process(value: str | None) -> str | None:
-    """Normalize process spellings while retaining source-specific process names."""
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("reaction selection process must be nonempty text")
-    return canonical_process(value)
+def reaction_scope_fields(fields: Mapping, label: str) -> dict[str, str]:
+    """Bind a saved-branch selector to its family and source or classified process."""
+    scope = {}
+    if "family" in fields:
+        scope["family"] = selection_family(fields["family"], f"{label}.family")
+    if "process" in fields:
+        try:
+            family, process = split_process_selector(fields["process"])
+        except ValueError as error:
+            raise ValueError(f"{label}.process: {error}") from error
+        if family is not None:
+            if "family" in scope and scope["family"] != family:
+                raise ValueError(f"{label}.process conflicts with {label}.family")
+            scope["family"] = family
+        scope["process"] = process
+    return scope
 
 
-def validate_verdict_selection(payload: dict, filters: Mapping[str, str]) -> None:
+def saved_scope_processes(row: dict) -> frozenset[str]:
+    """Read selectable process names from the saved reaction and its level classification."""
+    return reaction_scope_processes(
+        row["process"],
+        row.get("transformation", {}).get("process_classification"),
+        family=row["family"],
+    )
+
+
+def matches_reaction_scope(row: dict, family: str | None, process: str | None) -> bool:
+    """Match canonical selectors against the family and supported processes of a saved branch."""
+    return (family is None or row["family"] == family) and (
+        process is None or process in saved_scope_processes(row)
+    )
+
+
+@dataclass(frozen=True)
+class EquationSelector:
+    """Match a directed equation and optional particle roles to existing candidate branches."""
+
+    equation: EquationKey
+    family: str | None
+    process: str | None
+    roles: dict[str, tuple[str, ...]]
+
+    @classmethod
+    def from_scope(cls, written: str, scope: Mapping, label: str) -> EquationSelector:
+        """Bind an equation to canonical, separately identified family and process fields."""
+        left, arrow, right = written.partition("->")
+        surface = re.search(r"\s+\+\s+\[([^\[\]]+)\]\s*$", left)
+        parsed = parse_equation(left[: surface.start()] + arrow + right if surface else written)
+        if parsed is None:
+            raise ValueError(f"{label}: target needs a valid directed reaction equation")
+        (third_body, _, reactants, products), _ = parsed
+        eq = (third_body, surface[1] if surface else None, reactants, products)
+        declared = scope.get("roles", {})
+        if not isinstance(declared, dict) or set(declared) - (INPUT_ROLES | OUTPUT_ROLES):
+            raise ValueError(f"{label}.roles: use named participant roles of a reaction")
+        role_states = state_role_bindings(declared)
+        roles: dict[str, tuple[str, ...]] = {}
+        for role, names in role_states.items():
+            particles = [parse_state_id(n) for n in names or ()]
+            if not particles or any(p is None for p in particles):
+                raise ValueError(f"{label}.roles.{role}: use a state ID or a list of state IDs")
+            roles[role] = tuple(p.id for p in particles if p is not None)
+        return cls(eq, scope.get("family"), scope.get("process"), roles)
+
+    def options(self) -> dict:
+        return (
+            ({"family": self.family} if self.family else {})
+            | ({"process": self.process} if self.process else {})
+            | (
+                {"roles": {k: v[0] if len(v) == 1 else list(v) for k, v in self.roles.items()}}
+                if self.roles
+                else {}
+            )
+        )
+
+    def matching_ids(
+        self, index: Mapping[EquationKey, list[dict]], aliases: Mapping[str, str]
+    ) -> list[str]:
+        equation = physical_equation_key(self.equation, aliases)
+
+        def role_points(names: tuple[str, ...]) -> tuple[str, ...]:
+            return tuple(state_reference_id(name, aliases) for name in names)
+
+        roles = {k: role_points(v) for k, v in self.roles.items()}
+        found = []
+        for row in index.get(equation, []):
+            if not matches_reaction_scope(row, self.family, self.process):
+                continue
+            witnesses = (
+                state_role_bindings(witness)
+                for witness in transformation_witnesses(row.get("transformation", {}))
+            )
+            if roles and not any(
+                all(role_points(actual.get(k) or ()) == v for k, v in roles.items())
+                for actual in witnesses
+            ):
+                continue
+            found.append(row["id"])
+        return sorted(found)
+
+
+def index_equations(
+    rows: Iterable[dict], aliases: Mapping[str, str]
+) -> dict[EquationKey, list[dict]]:
+    grouped: dict[EquationKey, list[dict]] = defaultdict(list)
+    for row in rows:
+        key = (row.get("third_body"), row.get("surface"), *_level_sides(row))
+        grouped[physical_equation_key(key, aliases)].append(row)
+    return grouped
+
+
+BASIC_REACTION_VERDICTS = {
+    "element_charge_conservation": "pass",
+    "equation_consistency": "pass",
+    "participant_state_identity": "pass",
+    "participant_state_support": "pass",
+}
+
+
+def unresolved_model_premises(row: dict, states: dict[str, dict]) -> list[dict]:
+    """Find undecided physical premises, keeping each original assessment reference."""
+    pending = []
+    for identifier in sorted({t["species"] for t in (*row["reactants"], *row["products"])}):
+        claim = states[identifier]["assessments"]["consistency"]
+        if claim["verdict"] == "unknown":
+            pending.append(
+                {
+                    "target": row["id"],
+                    "state": identifier,
+                    "judgment": claim["proposition"],
+                    "expected": "pass",
+                    "actual": "unknown",
+                    "requirements": claim["requirements"],
+                }
+            )
+    # An unspecified energy sink makes the capture model ambiguous. In contrast,
+    # an unavailable numerical endpoint alone does not preclude this branch.
+    intrinsic = assessment_by_proposition(row["assessments"], "intrinsic_energy_balance")
+    if (
+        intrinsic
+        and intrinsic[1]["verdict"] == "unknown"
+        and any(
+            need["quantity"] == "capture_energy_exchange" for need in intrinsic[1]["requirements"]
+        )
+    ):
+        pending.append(
+            {
+                "target": row["id"],
+                "judgment": "intrinsic_energy_balance",
+                "expected": "pass",
+                "actual": "unknown",
+                "requirements": intrinsic[1]["requirements"],
+            }
+        )
+    return pending
+
+
+def delivery_selection(selection: dict, *, independent_only: bool) -> dict:
+    """Keep the baseline physical premises explicit in the delivered set's contract."""
+    if independent_only:
+        return dict(selection)
+    requested = selection.get("verdicts", {})
+    conflicts = [
+        name
+        for name, expected in requested.items()
+        if name in BASIC_REACTION_VERDICTS and BASIC_REACTION_VERDICTS[name] != expected
+    ]
+    if conflicts:
+        raise ValueError(
+            "delivery requires pass for "
+            + ", ".join(sorted(conflicts))
+            + "; use a candidate query to inspect other verdicts"
+        )
+    return selection | {"verdicts": BASIC_REACTION_VERDICTS | requested}
+
+
+def _verdict_name_error(name: str, options: dict[str, dict[str, str | None]]) -> ValueError:
+    message = f"reaction proposition {name!r} is not saved by the enabled layers."
+    if name in options:
+        message += f" {name!r} is an assessment. Choose a proposition: {', '.join(options[name])}."
+    elif name in SCREENING_LAYERS:
+        message += f" {name!r} is a disabled assessment."
+    elif owner := reaction_proposition_stage(name):
+        stage, group = owner
+        if stage not in options:
+            message += f" Enable the {stage!r} stage in assessments to use this proposition."
+        elif group in STANDARD_THERMAL_QUANTITIES:
+            message += (
+                " Set case.thermochemical_reference.temperature_K or explicitly configure "
+                f"a {stage} method for {STANDARD_THERMAL_QUANTITIES[group]}."
+            )
+    if name in JUDGMENT_QUANTITIES.values():
+        message += f" Request {name!r} under delivery.quantities.per_reaction."
+        matches = [
+            claim
+            for claims in options.values()
+            for claim, quantity in claims.items()
+            if quantity == name
+        ]
+        if matches and name not in options:
+            message += f" Filter its availability with {', '.join(matches)}."
+    return ValueError(
+        message + " Remove the invalid filter and list enabled propositions with "
+        "rgen check --config FILE --show-assessments."
+    )
+
+
+def validate_verdict_selection(inputs: dict, filters: Mapping[str, str]) -> None:
     """Validate a query against its enabled scientific stages, even for an empty set."""
-    allowed = selectable_propositions(payload)
+    if not filters:
+        return
+    options = reaction_verdict_options(inputs)
+    allowed = {claim for claims in options.values() for claim in claims}
     for name, verdict in filters.items():
         if name not in allowed:
-            raise ValueError(f"reaction proposition {name!r} is not saved by the enabled layers")
+            raise _verdict_name_error(name, options)
         if verdict not in VERDICTS:
             raise ValueError(f"unknown verdict: {verdict}")
 
 
-def view_scope(payload: dict, scope: str | None) -> str:
-    """Default model views to the saved delivery when present."""
-    if scope is not None and scope not in {"candidates", "delivered"}:
+def view_scope(scope: str | None, *, has_delivery: bool, kind: str = "") -> str:
+    """Show all screening outcomes by default and model views at their saved scope."""
+    if scope is not None and scope not in ("candidates", "delivered"):
         raise ValueError("view reaction scope must be candidates or delivered")
-    return scope if scope is not None else ("delivered" if "delivery" in payload else "candidates")
+    if scope == "delivered" and not has_delivery:
+        raise ValueError("reaction scope 'delivered' requires a saved delivery decision")
+    return scope or ("delivered" if has_delivery and kind != "screening-outcomes" else "candidates")
+
+
+def validate_view_filters(
+    inputs: dict,
+    scope: str,
+    verdicts: Mapping[str, str],
+    available: Iterable[str],
+    level_resolution: str | None,
+) -> None:
+    validate_verdict_selection(inputs, verdicts)
+    if unsupported := set(available) - REACTION_QUANTITIES:
+        raise ValueError(f"unsupported reaction quantity: {', '.join(sorted(unsupported))}")
+    if level_resolution is not None:
+        if scope == "delivered":
+            raise ValueError("delivered reactions retain their saved population representation")
+        if level_resolution not in ("group", "resolved"):
+            raise ValueError("level resolution must be group or resolved")
 
 
 def scoped_reactions(payload: dict, scope: str, reactions: list[dict] | None = None) -> list[dict]:
@@ -99,6 +358,19 @@ def scoped_reactions(payload: dict, scope: str, reactions: list[dict] | None = N
     return [row for row in (rows if reactions is None else reactions) if row["id"] in identifiers]
 
 
+def requested_reaction_scope(payload: dict) -> dict:
+    """Project the requested family/process before exclusions, needs and reachability."""
+    delivery = payload["delivery"]
+    selection = delivery["selection"]
+    limits = {key: selection[key] for key in ("family", "process") if key in selection}
+    if not limits:
+        return {}
+    return limits | {
+        "candidate_count": len(payload["reactions"]),
+        "matched_count": len(delivery["coverage"]),
+    }
+
+
 def selected_reactions(
     payload: dict,
     *,
@@ -110,37 +382,26 @@ def selected_reactions(
     available: Iterable[str] = (),
     level_resolution: str | None = None,
 ) -> list[dict]:
-    """Validate against the full result, then select and project within the candidate scope."""
-    family, process = selection_family(family), selection_process(process)
-    rows = payload["reactions"]
+    """Select by separate family and literal process names from the saved result."""
+    if family is not None:
+        family = selection_family(family)
+    if process is not None:
+        if not isinstance(process, str) or not process.strip():
+            raise ValueError("reaction selection process must be nonempty text")
+        process = canonical_process(process)
     filters = verdicts or {}
     quantities = tuple(sorted(set(available)))
+    validate_view_filters(payload.get("input", {}), scope, filters, quantities, level_resolution)
     values = (
         baseline_quantity_index(payload["quantity_results"], payload["input"]["conditions"])
         if quantities
         else {}
     )
-    if filters:
-        validate_verdict_selection(payload, filters)
-    if quantities:
-        saved = {name for row in rows for name in values.get(row["id"], {})}
-        if missing := set(quantities) - saved:
-            raise ValueError(f"baseline quantity {', '.join(sorted(missing))!r} is not saved")
     selected = [
         row
         for row in scoped_reactions(payload, scope)
         if (candidate_ids is None or row["id"] in candidate_ids)
-        and (family is None or row["family"] == family)
-        and (
-            process is None
-            or process
-            in reaction_scope_processes(
-                row["process"],
-                row.get("transformation", {}).get("process_classification"),
-                row.get("transformation"),
-                family=row["family"],
-            )
-        )
+        and matches_reaction_scope(row, family, process)
         and all(
             (claim := assessment_by_proposition(row["assessments"], name)) is not None
             and claim[1].get("verdict") == value
@@ -153,10 +414,6 @@ def selected_reactions(
     ]
     if level_resolution is None:
         return selected
-    if scope == "delivered":
-        raise ValueError("delivered reactions retain their saved population representation")
-    if level_resolution not in {"group", "resolved"}:
-        raise ValueError("level resolution must be group or resolved")
     return _project_reaction_levels(payload, selected, level_resolution)
 
 
@@ -580,7 +837,8 @@ def _is_integer_resolution(
 
 def _projection_candidate(reaction: dict, refuted: Collection[str]) -> bool:
     return (
-        not any(
+        reaction["depth"] > 0
+        and not any(
             term["species"] in refuted
             for side in ("reactants", "products")
             for term in reaction[side]
@@ -692,13 +950,7 @@ def _level_bucket_overlaps(
             row["id"]: roles
             for row, other_left, other_right in entries
             if (left, right) != (other_left, other_right)
-            and group["process"]
-            in reaction_scope_processes(
-                row["process"],
-                row.get("transformation", {}).get("process_classification"),
-                row.get("transformation"),
-                family=row["family"],
-            )
+            and group["process"] in saved_scope_processes(row)
             and (incoming := _allocate_level_terms(left, other_left, members)) is not None
             and (outgoing := _allocate_level_terms(right, other_right, members)) is not None
             and (roles := _covers_level_roles(group, row, incoming, outgoing)) is not None

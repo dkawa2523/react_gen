@@ -61,6 +61,7 @@ def test_reference_threshold_does_not_fix_unassigned_molecular_internal_energy(
         ),
         reactions=(reaction,),
         limits=Limits(max_atoms=2, max_depth=1),
+        screening=Screening(layers=(*Screening().layers, "collision")),
     )
     path = tmp_path / "saved"
     result = analyze(case, EvidenceCatalog(state_records=records))
@@ -85,9 +86,9 @@ def test_reference_threshold_does_not_fix_unassigned_molecular_internal_energy(
     margin = saved_quantities(saved, row["id"])["collision_energy_margin_eV"]
     assert margin["status"] == "unavailable"
     assert margin["value"] is None
-    assert row["assessments"]["energy"]["proposition"] == "collision_energy_necessary_condition"
-    assert row["assessments"]["energy"]["verdict"] == "unknown"
-    assert reaction_id not in saved["pathways"]["conditioned"]["excluded"]
+    assert row["assessments"]["collision"]["proposition"] == "collision_energy_necessary_condition"
+    assert row["assessments"]["collision"]["verdict"] == "unknown"
+    assert reaction_id not in saved["pathways"]["candidate"]["excluded"]
 
 
 @pytest.mark.parametrize("offset", [-1e-14, 0.0, 1e-14])
@@ -133,7 +134,7 @@ def test_saved_complete_level_threshold_distinguishes_roundoff_from_a_real_offse
                 target_state=lower.id,
             ),
             screening=Screening(
-                families=("electron",), processes=("excitation",), layers=("energy",)
+                families=("electron",), processes=("excitation",), layers=("energy", "collision")
             ),
             limits=Limits(max_atoms=2, max_depth=1),
         ),
@@ -148,4 +149,4 @@ def test_saved_complete_level_threshold_distinguishes_roundoff_from_a_real_offse
         assert margin == 0.0
     else:
         assert margin * offset > 0
-    assert row["assessments"]["energy"]["verdict"] == ("pass" if offset >= 0 else "fail")
+    assert row["assessments"]["collision"]["verdict"] == ("pass" if offset >= 0 else "fail")
