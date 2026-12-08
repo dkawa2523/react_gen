@@ -3,6 +3,10 @@ include README.txt
 prune docs
 include docs/input_reference.md docs/output_reference.md docs/registry_data_guide.md docs/data_sources.md
 include docs/computation_design.md docs/reaction_judgment_matrix.md docs/source_license_policy.md
+include docs/figures/00_overview/00_overview.svg docs/figures/03_generation/03_generation.svg
+include docs/figures/04_state_balance/04_state_balance.svg docs/figures/05_energy/05_energy.svg
+include docs/figures/06_reaction_data/06_reaction_data.svg docs/figures/07_record_flow/07_record_flow.svg
+include docs/figures/09_assessment_results/09_assessment_results.svg
 include cases/elastic/config.yaml cases/elastic/argon_state.yaml
 prune registry
 prune tests

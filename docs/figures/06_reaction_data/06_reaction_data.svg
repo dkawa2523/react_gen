@@ -6,7 +6,6 @@
   <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
    <cc:Work>
     <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
-    <dc:date>2026-12-06T17:58:49.083201</dc:date>
     <dc:description>Curve: IAEA CollisionDB D108105, https://db-amdis.org/collisiondb/datasets/108105/, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Based on Janev and Smith, IAEA-APID-4 (1993), section 1.2.1. Sampled fit converted from cm2 to m2 and displayed over its tabulated range within the stated validity interval.</dc:description>
     <dc:format>image/svg+xml</dc:format>
     <dc:creator>

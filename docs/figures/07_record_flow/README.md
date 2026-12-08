@@ -9,3 +9,5 @@
 > **Figure 7. From scientific records to inspection and export.** The saved result binds state and reaction candidates to their assessments, requested quantities and delivery decisions. The lower branches show two uses of that result. Assessment and selection tables support inspection. Export supplies the selected channels, properties and referenced tables to a model.
 
 実行した処理と入出力レコードを区別する配置は、AiiDA 1.0の図2b–cを参考にしました。[AiiDA 1.0 図2](https://arxiv.org/pdf/2003.12476#page=5)
+
+[作図コード](../source/record_flow.py)

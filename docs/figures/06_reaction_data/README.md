@@ -10,4 +10,4 @@
 
 電離反応と断面積曲線の配置にはJanev・Smithの水素電離図を参照しました。[原著 §1.2.1](https://www-pub.iaea.org/MTCD/Publications/PDF/Pub23vol4_web.pdf#page=41)
 
-[数値判定](../../../src/reactgen/numeric.py) · [断面積の取得・変更記録](../../../registry/sources/collisiondb_2026.yaml) · [D108105](https://db-amdis.org/collisiondb/datasets/108105/) · [IAEAのライセンス](https://db-amdis.org/collisiondb/licence/)
+[数値判定](../../../src/reactgen/numeric.py) · [断面積の取得・変更記録](../../../registry/sources/collisiondb_2026.yaml) · [D108105](https://db-amdis.org/collisiondb/datasets/108105/) · [IAEAのライセンス](https://db-amdis.org/collisiondb/licence/) · [作図コード](../source/reaction_data.py)

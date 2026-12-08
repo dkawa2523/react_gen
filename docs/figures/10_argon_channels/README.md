@@ -10,4 +10,4 @@
 
 下段の計算環境はPsi4 1.10.2、1スレッド、メモリ1 GiBです。
 
-[Arの入力](../../../cases/ar/assessment_flow.yaml) · [NIST ASDの電離エネルギーと文献](https://physics.nist.gov/cgi-bin/ASD/ie.pl?biblio=on&e_out=0&format=0&shells_out=on&sp_name_out=on&spectra=Ar&unc_out=on&units=1) · [Ar IIの準位](https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm)
+[Arの入力](../../../cases/ar/assessment_flow.yaml) · [NIST ASDの電離エネルギーと文献](https://physics.nist.gov/cgi-bin/ASD/ie.pl?biblio=on&e_out=0&format=0&shells_out=on&sp_name_out=on&spectra=Ar&unc_out=on&units=1) · [Ar IIの準位](https://physics.nist.gov/PhysRefData/Handbook/Tables/argontable6.htm) · [作図コード](../source/argon_channels.py)

@@ -12,4 +12,4 @@ Arでは、核を保って電荷を変え、指定資料にある二つのAr⁺�
 
 化学式とネットワークの参加者を対応させる表現にはPathfinderの図2、結合編集の前後で原子の対応を保つ表現にはZhao・Savoieの図を参照しました。[Pathfinder 図2](https://arxiv.org/pdf/2209.04039#page=7)・[Zhao・Savoie Extended Data Fig. 1](https://www.nature.com/articles/s43588-021-00101-3/figures/7)
 
-[生成規則と探索](../../../src/reactgen/generate.py) · [分子グラフの編集](../../../src/reactgen/structure.py)
+[生成規則と探索](../../../src/reactgen/generate.py) · [分子グラフの編集](../../../src/reactgen/structure.py) · [作図コード](../source/generation.py)

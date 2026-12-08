@@ -10,4 +10,4 @@
 
 各温度で同じH₂解離式と標準圧を指定し、納品された標準反応エンタルピーと標準反応ギブズエネルギーの組を用いました。
 
-[NASA TM-4513](https://ntrs.nasa.gov/citations/19940013151) · [使用した係数の来歴](../../../registry/sources/nasa_thermochemistry_2026.yaml) · [NIST-JANAF H-001](https://janaf.nist.gov/tables/H-001.html)
+[NASA TM-4513](https://ntrs.nasa.gov/citations/19940013151) · [使用した係数の来歴](../../../registry/sources/nasa_thermochemistry_2026.yaml) · [NIST-JANAF H-001](https://janaf.nist.gov/tables/H-001.html) · [作図コード](../source/thermochemistry.py)

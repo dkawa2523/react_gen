@@ -17,6 +17,10 @@
 | 個別反応や経路を見る | [衝突区分別の表](#衝突区分ごとの出力)・[単体図とHTML](#単体図とオフラインhtml)・[記録と必要作業の照会](#記録と必要作業の照会) |
 | 解析時の物理条件・数値の根拠を調べる | [衝突と到達性](#計算と経路)・[熱化学値と出典](#熱化学値と出典) |
 
+![正規結果 candidates/result.yaml を中央に置き、左から入る設定・資料・計算記録と、下に分岐する確認用CSVおよびモデル用ファイル](figures/07_record_flow/07_record_flow.svg)
+
+中央の正規結果は、状態・反応の候補、判定、完全要求ごとの量、納品判断を一つにまとめます。下段の左は確認用の表で、段ごとの判定は `candidates/judgments/`、採否の理由は `selection.csv`、採用式は `delivered/reactions.csv` にあります。右は `export` が作る受領者用のディレクトリで、選んだ反応・量・出典と参照する数表を `delivery.yaml` から辿れます。
+
 `view`・`records`・`needs` は、正規結果とそのディレクトリ、または実行記録とそのディレクトリから照会できます。ディレクトリ指定では直下の `result.yaml` または `run.yaml` の一方を読みます。実行記録経由なら `artifacts.result` の相対パスとSHA-256を照合し、操作の実績や出力状況も確認できます。旧形式から現行の納品物を作るには、元の設定・資料・計算条件で新しいディレクトリに実行します。
 
 ## 正規結果
@@ -145,6 +149,10 @@ Pythonの `AnalysisResult.query(DataRequest, selection=None)` は解析時の条
 | `energy`、`energy_relation` | `intrinsic_energy_balance` と各過程の端点・しきい値等の関係。入射値を指定せずに評価可能。 |
 | `collision`、`collision_comparison`、`penning_collision` | 指定入射での名目上の必要条件、根拠間・宣言幅を含む比較、該当するPenning電離の収支。 |
 | `reaction_evidence`、`rate_coefficient`、`cross_section` | チャネル資料支持、速度係数の利用可否、断面積の利用可否を個別に評価。 |
+
+![水素の2ケースの全5反応について、命題ごとの成立・未確定・適用外・未評価を並べた表](figures/09_assessment_results/09_assessment_results.svg)
+
+保存した判定は、同じ枝について命題を横断して読めます。列は反応、行は表示グループの命題です。一つの段の結論が次の段の実行を止めることはありません。例えば電子によるHの電離では断面積を利用できますが、40 eVでのエネルギー必要条件は未確定です。H₂の総括解離式では500 K・1 barの標準反応量を得られますが、入射対を指定していないため固有エネルギー収支は未確定です。
 
 採否の `delivery.verdicts` と `--require PROPOSITION=VERDICT` は `proposition` を指定し、`--judgment` は表示グループを指定します。採否で指定できる命題名は実行した判定から決まります。条件に該当する枝が空でも、命題指定と納品の結論を確認できます。表面の `equation_consistency` は壁指定と気相側の式形を照合するため、表面を含めた収支には表面種と量論の情報が必要です。[科学的な適用範囲](reaction_judgment_matrix.md)
 

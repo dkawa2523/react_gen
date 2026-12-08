@@ -4,7 +4,9 @@
 
 ## はじめる
 
-供給粒子からモデル用の反応セットを得るまでの流れは[基盤の全体図](docs/figures/schemes/scheme2_workflow.svg)で確認できます。初めて基盤を紹介するとき、判定表の保存先を説明するとき、水素の実行例から結果を読むときに使い分ける[3案の図版](docs/figures/schemes/alternatives/README.md)もあります。状態・反応式の生成規則と各判定の詳細は[方法を説明する6枚の図](docs/figures/schemes/README.md)にあります。[Arの経路・熱化学量の実行例](docs/figures/methods/README.md)
+![Feed and candidate generation at the top; eight assessment layers in the centre, crossed by five candidate strands that carry pass, fail, unknown or not-applicable marks; evidence sources on the left and Psi4 operations on the right of each layer; a selection funnel leading to delivery.yaml and the receiving model, with every candidate saved in result/.](docs/figures/00_overview/00_overview.svg)
+
+供給から生成した反応候補は、中央の判定レイヤーを順に通ります。各レイヤーはすべての候補に結論を付けます。左は各レイヤーが読む資料、右は値を補えるPsi4の計算です。選定を通った反応だけがモデル用の `delivery.yaml` に入ります。各レイヤーの責務と資料・計算の対応は[図の解説](docs/figures/00_overview/README.md)にあります。生成規則・判定の詳細や論文向けの図は[図版の一覧](docs/figures/README.md)から開けます。
 
 まず、電子と基底状態のArの弾性散乱を1件調べます。この設定で要求する量は、生成物から反応物を引いた0 Kの参照端点差 **0 eV** です。この弾性枝では同じ状態が保たれるため、全内部エネルギー差も0 eVになります。この例の状態資料は設定と一緒に配布されています。[弾性散乱の入力](cases/elastic/config.yaml)
 
@@ -58,6 +60,12 @@ delivery: {level_resolution: resolved}
 | 標準反応量を使う | [H₂解離](cases/h2_thermochemistry/config.yaml)は500 K・標準圧100 kPaのΔH°と各種のNASA7熱関数を要求します。[H₂とN₂の例](cases/h2_n2_thermochemistry/config.yaml)は共通計算設定を使い、H₂だけ基底関数と採用方法を変えます。ΔH°とΔG°を組で渡す指定は、採用した両成分の状態・量論・温度・標準圧・参照基準・モデルを照合します。 |
 | 供給や反応を仮定せず状態量を求める | [Fの電離エネルギー](cases/f_ionization_energy/config.yaml)は `delivery.quantities.targets` で状態と量を直接指定します。既に生成される特定反応の量もこの欄で有向式や反応IDを指定できます。 |
 
+上の3例の実行結果です。Arでは深さ1の電離で生じた2種類のAr⁺が深さ2の衝突相手になり、電離エネルギーはNIST ASDの資料値と今回のPsi4計算値を並べて資料値を採用します。Hでは4候補がすべて選ばれ、断面積を要求した電離枝だけに数表が付きます。H₂解離では8温度点のΔH°・ΔG°を組で引き渡し、JANAF表と比べています。
+
+| [図10　Arの全8チャネルと電離エネルギー](docs/figures/10_argon_channels/README.md) | [図8　Hの4候補と電離断面積](docs/figures/08_hydrogen_trace/README.md) | [図11　H₂解離のΔH°・ΔG°](docs/figures/11_thermochemistry/README.md) |
+|---|---|---|
+| ![探索深さ別のArの全8チャネルと、基底状態間の第一電離エネルギーの資料値・計算値](docs/figures/10_argon_channels/10_argon_channels.svg) | ![水素と電子の供給から生成した全4反応の判定と、電離枝の断面積](docs/figures/08_hydrogen_trace/08_hydrogen_trace.svg) | ![500から4000 Kまでの水素解離の標準反応エンタルピー・ギブズエネルギーとJANAF表との差](docs/figures/11_thermochemistry/11_thermochemistry.svg) |
+
 Psi4を使う例には、選んだ計算法を実行できる環境が必要です。分子構造の照合にRDKitを使う場合は `python -m pip install -e ".[structure]"`、ローカル物性ライブラリには `".[thermo]"` を使います。[気相計算の導入と対象](docs/computation_design.md)・[取得先の対象・照合条件](docs/data_sources.md)
 
 ## config.yaml から実行する
@@ -83,6 +91,10 @@ rgen needs ar_result --format text
 | 何段目で何が成立し、何が未確定か | `candidates/judgments/` の各表。反応式・IDで同じ候補をたどる |
 | 方法別の値・根拠、実行した取得・計算 | 科学量は `candidates/result.yaml`、操作・成否・成果物参照は `run.yaml` |
 | 採用量を別の環境に渡す | `rgen export` で作ったディレクトリ全体。入口は `delivery.yaml` |
+
+![正規結果 candidates/result.yaml を中心に、設定・資料・計算記録から入る情報と、確認用のCSV、モデル用の引渡しファイルへの対応](docs/figures/07_record_flow/07_record_flow.svg)
+
+表と引渡しファイルは、全候補の判定・量・採否をまとめた正規結果 `candidates/result.yaml` から作られます。判定表と採否表は確認用、`rgen export` が書き出す `delivery.yaml` はモデル用です。`run.yaml` は試みた操作と成果物を記録する実行記録です。[図7の解説](docs/figures/07_record_flow/README.md)
 
 ### 保存結果の確認とPythonでの照会
 
