@@ -1,0 +1,21 @@
+case:
+  gases: [CF4]
+  supplies: [Ar+]
+exploration:
+  families: [ion]
+  limits:
+    max_depth: 1
+    max_species: 300
+    max_reactions: 10000
+    max_candidate_trials: 100000
+assessments:
+  - layer: state
+  - layer: thermochemistry
+  - layer: energy
+  - layer: reaction_evidence
+  - layer: collision
+    pairs:
+      - collision_energy_eV: 20
+        collision_energy_frame: com
+        projectile_state: Ar+
+        target_state: CF4

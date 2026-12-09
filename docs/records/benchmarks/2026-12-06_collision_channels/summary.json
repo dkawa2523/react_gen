@@ -1,0 +1,463 @@
+{
+  "reactgen_version": "2.1.0.dev3",
+  "result_schema": 20,
+  "python": "3.12.8 (tags/v3.12.8:2dc476b, Dec  3 2024, 19:30:04) [MSC v.1942 64 bit (AMD64)]",
+  "reference_sha256": "ec5c04060f441c8503e83f49dc7d6ad59079ec68f4d3250e63c83a714199f2bd",
+  "cases": {
+    "ar": {
+      "states": 10,
+      "reactions": 442,
+      "families": {
+        "ion": 222,
+        "electron": 55,
+        "neutral": 165
+      },
+      "verdict_counts": {
+        "energy": {
+          "unknown": 414,
+          "pass": 28
+        },
+        "collision": {
+          "not_applicable": 418,
+          "unknown": 21,
+          "pass": 3
+        }
+      },
+      "stop": "max_depth=2",
+      "complete": false,
+      "supplied_states": [
+        "Ar@ground"
+      ],
+      "collision_pairs": [
+        {
+          "projectile_state": "Ar+@ground",
+          "target_state": "Ar@ground",
+          "collision_energy_eV": 40.0,
+          "collision_energy_frame": "com"
+        },
+        {
+          "projectile_state": "Ar@ground",
+          "target_state": "Ar@ground",
+          "collision_energy_eV": 40.0,
+          "collision_energy_frame": "com"
+        }
+      ],
+      "input_sha256": "26f5b86944661b116d27536b7e7f87b4260af82a0738808fd3c88a332b5a7353",
+      "result_sha256": "bbef166a501db7f3a7ac23975f64c6de0f21b9531ac4e4699e70fa859b6f0370",
+      "seconds": 4.95,
+      "comparisons": []
+    },
+    "ar_cf4": {
+      "states": 295,
+      "reactions": 10000,
+      "families": {
+        "ion": 5158,
+        "neutral": 4515,
+        "electron": 327
+      },
+      "verdict_counts": {
+        "energy": {
+          "unknown": 8106,
+          "pass": 1894
+        },
+        "collision": {
+          "not_applicable": 9994,
+          "unknown": 5,
+          "pass": 1
+        }
+      },
+      "stop": "max_reactions=10000",
+      "complete": false,
+      "supplied_states": [
+        "Ar@ground",
+        "CF4@ground"
+      ],
+      "collision_pairs": [
+        {
+          "projectile_state": "Ar+@ground",
+          "target_state": "CF4@ground",
+          "collision_energy_eV": 20.0,
+          "collision_energy_frame": "com"
+        }
+      ],
+      "input_sha256": "d35504f87e663c9420fbf153d39a8ec2bc8445406ccd997c3888f229e6d53fca",
+      "result_sha256": "b9b1fcaff891dac43b3815a2cd5839658f9722cc12ca982979f4a770b339b732",
+      "seconds": 150.36,
+      "comparisons": []
+    },
+    "he_ch4": {
+      "states": 98,
+      "reactions": 3000,
+      "families": {
+        "ion": 1703,
+        "neutral": 1138,
+        "electron": 159
+      },
+      "verdict_counts": {
+        "energy": {
+          "unknown": 1963,
+          "pass": 1037
+        },
+        "collision": {
+          "not_applicable": 2996,
+          "unknown": 3,
+          "pass": 1
+        }
+      },
+      "stop": "max_reactions=3000",
+      "complete": false,
+      "supplied_states": [
+        "H4C@ground",
+        "He@ground"
+      ],
+      "collision_pairs": [
+        {
+          "projectile_state": "He+@ground",
+          "target_state": "H4C@ground",
+          "collision_energy_eV": 20.0,
+          "collision_energy_frame": "com"
+        }
+      ],
+      "input_sha256": "3cc2e14bcff96d3a9bd9a33fde90e2c33029aafdf78a5f7b3763e2df8c1d99f0",
+      "result_sha256": "b82b8f9adbca95f8a2cd2b8705bdd12de4ce5876707079338a80dc7bfdd9d818",
+      "seconds": 40.37,
+      "comparisons": []
+    },
+    "literature_ar": {
+      "states": 8,
+      "reactions": 24,
+      "families": {
+        "neutral": 10,
+        "ion": 14
+      },
+      "verdict_counts": {
+        "energy": {
+          "unknown": 20,
+          "pass": 4
+        },
+        "collision": {
+          "unknown": 18,
+          "pass": 3,
+          "not_applicable": 3
+        }
+      },
+      "stop": "max_depth=1",
+      "complete": false,
+      "supplied_states": [
+        "Ar+@ground",
+        "Ar@ground"
+      ],
+      "collision_pairs": [
+        {
+          "projectile_state": "Ar+@ground",
+          "target_state": "Ar@ground",
+          "collision_energy_eV": 40.0,
+          "collision_energy_frame": "com"
+        },
+        {
+          "projectile_state": "Ar@ground",
+          "target_state": "Ar@ground",
+          "collision_energy_eV": 40.0,
+          "collision_energy_frame": "com"
+        }
+      ],
+      "input_sha256": "58c062fffc657c6b38cfa8ebbeb4f639f750d3830a260010452c9fd4aa709389",
+      "result_sha256": "f4f92488fc51fe0ff2b66dd1a42ad3467c7c9f834525348b9baa62f22681ccc4",
+      "seconds": 0.56,
+      "comparisons": [
+        {
+          "reference": "ARI-01",
+          "comparison": "Identified roles",
+          "reaction_ids": [
+            "rxn_8b17617e5845"
+          ]
+        },
+        {
+          "reference": "ARI-02",
+          "comparison": "Identified roles",
+          "reaction_ids": [
+            "rxn_103025254b1e"
+          ]
+        },
+        {
+          "reference": "ARI-03",
+          "comparison": "Excitation category",
+          "reaction_ids": [
+            "rxn_553d2edf9074",
+            "rxn_e33d2cd03856"
+          ]
+        },
+        {
+          "reference": "ARI-04",
+          "comparison": "Excitation category",
+          "reaction_ids": [
+            "rxn_41ff1b779f77"
+          ]
+        },
+        {
+          "reference": "ARI-05",
+          "comparison": "Excitation category",
+          "reaction_ids": [
+            "rxn_553d2edf9074",
+            "rxn_e33d2cd03856"
+          ]
+        },
+        {
+          "reference": "ARI-06",
+          "comparison": "Identified roles",
+          "reaction_ids": [
+            "rxn_1d46d68e9da3"
+          ]
+        },
+        {
+          "reference": "ARN-01",
+          "comparison": "Identified roles",
+          "reaction_ids": [
+            "rxn_bc38e479bc6d"
+          ]
+        },
+        {
+          "reference": "ARN-02",
+          "comparison": "Excitation category",
+          "reaction_ids": [
+            "rxn_2f7fc0be15b9",
+            "rxn_5f1ece103a30"
+          ]
+        },
+        {
+          "reference": "ARN-03",
+          "comparison": "Excitation category",
+          "reaction_ids": [
+            "rxn_2f7fc0be15b9",
+            "rxn_5f1ece103a30"
+          ]
+        },
+        {
+          "reference": "ARN-04",
+          "comparison": "Excitation category",
+          "reaction_ids": [
+            "rxn_2f7fc0be15b9",
+            "rxn_5f1ece103a30"
+          ]
+        },
+        {
+          "reference": "ARN-05",
+          "comparison": "Identified roles",
+          "reaction_ids": [
+            "rxn_9c8b5874dd2e"
+          ]
+        }
+      ]
+    },
+    "literature_ar_cf4": {
+      "states": 45,
+      "reactions": 126,
+      "families": {
+        "ion": 126
+      },
+      "verdict_counts": {
+        "energy": {
+          "unknown": 124,
+          "pass": 2
+        },
+        "collision": {
+          "unknown": 122,
+          "not_applicable": 3,
+          "pass": 1
+        }
+      },
+      "stop": "max_depth=1",
+      "complete": false,
+      "supplied_states": [
+        "Ar+@ground",
+        "CF4@ground"
+      ],
+      "collision_pairs": [
+        {
+          "projectile_state": "Ar+@ground",
+          "target_state": "CF4@ground",
+          "collision_energy_eV": 20.0,
+          "collision_energy_frame": "com"
+        }
+      ],
+      "input_sha256": "0130f8fe354dd734cdc5ba80ebd0c0a8387c28afaff6fedaee0a217cf5259a30",
+      "result_sha256": "1164c5ea74bdb41f6aee46d6b6ec3d233130ffe5da982382dede03ea723bd0d5",
+      "seconds": 1.6,
+      "comparisons": [
+        {
+          "reference": "CF4-01",
+          "comparison": "Formula hypothesis",
+          "reaction_ids": [
+            "rxn_8f9b83f0d5fc"
+          ],
+          "ion_signature_ids": [
+            "rxn_3f5d35e4a8e5",
+            "rxn_6efa5e55354e",
+            "rxn_8f9b83f0d5fc",
+            "rxn_ceca1f5f67bb",
+            "rxn_d0a1726e20ef"
+          ],
+          "alternate_neutral_formula_ids": [],
+          "alternate_neutral_ground_scope_ids": []
+        },
+        {
+          "reference": "CF4-02",
+          "comparison": "Formula hypothesis",
+          "reaction_ids": [
+            "rxn_62fddcb645a3"
+          ],
+          "ion_signature_ids": [
+            "rxn_11e0f6ba58eb",
+            "rxn_3a6007536ce7",
+            "rxn_42b2d1a7c95b",
+            "rxn_62fddcb645a3",
+            "rxn_8724babf581b",
+            "rxn_d6c50abafe5f",
+            "rxn_f1d0b0c1410b"
+          ],
+          "alternate_neutral_formula_ids": [
+            "rxn_3a6007536ce7"
+          ],
+          "alternate_neutral_ground_scope_ids": []
+        },
+        {
+          "reference": "CF4-03",
+          "comparison": "Formula hypothesis",
+          "reaction_ids": [
+            "rxn_758d0d771a51"
+          ],
+          "ion_signature_ids": [
+            "rxn_07b2a691dfdc",
+            "rxn_3ae6ad7b6dbc",
+            "rxn_561fa1a772ad",
+            "rxn_72cd8ff48b2b",
+            "rxn_758d0d771a51",
+            "rxn_7bd8f1f9354e",
+            "rxn_9c537bd35188",
+            "rxn_e245069316ce",
+            "rxn_fab184673f6e",
+            "rxn_feda80606d85"
+          ],
+          "alternate_neutral_formula_ids": [
+            "rxn_e245069316ce"
+          ],
+          "alternate_neutral_ground_scope_ids": []
+        }
+      ],
+      "non_detection_controls": {
+        "CF4+": [
+          "rxn_bb98a62383e3",
+          "rxn_ff9a5db2d34c"
+        ],
+        "ArF+": [
+          "rxn_b997f44c35e4"
+        ],
+        "C+": [
+          "rxn_01c1a4f0b3c6",
+          "rxn_1242a849e798",
+          "rxn_18c57e127385",
+          "rxn_3b8511fc2112",
+          "rxn_4431f8c4b810",
+          "rxn_48cbb6b6356b",
+          "rxn_4e3fb50b89b2",
+          "rxn_6195b64a2a36",
+          "rxn_82e3037e38eb",
+          "rxn_952671a49356",
+          "rxn_a48da0b24ae9",
+          "rxn_ade4f06c90c3",
+          "rxn_b890f6bd5aae",
+          "rxn_bf54bfa4b710",
+          "rxn_c1a2906711b4",
+          "rxn_e45d18192d81",
+          "rxn_f46fe7d1ad9b"
+        ],
+        "F+": [
+          "rxn_0d97ef2243ba",
+          "rxn_18aa9595fe16",
+          "rxn_1b17a2561983",
+          "rxn_1bfe71754725",
+          "rxn_1f78c5f6cf1a",
+          "rxn_30c91cb031a8",
+          "rxn_369e297dd96d",
+          "rxn_4246b633c9ae",
+          "rxn_45cdf6373dae",
+          "rxn_4e175c276bd3",
+          "rxn_60bf65361623",
+          "rxn_78c9e2a1af69",
+          "rxn_7cd99b51ded9",
+          "rxn_8d50c6a801a9",
+          "rxn_934b746368b1",
+          "rxn_9b86b5191e3b",
+          "rxn_a28f3f121343",
+          "rxn_a5aa97036899",
+          "rxn_bbc67e44c606",
+          "rxn_bc5100541fb8",
+          "rxn_bddaca129c09",
+          "rxn_c4dfe5b0e964",
+          "rxn_c6add71b3c73",
+          "rxn_ccd3568d85ed",
+          "rxn_d7a5843a9420",
+          "rxn_dd7ac72255e4",
+          "rxn_e4bef44777e2",
+          "rxn_e6f4f2b8eed4"
+        ]
+      }
+    },
+    "n2_o2": {
+      "states": 55,
+      "reactions": 3000,
+      "families": {
+        "ion": 1568,
+        "neutral": 1215,
+        "electron": 217
+      },
+      "verdict_counts": {
+        "energy": {
+          "pass": 354,
+          "unknown": 2646
+        },
+        "collision": {
+          "not_applicable": 3000
+        }
+      },
+      "stop": "max_reactions=3000",
+      "complete": false,
+      "supplied_states": [
+        "N2@ground",
+        "O2@ground"
+      ],
+      "collision_pairs": [
+        {
+          "projectile_state": "N2+@ground",
+          "target_state": "O2@ground",
+          "collision_energy_eV": 20.0,
+          "collision_energy_frame": "com"
+        }
+      ],
+      "input_sha256": "dadd3cb782cc3811f0b92a02d663c14d362260e7d6d1dc16eaaf719fc37e9f73",
+      "result_sha256": "f04679a0a8c93638ed1264b811bfb503eccd5b88ef14b61b931781026977b611",
+      "seconds": 40.32,
+      "comparisons": []
+    }
+  },
+  "views": {
+    "screening": "views/literature_ar-screening-outcomes/screening-outcomes-32ebc9a1fe94.svg",
+    "verdict_counts": {
+      "energy": {
+        "pass": 3,
+        "unknown": 11
+      },
+      "collision": {
+        "pass": 2,
+        "unknown": 9,
+        "not_applicable": 3
+      }
+    },
+    "reference_network": "views/literature_ar_cf4-reaction-network/reaction-network-7a6ce0eec258.svg",
+    "direct_cf4_01": [
+      "rxn_8f9b83f0d5fc"
+    ],
+    "dnt": "views/literature_ar_cf4-dnt/dnt_channels.csv",
+    "dnt_channels": 25
+  }
+}

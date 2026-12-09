@@ -1,0 +1,3748 @@
+format: reactgen_dnt_preprocessing
+schema_version: 3
+analysis:
+  name: analysis
+  result_schema_version: 20
+  evidence_snapshot_hash: 077df7360ff8f5d5742fe5345098ae945081c0ea8511e3c464ea482c44257e6d
+  generation_complete: false
+  conditions:
+    collision_pairs:
+    - projectile_state: Ar+@ground
+      target_state: CF4@ground
+      collision_energy_eV: 20.0
+      collision_energy_frame: com
+  reaction_scope: candidates
+  screening:
+    layers:
+    - state
+    - thermochemistry
+    - energy
+    - reaction_evidence
+    - collision
+    families:
+    - ion
+  reaction_selection: process=dissociative_charge_transfer
+pairs:
+- projectile:
+    state: Ar+@ground
+    mass_amu:
+      value: null
+      unit: amu
+      status: not_evaluated
+      declarations: []
+  target:
+    state: CF4@ground
+    mass_amu:
+      value: null
+      unit: amu
+      status: not_evaluated
+      declarations: []
+    polarizability_A3:
+      value: null
+      unit: A3
+      status: not_evaluated
+      declarations: []
+    dipole_moment_D:
+      value: null
+      unit: D
+      status: not_evaluated
+      declarations: []
+    collision_radius_A:
+      value: null
+      unit: A
+      status: not_evaluated
+      declarations: []
+  reduced_mass_amu: null
+  neutral_dipole_model_hint: null
+  channels:
+  - reaction_id: rxn_1f78c5f6cf1a
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF@unspecified;identity_scope=composition
+      - F+@ground
+      - F2@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_1f78c5f6cf1a
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_e7651c8b13defe1d
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_1f78c5f6cf1a
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_1f78c5f6cf1a
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_1f78c5f6cf1a
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_1f78c5f6cf1a
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_369e297dd96d
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F+@ground
+      - F2@unspecified;identity_scope=composition
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_369e297dd96d
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_5a28514c2f91cfd9
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_369e297dd96d
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_369e297dd96d
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_369e297dd96d
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_369e297dd96d
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_3a6007536ce7
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF2+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF2+@unspecified;identity_scope=composition
+      - F2@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_3a6007536ce7
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_0e1c06d237db5f16
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_3a6007536ce7
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_3a6007536ce7
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_3a6007536ce7
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_3a6007536ce7
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_4e175c276bd3
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    - species: F@ground
+      n: 2.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF@unspecified;identity_scope=composition
+      - F+@ground
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_4e175c276bd3
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_73692882b64df102
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_4e175c276bd3
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_4e175c276bd3
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_4e175c276bd3
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_4e175c276bd3
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_62fddcb645a3
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF2+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 2.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF2+@unspecified;identity_scope=composition
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_62fddcb645a3
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_59ee445a7eda7869
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_62fddcb645a3
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_62fddcb645a3
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_62fddcb645a3
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_62fddcb645a3
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_758d0d771a51
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 3.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF+@unspecified;identity_scope=composition
+      - F@ground
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_758d0d771a51
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_ebcf5c7679022bc2
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_758d0d771a51
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_758d0d771a51
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_758d0d771a51
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_758d0d771a51
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_78c9e2a1af69
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    - species: F3@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F+@ground
+      - F3@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_78c9e2a1af69
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_0bd833fb7945d705
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_78c9e2a1af69
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_78c9e2a1af69
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_78c9e2a1af69
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_78c9e2a1af69
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_7aa75dcdcf1d
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F3+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F3+@unspecified;identity_scope=composition
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_7aa75dcdcf1d
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_b628b1be5037276e
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_7aa75dcdcf1d
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_7aa75dcdcf1d
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_7aa75dcdcf1d
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_7aa75dcdcf1d
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_8b9d8689b3fe
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F2+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF@unspecified;identity_scope=composition
+      - F2+@unspecified;identity_scope=composition
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_8b9d8689b3fe
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_2cbe1c96774e175f
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_8b9d8689b3fe
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_8b9d8689b3fe
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_8b9d8689b3fe
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_8b9d8689b3fe
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_8d50c6a801a9
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF3@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF3@unspecified;identity_scope=composition
+      - F+@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_8d50c6a801a9
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_d2abd60843d96df9
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_8d50c6a801a9
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_8d50c6a801a9
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_8d50c6a801a9
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_8d50c6a801a9
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_8f9b83f0d5fc
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF3+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF3+@unspecified;identity_scope=composition
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_8f9b83f0d5fc
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_460f36868b9fc469
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_8f9b83f0d5fc
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_8f9b83f0d5fc
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_8f9b83f0d5fc
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_8f9b83f0d5fc
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_952671a49356
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C+@ground
+      n: 1.0
+    - species: F4@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C+@ground
+      - F4@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_952671a49356
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_2c7319400c493585
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_952671a49356
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_952671a49356
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_952671a49356
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_952671a49356
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_9c537bd35188
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F3@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF+@unspecified;identity_scope=composition
+      - F3@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_9c537bd35188
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_533325a812a63a02
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_9c537bd35188
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_9c537bd35188
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_9c537bd35188
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_9c537bd35188
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_ade4f06c90c3
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C+@ground
+      n: 1.0
+    - species: F3@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C+@ground
+      - F3@unspecified;identity_scope=composition
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_ade4f06c90c3
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_6b8efa5a1f9243f1
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_ade4f06c90c3
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_ade4f06c90c3
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_ade4f06c90c3
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_ade4f06c90c3
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_bbc67e44c606
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF2@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF2@unspecified;identity_scope=composition
+      - F+@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_bbc67e44c606
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_dff476b4898f8264
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_bbc67e44c606
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_bbc67e44c606
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_bbc67e44c606
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_bbc67e44c606
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_bd7a9fddf23c
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F4+@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F4+@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_bd7a9fddf23c
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_efa15cce84d7988a
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_bd7a9fddf23c
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_bd7a9fddf23c
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_bd7a9fddf23c
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_bd7a9fddf23c
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_bf54bfa4b710
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C+@ground
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 2.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C+@ground
+      - F2@unspecified;identity_scope=composition
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_bf54bfa4b710
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_d4c80f06dc7dd8c8
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_bf54bfa4b710
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_bf54bfa4b710
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_bf54bfa4b710
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_bf54bfa4b710
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_c1a2906711b4
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C+@ground
+      n: 1.0
+    - species: F@ground
+      n: 4.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C+@ground
+      - F@ground
+      - F@ground
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_c1a2906711b4
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_c4c49eda58d6acc2
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_c1a2906711b4
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_c1a2906711b4
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_c1a2906711b4
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_c1a2906711b4
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_d7a5843a9420
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F+@ground
+      n: 1.0
+    - species: F@ground
+      n: 3.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F+@ground
+      - F@ground
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_d7a5843a9420
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_2f9b1798e98eb850
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_d7a5843a9420
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_d7a5843a9420
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_d7a5843a9420
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_d7a5843a9420
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_dc69c0854ef2
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF2@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F2+@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF2@unspecified;identity_scope=composition
+      - F2+@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_dc69c0854ef2
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_d39a90fa6b6f8648
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_dc69c0854ef2
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_dc69c0854ef2
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_dc69c0854ef2
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_dc69c0854ef2
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_e245069316ce
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF+@unspecified;identity_scope=composition
+      - F2@unspecified;identity_scope=composition
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_e245069316ce
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_2277cfef0ca0bdc1
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_e245069316ce
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_e245069316ce
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_e245069316ce
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_e245069316ce
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_e40451fafe96
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F2+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F@ground
+      n: 2.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F2+@unspecified;identity_scope=composition
+      - F@ground
+      - F@ground
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_e40451fafe96
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_f3667fd2e59edd22
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_e40451fafe96
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_e40451fafe96
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_e40451fafe96
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_e40451fafe96
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_e45d18192d81
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C+@ground
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 2.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C+@ground
+      - F2@unspecified;identity_scope=composition
+      - F2@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_e45d18192d81
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_86124fc102ff6599
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_e45d18192d81
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_e45d18192d81
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_e45d18192d81
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_e45d18192d81
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_eb929949e5e8
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: C@ground
+      n: 1.0
+    - species: F2+@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F2@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - C@ground
+      - F2+@unspecified;identity_scope=composition
+      - F2@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_eb929949e5e8
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_9c5ff431ebbee04d
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_eb929949e5e8
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_eb929949e5e8
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_eb929949e5e8
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_eb929949e5e8
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+  - reaction_id: rxn_fcb1779cfc60
+    process: dissociative_charge_transfer
+    stabilization: null
+    products:
+    - species: Ar@ground
+      n: 1.0
+    - species: CF@unspecified;identity_scope=composition
+      n: 1.0
+    - species: F3+@unspecified;identity_scope=composition
+      n: 1.0
+    transformation:
+      kind: collision_partition
+      resolution: inventory
+      parent: CF4@ground
+      collider: Ar+@ground
+      fragments:
+      - CF@unspecified;identity_scope=composition
+      - F3+@unspecified;identity_scope=composition
+      collider_product: Ar@ground
+      outgoing_electrons: 0
+    judgments:
+      conservation: pass
+      consistency: pass
+      state: unknown
+      identity: unknown
+      electron_binding: not_applicable
+      energy: unknown
+      energy_relation: not_applicable
+      collision: unknown
+      reaction_evidence: unknown
+    judgment_reasons:
+      state: at least one participant has an unresolved named state claim; see the
+        referenced state assessments
+      identity: at least one participant has an unresolved named state claim; see
+        the referenced state assessments
+      energy: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      collision: the retained 0 K reference or component energies do not determine
+        the total internal energy change across the declared state domains; identify
+        the participating internal levels or supply a qualified complete model
+      reaction_evidence: no source lists this exact equation
+    endpoint_difference:
+      value: null
+      unit: null
+      status: null
+      inputs: null
+    threshold_records: []
+    collision_energy_com_eV: 20.0
+    collision_input: conditions.collision_pairs[0].collision_energy_eV
+    collision_energy_margin:
+      target: rxn_fcb1779cfc60
+      quantity: collision_energy_margin_eV
+      conditions:
+        relative_collision_energy_eV: 20.0
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      inputs:
+      - request_key: quantity_a3b2da30eb8bdca0
+        coefficient: -1.0
+      - projectile_state: Ar+@ground
+        target_state: CF4@ground
+        target_at_rest: null
+        input: conditions.collision_pairs[0].collision_energy_eV
+        energy_eV: 20.0
+        frame: com
+        requested_projectile_state: Ar+@ground
+        requested_target_state: CF4@ground
+        coefficient: 1.0
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_fcb1779cfc60
+        quantity: collision_energy_margin_eV
+        conditions:
+          collision_pairs:
+          - projectile_state: Ar+@ground
+            target_state: CF4@ground
+            collision_energy_eV: 20.0
+            collision_energy_frame: com
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      dependency_requests:
+      - target: rxn_fcb1779cfc60
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+    internal_endpoint_difference:
+      target: rxn_fcb1779cfc60
+      quantity: state_energy_difference_eV
+      definition: total_internal_state_difference
+      status: unavailable
+      value: null
+      unit: eV
+      reason: the retained 0 K reference or component energies do not determine the
+        total internal energy change across the declared state domains; identify the
+        participating internal levels or supply a qualified complete model
+      requirements:
+      - responsibility: identity
+        target: CF4@ground
+        quantity: collision_internal_state_domain
+        reason: the retained 0 K reference or component energies do not determine
+          the total internal energy change across the declared state domains; identify
+          the participating internal levels or supply a qualified complete model
+        related_state: null
+        data_request: null
+      conditions: {}
+      inputs: []
+      operation: ''
+      alternatives: []
+      request:
+        target: rxn_fcb1779cfc60
+        quantity: state_energy_difference_eV
+        definition: total_internal_state_difference
+      selection_policy: {}
+      record_refs: []
+      selected_record_refs: []
+      label: identity_unresolved
+      blocking_causes:
+      - identity_unresolved
+energy_records: {}
+states:
+- id: Ar+@ground
+  composition:
+    Ar: 1
+  charge: 1
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: Ar@ground
+  composition:
+    Ar: 1
+  charge: 0
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: C+@ground
+  composition:
+    C: 1
+  charge: 1
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: C@ground
+  composition:
+    C: 1
+  charge: 0
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF+@unspecified;identity_scope=composition
+  composition:
+    C: 1
+    F: 1
+  charge: 1
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF2+@unspecified;identity_scope=composition
+  composition:
+    C: 1
+    F: 2
+  charge: 1
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF2@unspecified;identity_scope=composition
+  composition:
+    C: 1
+    F: 2
+  charge: 0
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF3+@unspecified;identity_scope=composition
+  composition:
+    C: 1
+    F: 3
+  charge: 1
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF3@unspecified;identity_scope=composition
+  composition:
+    C: 1
+    F: 3
+  charge: 0
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF4@ground
+  composition:
+    C: 1
+    F: 4
+  charge: 0
+  state:
+    kind: ground
+    scope: term
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: CF@unspecified;identity_scope=composition
+  composition:
+    C: 1
+    F: 1
+  charge: 0
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F+@ground
+  composition:
+    F: 1
+  charge: 1
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F2+@unspecified;identity_scope=composition
+  composition:
+    F: 2
+  charge: 1
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F2@unspecified;identity_scope=composition
+  composition:
+    F: 2
+  charge: 0
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F3+@unspecified;identity_scope=composition
+  composition:
+    F: 3
+  charge: 1
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F3@unspecified;identity_scope=composition
+  composition:
+    F: 3
+  charge: 0
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F4+@unspecified;identity_scope=composition
+  composition:
+    F: 4
+  charge: 1
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F4@unspecified;identity_scope=composition
+  composition:
+    F: 4
+  charge: 0
+  state:
+    kind: unspecified
+    scope: hypothesis
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []
+- id: F@ground
+  composition:
+    F: 1
+  charge: 0
+  state:
+    kind: ground
+    scope: level
+    label: ''
+    lifetime_class: unspecified
+  phase: gas
+  structure: null
+  members: []

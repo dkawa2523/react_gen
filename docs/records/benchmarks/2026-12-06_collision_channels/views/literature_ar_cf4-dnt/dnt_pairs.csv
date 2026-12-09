@@ -1,0 +1,2 @@
+﻿ion,neutral,projectile_state,target_state,candidate_channels,neutral_dipole_model_hint,reduced_mass_amu,ion_mass_amu,ion_mass_amu_status,neutral_mass_amu,neutral_mass_amu_status,neutral_polarizability_A3,neutral_polarizability_A3_status,neutral_dipole_moment_D,neutral_dipole_moment_D_status,neutral_collision_radius_A,neutral_collision_radius_A_status,neutral_collision_radius_record_tiers
+Ar+,CF4,Ar+@ground,CF4@ground,25,,,,not_evaluated,,not_evaluated,,not_evaluated,,not_evaluated,,not_evaluated,
