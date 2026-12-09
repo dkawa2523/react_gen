@@ -1,0 +1,41 @@
+# Ar discharge seeded by plasma electrons only: Ar+ must come from electron impact (depth 2).
+case:
+  gases: [Ar]
+  supplies: [e]
+  thermochemical_reference: {temperature_K: 298.15, standard_pressure_Pa: 100000}
+exploration:
+  limits: {max_depth: 2}
+data:
+  operations:
+    - {id: atomic_levels, operation: acquire, source: asd, for: [state, energy]}
+    - id: webbook
+      operation: acquire
+      source: webbook
+      for: [thermochemistry, energy]
+      inputs:
+        species:
+          - {id: Ar, query: C7440371}
+calculations:
+  endpoints:
+    inputs: {model: {method: pbe0, basis: def2-tzvpd}}
+    resources: {threads: 4, memory: 4 GiB, timeout_s: 7200}
+  thermal:
+    inputs: {model: {method: pbe0, basis: def2-tzvpd}}
+    resources: {threads: 4, memory: 4 GiB, timeout_s: 7200}
+  states:
+    Ar: {atoms: [Ar], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 1S scalar term, multiplicity: 1, symmetry_number: 1, electronic_degeneracy: 1}
+    Ar+: {atoms: [Ar], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 2P scalar term, multiplicity: 2, symmetry_number: 1, electronic_degeneracy: 4}
+assessments:
+  - layer: state
+  - layer: thermochemistry
+    methods:
+      - quantity: [delta_h_standard_eV, delta_g_eV]
+        reference: {local: true}
+        calculation: {operation: thermal}
+        judge_by: either
+  - layer: energy
+    methods:
+      - quantity: [state_energy_difference_eV, ionization_energy_eV]
+        reference: {local: true}
+        calculation: {operation: endpoints}
+        judge_by: either

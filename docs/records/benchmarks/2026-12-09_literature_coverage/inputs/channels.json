@@ -1,0 +1,644 @@
+{
+  "provenance": "Independent reference transcribed from the user-supplied 14-channel literature description; not inferred from any reactgen output, and no data are added to the Registry or generator.",
+  "purpose": "Compare documented incident states, roles and net formulas with data-free collision candidates.",
+  "sources": {
+    "H": {
+      "citation": "Hartmann et al. (2020), PSST 29, 075014, Fig.1(b,c), section2.1.2",
+      "url": "https://plasma.szfki.kfki.hu/~harti/resources/Hartmann_2020_PSST_29_075014.pdf"
+    },
+    "P": {
+      "citation": "Phelps (1991), JPCRD20,557-573, Tables7/9, sections8/9",
+      "url": "https://srd.nist.gov/jpcrdreprint/1.555889.pdf"
+    },
+    "F": {
+      "citation": "Fisher, Weber, Armentrout (1990), JCP92,2296-2302, Fig.1/Eqs4-6/TableI",
+      "url": "https://tpc_gas.cfnssbu.physics.sunysb.edu/tpc_gas/Papers/Fisher.pdf",
+      "beam_scope": "Fisher et al. assumed a 2:1 population of the Ar+ J = 3/2 and 1/2 levels, separated by 0.178 eV. They measured product-ion yields summed over the beam populations. The benchmark uses ground-state Ar+ at 20 eV center-of-mass energy to compare candidate formulas."
+    }
+  },
+  "reference_channels": [
+    {
+      "id": "ARI-01",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "elastic",
+      "identity_requirement": "identity collision; preserve incident and target nuclear-origin roles; isotropic angular component is outside list-only validation",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "transport_component": "isotropic_component"
+    },
+    {
+      "id": "ARI-02",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "resonant_charge_exchange",
+      "identity_requirement": "same element/charge equation as ARI-01; require exchange of which incident/target nucleus carries the charge, rather than formula equality alone",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "role_transform": {
+        "initial_projectile_charge": 1,
+        "initial_target_charge": 0,
+        "final_projectile_charge": 0,
+        "final_target_charge": 1
+      }
+    },
+    {
+      "id": "ARI-03",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "source_effective_excitation:UV"
+        }
+      ],
+      "transformation": "electronic_excitation",
+      "identity_requirement": "source-defined effective optical channel; require the same excited charge and a supported endpoint/group correspondence; any generic electronic state is category-only",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "optical_identifier": "UV",
+      "excited_charge": 0,
+      "diagnostic_cm_threshold_eV": 11.8
+    },
+    {
+      "id": "ARI-04",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "source_effective_excitation:488 nm"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "electronic_excitation",
+      "identity_requirement": "source-defined effective optical channel; require the same excited charge and a supported endpoint/group correspondence; any generic electronic state is category-only",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "optical_identifier": "488 nm",
+      "excited_charge": 1,
+      "diagnostic_cm_threshold_eV": 22.0
+    },
+    {
+      "id": "ARI-05",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "source_effective_excitation:811 nm"
+        }
+      ],
+      "transformation": "electronic_excitation",
+      "identity_requirement": "source-defined effective optical channel; require the same excited charge and a supported endpoint/group correspondence; any generic electronic state is category-only",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "optical_identifier": "811 nm",
+      "excited_charge": 0,
+      "diagnostic_cm_threshold_eV": 13.1
+    },
+    {
+      "id": "ARI-06",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 2,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "e",
+          "charge": -1,
+          "count": 1,
+          "state_scope": "free_electron"
+        }
+      ],
+      "transformation": "collision_ionization",
+      "identity_requirement": "ion projectile remains represented; total two singly positive argon ions and one generated electron",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "diagnostic_cm_threshold_eV": 15.8
+    },
+    {
+      "id": "ARN-01",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "elastic",
+      "identity_requirement": "neutral-neutral elastic collision; fast population is a collision condition, not an additional chemical species",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "projectile_population": "fast_neutral"
+    },
+    {
+      "id": "ARN-02",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "source_effective_excitation:UV"
+        }
+      ],
+      "transformation": "electronic_excitation",
+      "identity_requirement": "source-defined effective neutral excitation; line/group correspondence is required; coarse generic excitation is reported separately",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "optical_identifier": "UV",
+      "excited_charge": 0,
+      "diagnostic_cm_threshold_eV": 11.6,
+      "projectile_population": "fast_neutral"
+    },
+    {
+      "id": "ARN-03",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "source_effective_excitation:811 nm"
+        }
+      ],
+      "transformation": "electronic_excitation",
+      "identity_requirement": "source-defined effective neutral excitation; line/group correspondence is required; coarse generic excitation is reported separately",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "optical_identifier": "811 nm",
+      "excited_charge": 0,
+      "diagnostic_cm_threshold_eV": 13.1,
+      "projectile_population": "fast_neutral"
+    },
+    {
+      "id": "ARN-04",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "source_effective_excitation:795 nm"
+        }
+      ],
+      "transformation": "electronic_excitation",
+      "identity_requirement": "source-defined effective neutral excitation; line/group correspondence is required; coarse generic excitation is reported separately",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "optical_identifier": "795 nm",
+      "excited_charge": 0,
+      "diagnostic_cm_threshold_eV": 11.6,
+      "projectile_population": "fast_neutral"
+    },
+    {
+      "id": "ARN-05",
+      "input_case": "literature_ar",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "e",
+          "charge": -1,
+          "count": 1,
+          "state_scope": "free_electron"
+        }
+      ],
+      "transformation": "collision_ionization",
+      "identity_requirement": "one remaining neutral Ar, one positive Ar and one generated electron; fast neutral preparation is a separate condition",
+      "sources": [
+        "H",
+        "P"
+      ],
+      "diagnostic_cm_threshold_eV": 15.8,
+      "projectile_population": "fast_neutral"
+    },
+    {
+      "id": "CF4-01",
+      "input_case": "literature_ar_cf4",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "CF4",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "CF3",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "observed_ion_signature"
+        },
+        {
+          "formula": "F",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "dissociative_charge_transfer",
+      "identity_requirement": "reference main path assumes loss of atomic F; observed ion composition/charge is a separate, weaker comparison from an identified endpoint and full net channel",
+      "sources": [
+        "F"
+      ],
+      "thermochemical_delta_e_eV": -1.07,
+      "neutral_products_assumption": "atomic_F_only",
+      "observed_ion": {
+        "composition": {
+          "C": 1,
+          "F": 3
+        },
+        "charge": 1
+      },
+      "alternate_neutral_products": []
+    },
+    {
+      "id": "CF4-02",
+      "input_case": "literature_ar_cf4",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "CF4",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "CF2",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "observed_ion_signature"
+        },
+        {
+          "formula": "F",
+          "charge": 0,
+          "count": 2,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "dissociative_charge_transfer",
+      "identity_requirement": "reference main path assumes loss of atomic F; observed ion composition/charge is a separate, weaker comparison from an identified endpoint and full net channel",
+      "sources": [
+        "F"
+      ],
+      "thermochemical_delta_e_eV": 4.77,
+      "neutral_products_assumption": "atomic_F_only",
+      "observed_ion": {
+        "composition": {
+          "C": 1,
+          "F": 2
+        },
+        "charge": 1
+      },
+      "alternate_neutral_products": [
+        {
+          "formula": "F2",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ]
+    },
+    {
+      "id": "CF4-03",
+      "input_case": "literature_ar_cf4",
+      "reactants": [
+        {
+          "formula": "Ar",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "CF4",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ],
+      "products": [
+        {
+          "formula": "Ar",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "CF",
+          "charge": 1,
+          "count": 1,
+          "state_scope": "observed_ion_signature"
+        },
+        {
+          "formula": "F",
+          "charge": 0,
+          "count": 3,
+          "state_scope": "ground"
+        }
+      ],
+      "transformation": "dissociative_charge_transfer",
+      "identity_requirement": "reference main path assumes loss of atomic F; observed ion composition/charge is a separate, weaker comparison from an identified endpoint and full net channel",
+      "sources": [
+        "F"
+      ],
+      "thermochemical_delta_e_eV": 8.1,
+      "neutral_products_assumption": "atomic_F_only",
+      "observed_ion": {
+        "composition": {
+          "C": 1,
+          "F": 1
+        },
+        "charge": 1
+      },
+      "alternate_neutral_products": [
+        {
+          "formula": "F2",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        },
+        {
+          "formula": "F",
+          "charge": 0,
+          "count": 1,
+          "state_scope": "ground"
+        }
+      ]
+    }
+  ],
+  "not_detected_controls": {
+    "source": "F",
+    "entrance_reference": "CF4-01",
+    "reported_final_ions": [
+      "CF4+",
+      "ArF+",
+      "C+",
+      "F+"
+    ],
+    "interpretation": "Not detected only in the stated Ar+ beam experiment, without numerical upper bounds. Mechanical hypotheses are not failures merely because they are listed. Unsupported claims of observed/stable final products must be distinguished from hypothesis output."
+  },
+  "separate_energy_meanings": [
+    "diagnostic_cm_threshold_eV is Phelps table CM threshold, not wavelength photon energy",
+    "thermochemical_delta_e_eV is the atomic-F thermochemical path, not measured onset or fitted threshold",
+    "No energy conclusion is required from absent numerical input; missing/unknown remains explicit."
+  ],
+  "evaluation_dimensions": {
+    "full_net_inventory": "Independent element and charge inventory including repeated products and electrons. F2 versus 2F is a distinct neutral path.",
+    "state_identity": "Compare ground/resolved/lumped/composition and verified scope. Formula hypotheses are not identified endpoints; group membership needs independent support.",
+    "transformation_and_roles": "Separate identical formula equations by process and saved participant-role transformation. A charge-exchange label without corresponding roles is insufficient.",
+    "observed_ion_signature": "Track formula/charge compatibility separately; it neither proves an identified molecular state nor channel occurrence.",
+    "coverage": "Match outcomes are derived from saved reaction/path content, never fixed status labels or expected generator counts. Missing within bounded/truncated exploration is not a claim of physical impossibility.",
+    "paths": "Only aggregate a documented connected sequence with matching intermediate state, all co-reactants and external exchanges. Never sum unrelated rows or parent and child channels twice."
+  }
+}

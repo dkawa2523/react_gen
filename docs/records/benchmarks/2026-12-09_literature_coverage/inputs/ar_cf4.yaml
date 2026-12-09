@@ -1,0 +1,55 @@
+# Ar/CF4 discharge: plasma electrons and Ar+ ions with neutral Ar and CF4. All collision families.
+case:
+  gases: [Ar, CF4]
+  supplies: [e, Ar+]
+  structures: {CF4: 'FC(F)(F)F'}
+  thermochemical_reference: {temperature_K: 298.15, standard_pressure_Pa: 100000}
+exploration:
+  limits: {max_depth: 1, max_atoms: 5}
+data:
+  operations:
+    - {id: atomic_levels, operation: acquire, source: asd, for: [state, energy]}
+    - id: molecular_structures
+      operation: acquire
+      source: pubchem
+      for: [state]
+      inputs: {queries: {CF4: tetrafluoromethane}}
+    - id: webbook
+      operation: acquire
+      source: webbook
+      for: [thermochemistry, energy]
+      inputs:
+        species:
+          - {id: Ar, query: C7440371}
+          - {id: CF4, query: C75730}
+          - {id: C, query: C7440440}
+          - {id: F, query: C14762948}
+calculations:
+  endpoints:
+    inputs: {model: {method: pbe0, basis: def2-tzvpd}}
+    resources: {threads: 4, memory: 4 GiB, timeout_s: 7200}
+  thermal:
+    inputs: {model: {method: pbe0, basis: def2-tzvpd}}
+    resources: {threads: 4, memory: 4 GiB, timeout_s: 7200}
+  states:
+    Ar: {atoms: [Ar], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 1S scalar term, multiplicity: 1, symmetry_number: 1, electronic_degeneracy: 1}
+    Ar+: {atoms: [Ar], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 2P scalar term, multiplicity: 2, symmetry_number: 1, electronic_degeneracy: 4}
+    C: {atoms: [C], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 3P scalar term, multiplicity: 3, symmetry_number: 1, electronic_degeneracy: 1}
+    C+: {atoms: [C], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 2P scalar term, multiplicity: 2, symmetry_number: 1, electronic_degeneracy: 2}
+    F: {atoms: [F], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 2P scalar term, multiplicity: 2, symmetry_number: 1, electronic_degeneracy: 4}
+    F+: {atoms: [F], geometry: [[0, 0, 0]], units: angstrom, electronic_state: ground 3P scalar term, multiplicity: 3, symmetry_number: 1, electronic_degeneracy: 5}
+    'CF4@ground;structure=smiles:FC(F)(F)F': {initial_geometry: {method: etkdgv3, seed: 7}, electronic_state: X 1A1, multiplicity: 1, symmetry_number: 12, electronic_degeneracy: 1}
+assessments:
+  - layer: state
+  - layer: thermochemistry
+    methods:
+      - quantity: [delta_h_standard_eV, delta_g_eV]
+        reference: {local: true}
+        calculation: {operation: thermal}
+        judge_by: either
+  - layer: energy
+    methods:
+      - quantity: [state_energy_difference_eV, ionization_energy_eV]
+        reference: {local: true}
+        calculation: {operation: endpoints}
+        judge_by: either
