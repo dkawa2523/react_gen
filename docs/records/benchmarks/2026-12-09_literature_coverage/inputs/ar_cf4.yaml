@@ -21,7 +21,8 @@ data:
       inputs:
         species:
           - {id: Ar, query: C7440371}
-          - {id: CF4, query: C75730}
+          # CF4 (C75730) is not queried: the WebBook page identity has InChI but no SMILES,
+          # and 2.1.0.dev3 stops the run when a SMILES-declared state meets such a page.
           - {id: C, query: C7440440}
           - {id: F, query: C14762948}
 calculations:

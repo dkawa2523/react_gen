@@ -138,11 +138,15 @@ def ionization(ref, got):
 def dissociative_transfer(ref, got):
     if got.process != "dissociative_charge_transfer":
         return None
-    note = "product ion as formula hypothesis" if got.hypotheses else "identified products"
+    notes = ["product ion as formula hypothesis" if got.hypotheses else "identified products"]
+    if got.excited:
+        # An excited coproduct is another state resolution of the same event.
+        notes.append("excited " + ", ".join(unquote(s["id"]) for s in got.excited))
     if got.same_species:
-        return "included", "atomic-F coproducts; " + note
+        level = "same_meaning" if got.excited else "included"
+        return level, "; ".join(["atomic-F coproducts", *notes])
     if got.products == alternate_inventory(ref):
-        return "same_meaning", "molecular F2 coproduct; " + note
+        return "same_meaning", "; ".join(["molecular F2 coproduct", *notes])
     return None
 
 

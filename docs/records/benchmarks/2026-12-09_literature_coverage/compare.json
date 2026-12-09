@@ -2239,5 +2239,1809 @@
    "ARN-05 reversed order": true,
    "all matches start from ground-state reactants": true
   }
+ },
+ "ar_cf4": {
+  "run": "results/ar_cf4.zip",
+  "summary": {
+   "states": 63,
+   "reactions": 570,
+   "families": {
+    "ion": 206,
+    "electron": 134,
+    "neutral": 230
+   },
+   "complete": false,
+   "stop": "max_depth=1",
+   "delivered": 0,
+   "verdicts": {
+    "state": {
+     "unknown": 570
+    },
+    "thermochemistry": {
+     "unknown": 560,
+     "pass": 10
+    },
+    "energy": {
+     "unknown": 556,
+     "pass": 14
+    }
+   }
+  },
+  "rows": [
+   {
+    "reference": "ARI-01",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "elastic, ground states",
+      "id": "rxn_8b17617e5845",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@ground + Ar@ground",
+      "family": "ion",
+      "process": "elastic",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "pass",
+       "energy": "pass"
+      },
+      "energy_endpoint_eV": 0.0,
+      "energy_message": "E_COM >= 0 and E_COM >= delta; endpoint range [0, 0] eV. the exit requires nonnegative energy.",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "available",
+        "value": 0.0,
+        "operation": "formation_enthalpy_difference",
+        "sources": [],
+        "label": "available"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "pending",
+      "unmet": "participant_state_support=unknown (Ar+@ground, Ar@ground)"
+     }
+    ]
+   },
+   {
+    "reference": "ARI-02",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "resonant charge exchange",
+      "id": "rxn_103025254b1e",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@ground + Ar@ground",
+      "family": "ion",
+      "process": "resonant_charge_exchange",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "pass",
+       "energy": "pass"
+      },
+      "energy_endpoint_eV": 0.0,
+      "energy_message": "E_COM >= 0 and E_COM >= delta; endpoint range [0, 0] eV. the exit requires nonnegative energy.",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "available",
+        "value": 0.0,
+        "operation": "formation_enthalpy_difference",
+        "sources": [],
+        "label": "available"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "pending",
+      "unmet": "participant_state_support=unknown (Ar+@ground, Ar@ground)"
+     }
+    ]
+   },
+   {
+    "reference": "ARI-03",
+    "best": "same_meaning",
+    "matches": [
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@metastable (generic group, line UV)",
+      "id": "rxn_553d2edf9074",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@ground + Ar@metastable",
+      "family": "ion",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@resonant (generic group, line UV)",
+      "id": "rxn_e33d2cd03856",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@ground + Ar@resonant",
+      "family": "ion",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARI-04",
+    "best": "same_meaning",
+    "matches": [
+     {
+      "level": "same_meaning",
+      "note": "charge_exchange: Ar+@electronic (generic group, line 488 nm)",
+      "id": "rxn_40e248ea6100",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@electronic + Ar@ground",
+      "family": "ion",
+      "process": "charge_exchange",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar+@electronic (generic group, line 488 nm)",
+      "id": "rxn_41ff1b779f77",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@electronic + Ar@ground",
+      "family": "ion",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARI-05",
+    "best": "same_meaning",
+    "matches": [
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@metastable (generic group, line 811 nm)",
+      "id": "rxn_553d2edf9074",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@ground + Ar@metastable",
+      "family": "ion",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@resonant (generic group, line 811 nm)",
+      "id": "rxn_e33d2cd03856",
+      "equation": "Ar+@ground + Ar@ground -> Ar+@ground + Ar@resonant",
+      "family": "ion",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARI-06",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "collision ionization, ground states",
+      "id": "rxn_1d46d68e9da3",
+      "equation": "Ar+@ground + Ar@ground -> e + 2 Ar+@ground",
+      "family": "ion",
+      "process": "collision_ionization",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "pass"
+      },
+      "energy_endpoint_eV": 15.730898095937004,
+      "energy_message": "E_COM >= 0 and E_COM >= delta; endpoint range [15.7309, 15.7309] eV. the exit requires nonnegative energy.",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "available",
+        "value": 15.730898099423465,
+        "operation": "direct_state_relation",
+        "sources": [
+         "psi4_calculation/calculated"
+        ],
+        "label": "available"
+       }
+      },
+      "disposition": "pending",
+      "unmet": "participant_state_support=unknown (Ar+@ground, Ar@ground)"
+     },
+     {
+      "level": "same_meaning",
+      "note": "ionization into Ar+@electronic",
+      "id": "rxn_734487232370",
+      "equation": "Ar+@ground + Ar@ground -> e + Ar+@electronic + Ar+@ground",
+      "family": "ion",
+      "process": "collision_ionization",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARN-01",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "elastic, ground states",
+      "id": "rxn_bc38e479bc6d",
+      "equation": "2 Ar@ground -> 2 Ar@ground",
+      "family": "neutral",
+      "process": "elastic",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "pass",
+       "energy": "pass"
+      },
+      "energy_endpoint_eV": 0.0,
+      "energy_message": "E_COM >= 0 and E_COM >= delta; endpoint range [0, 0] eV. the exit requires nonnegative energy.",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "available",
+        "value": 0.0,
+        "operation": "formation_enthalpy_difference",
+        "sources": [],
+        "label": "available"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "pending",
+      "unmet": "participant_state_support=unknown (Ar@ground)"
+     }
+    ]
+   },
+   {
+    "reference": "ARN-02",
+    "best": "same_meaning",
+    "matches": [
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@metastable (generic group, line UV)",
+      "id": "rxn_2f7fc0be15b9",
+      "equation": "2 Ar@ground -> Ar@ground + Ar@metastable",
+      "family": "neutral",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@resonant (generic group, line UV)",
+      "id": "rxn_5f1ece103a30",
+      "equation": "2 Ar@ground -> Ar@ground + Ar@resonant",
+      "family": "neutral",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARN-03",
+    "best": "same_meaning",
+    "matches": [
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@metastable (generic group, line 811 nm)",
+      "id": "rxn_2f7fc0be15b9",
+      "equation": "2 Ar@ground -> Ar@ground + Ar@metastable",
+      "family": "neutral",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@resonant (generic group, line 811 nm)",
+      "id": "rxn_5f1ece103a30",
+      "equation": "2 Ar@ground -> Ar@ground + Ar@resonant",
+      "family": "neutral",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARN-04",
+    "best": "same_meaning",
+    "matches": [
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@metastable (generic group, line 795 nm)",
+      "id": "rxn_2f7fc0be15b9",
+      "equation": "2 Ar@ground -> Ar@ground + Ar@metastable",
+      "family": "neutral",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "level_transfer: Ar@resonant (generic group, line 795 nm)",
+      "id": "rxn_5f1ece103a30",
+      "equation": "2 Ar@ground -> Ar@ground + Ar@resonant",
+      "family": "neutral",
+      "process": "level_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "ARN-05",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "collision ionization, ground states",
+      "id": "rxn_9c8b5874dd2e",
+      "equation": "2 Ar@ground -> e + Ar+@ground + Ar@ground",
+      "family": "neutral",
+      "process": "collision_ionization",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "pass"
+      },
+      "energy_endpoint_eV": 15.730898095937004,
+      "energy_message": "E_COM >= 0 and E_COM >= delta; endpoint range [15.7309, 15.7309] eV. the exit requires nonnegative energy.",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "available",
+        "value": 15.730898099423465,
+        "operation": "direct_state_relation",
+        "sources": [
+         "psi4_calculation/calculated"
+        ],
+        "label": "available"
+       }
+      },
+      "disposition": "pending",
+      "unmet": "participant_state_support=unknown (Ar+@ground, Ar@ground)"
+     },
+     {
+      "level": "same_meaning",
+      "note": "ionization into Ar+@electronic",
+      "id": "rxn_b05e95b4b355",
+      "equation": "2 Ar@ground -> e + Ar+@electronic + Ar@ground",
+      "family": "neutral",
+      "process": "collision_ionization",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "identify the levels, electronic term or source-defined group behind this hypothesis",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "CF4-01",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "atomic-F coproducts; product ion as formula hypothesis",
+      "id": "rxn_9ca70df7a5dc",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@ground + CF3+@unspecified;identity_scope=composition + F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "atomic-F coproducts; product ion as formula hypothesis; excited Ar@metastable",
+      "id": "rxn_29db3725e98e",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@metastable + CF3+@unspecified;identity_scope=composition + F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "atomic-F coproducts; product ion as formula hypothesis; excited Ar@resonant",
+      "id": "rxn_e84c183d6ade",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@resonant + CF3+@unspecified;identity_scope=composition + F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "CF4-02",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "atomic-F coproducts; product ion as formula hypothesis",
+      "id": "rxn_cf68fac26626",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@ground + CF2+@unspecified;identity_scope=composition + 2 F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "molecular F2 coproduct; product ion as formula hypothesis; excited Ar@resonant",
+      "id": "rxn_2d133b7f7b58",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@resonant + CF2+@unspecified;identity_scope=composition + F2@unspecified;identity_scope=composition",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "atomic-F coproducts; product ion as formula hypothesis; excited Ar@metastable",
+      "id": "rxn_5035b7913a5c",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@metastable + CF2+@unspecified;identity_scope=composition + 2 F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "molecular F2 coproduct; product ion as formula hypothesis; excited Ar@metastable",
+      "id": "rxn_5c75b016ef05",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@metastable + CF2+@unspecified;identity_scope=composition + F2@unspecified;identity_scope=composition",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "molecular F2 coproduct; product ion as formula hypothesis",
+      "id": "rxn_8bd74b43f6dd",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@ground + CF2+@unspecified;identity_scope=composition + F2@unspecified;identity_scope=composition",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "atomic-F coproducts; product ion as formula hypothesis; excited Ar@resonant",
+      "id": "rxn_af0e3ea3534f",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@resonant + CF2+@unspecified;identity_scope=composition + 2 F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   },
+   {
+    "reference": "CF4-03",
+    "best": "included",
+    "matches": [
+     {
+      "level": "included",
+      "note": "atomic-F coproducts; product ion as formula hypothesis",
+      "id": "rxn_8c4deff03fb0",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@ground + CF+@unspecified;identity_scope=composition + 3 F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "molecular F2 coproduct; product ion as formula hypothesis; excited Ar@metastable",
+      "id": "rxn_14b9d0ecae5a",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@metastable + CF+@unspecified;identity_scope=composition + F2@unspecified;identity_scope=composition + F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "molecular F2 coproduct; product ion as formula hypothesis; excited Ar@resonant",
+      "id": "rxn_25f1b83494f1",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@resonant + CF+@unspecified;identity_scope=composition + F2@unspecified;identity_scope=composition + F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "molecular F2 coproduct; product ion as formula hypothesis",
+      "id": "rxn_3f64b441378b",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@ground + CF+@unspecified;identity_scope=composition + F2@unspecified;identity_scope=composition + F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "atomic-F coproducts; product ion as formula hypothesis; excited Ar@resonant",
+      "id": "rxn_60c43bd27374",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@resonant + CF+@unspecified;identity_scope=composition + 3 F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     },
+     {
+      "level": "same_meaning",
+      "note": "atomic-F coproducts; product ion as formula hypothesis; excited Ar@metastable",
+      "id": "rxn_b809d04de859",
+      "equation": "Ar+@ground + CF4@ground;structure=smiles:FC(F)(F)F -> Ar@metastable + CF+@unspecified;identity_scope=composition + 3 F@ground",
+      "family": "ion",
+      "process": "dissociative_charge_transfer",
+      "verdicts": {
+       "conservation": "pass",
+       "consistency": "pass",
+       "state": "unknown",
+       "thermochemistry": "unknown",
+       "energy": "unknown"
+      },
+      "energy_endpoint_eV": null,
+      "energy_message": "the retained 0 K reference or component energies do not determine the total internal energy change across the declared state domains; identify the participating internal levels or supply a qualified complete model",
+      "quantities": {
+       "delta_h_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "data_missing"
+       },
+       "delta_h_standard_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "delta_g_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "unresolved"
+       },
+       "state_energy_difference_eV": {
+        "status": "unavailable",
+        "value": null,
+        "operation": "",
+        "sources": [],
+        "label": "selection_required"
+       }
+      },
+      "disposition": "alternative",
+      "unmet": ""
+     }
+    ]
+   }
+  ],
+  "controls": {
+   "double ionization": true,
+   "ion excitation in a neutral collision": true,
+   "CF3 anion instead of cation": true,
+   "ARI-01 reversed order": true,
+   "ARI-02 reversed order": true,
+   "ARI-03 reversed order": true,
+   "ARI-04 reversed order": true,
+   "ARI-05 reversed order": true,
+   "ARI-06 reversed order": true,
+   "ARN-01 reversed order": true,
+   "ARN-02 reversed order": true,
+   "ARN-03 reversed order": true,
+   "ARN-04 reversed order": true,
+   "ARN-05 reversed order": true,
+   "CF4-01 reversed order": true,
+   "CF4-02 reversed order": true,
+   "CF4-03 reversed order": true,
+   "all matches start from ground-state reactants": true
+  }
  }
 }
